@@ -1,0 +1,815 @@
+// Dispatchly schema v1. Owner: db role.
+//
+// Conventions
+//  - Every tenant table has companyId; city-scoped tables also have cityId (RLS keys on both).
+//  - Money is Int minor units (pence/cents). Never floats. Currency lives on Company / Invoice / Quote.
+//  - All timestamps are UTC (timestamptz). `@db.Date` columns are calendar dates without time.
+//  - Statuses are enums. Role, LeadStatus, JobStatus and LeadChannel MUST match packages/shared/src/index.ts.
+//  - Soft delete (deletedAt) on customer-facing records.
+//  - Row-level security, CHECK constraints, triggers and partial indexes live in hand-written SQL
+//    migrations (see prisma/README.md); Prisma cannot express them.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ───────────────────────── Enums ─────────────────────────
+
+enum Role {
+  ADMIN
+  CITY_MANAGER
+  STAFF
+  SUBCONTRACTOR
+}
+
+enum LeadStatus {
+  NEW
+  ASSIGNED
+  CONTACTED
+  QUOTED
+  BOOKED
+  LOST
+}
+
+enum JobStatus {
+  SCHEDULED
+  IN_PROGRESS
+  DONE
+  PAID
+  CANCELLED
+}
+
+enum LeadChannel {
+  GOOGLE_ADS
+  META_ADS
+  ORGANIC
+  REFERRAL
+  DIRECT
+}
+
+enum QuoteStatus {
+  DRAFT
+  SENT
+  ACCEPTED
+  DECLINED
+  EXPIRED
+}
+
+enum BookingStatus {
+  PENDING
+  CONFIRMED
+  CANCELLED
+}
+
+enum Recurrence {
+  NONE
+  WEEKLY
+  FORTNIGHTLY
+  MONTHLY
+}
+
+enum InvoiceStatus {
+  DRAFT
+  SENT
+  PART_PAID
+  PAID
+  VOID
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+  REFUNDED
+}
+
+enum PaymentMethod {
+  CARD
+  BANK_TRANSFER
+  CASH
+  OTHER
+}
+
+enum PayType {
+  HOURLY
+  SALARY
+  PER_JOB
+}
+
+enum PriceItemKind {
+  BASE
+  EXTRA
+  ADDON
+}
+
+enum CommissionKind {
+  PERCENT
+  FLAT
+  TIERED
+}
+
+enum AuditAction {
+  CREATE
+  UPDATE
+  DELETE
+  LOGIN
+  OVERRIDE
+}
+
+// ───────────────────────── Tenant root ─────────────────────────
+
+model Company {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String
+  currency  String   @default("GBP") @db.Char(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  cities          City[]
+  services        Service[]
+  priceItems      PriceItem[]
+  users           User[]
+  userCities      UserCity[]
+  userServices    UserService[]
+  customers       Customer[]
+  addresses       Address[]
+  campaigns       Campaign[]
+  adSpends        AdSpend[]
+  leads           Lead[]
+  routingDecision LeadRoutingDecision[]
+  quotes          Quote[]
+  bookings        Booking[]
+  jobs            Job[]
+  jobAssignments  JobAssignment[]
+  checklistItems  ChecklistItem[]
+  invoices        Invoice[]
+  invoiceLines    InvoiceLine[]
+  payments        Payment[]
+  commissionRules CommissionRule[]
+  auditLogs       AuditLog[]
+
+  @@map("companies")
+}
+
+model City {
+  id               String   @id @default(uuid()) @db.Uuid
+  companyId        String   @db.Uuid
+  name             String
+  slug             String
+  timezone         String   @default("Europe/London")
+  /// Outward postcode prefixes (or similar) covered; used for service-area conflict checks.
+  serviceAreaCodes String[]
+  active           Boolean  @default(true)
+  createdAt        DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime @updatedAt @db.Timestamptz(3)
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+
+  userCities      UserCity[]
+  priceItems      PriceItem[]
+  customers       Customer[]
+  addresses       Address[]
+  campaigns       Campaign[]
+  adSpends        AdSpend[]
+  leads           Lead[]
+  routingDecision LeadRoutingDecision[]
+  quotes          Quote[]
+  bookings        Booking[]
+  jobs            Job[]
+  jobAssignments  JobAssignment[]
+  checklistItems  ChecklistItem[]
+  invoices        Invoice[]
+  invoiceLines    InvoiceLine[]
+  payments        Payment[]
+  auditLogs       AuditLog[]
+
+  @@unique([companyId, slug])
+  @@unique([id, companyId])
+  @@map("cities")
+}
+
+model Service {
+  id                 String   @id @default(uuid()) @db.Uuid
+  companyId          String   @db.Uuid
+  name               String
+  slug               String
+  defaultDurationMin Int      @default(120)
+  active             Boolean  @default(true)
+  createdAt          DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime @updatedAt @db.Timestamptz(3)
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+
+  priceItems      PriceItem[]
+  userServices    UserService[]
+  leads           Lead[]
+  jobs            Job[]
+  commissionRules CommissionRule[]
+
+  @@unique([companyId, slug])
+  @@map("services")
+}
+
+/// Price list entry. cityId null = company-wide price. Internal pricing: never exposed to SUBCONTRACTOR.
+model PriceItem {
+  id             String        @id @default(uuid()) @db.Uuid
+  companyId      String        @db.Uuid
+  serviceId      String        @db.Uuid
+  cityId         String?       @db.Uuid
+  kind           PriceItemKind @default(BASE)
+  name           String
+  sizeLabel      String?
+  unitPriceMinor Int
+  active         Boolean       @default(true)
+  createdAt      DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime      @updatedAt @db.Timestamptz(3)
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  service Service @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+  city    City?   @relation(fields: [cityId], references: [id], onDelete: Restrict)
+
+  @@index([companyId, serviceId, cityId])
+  @@map("price_items")
+}
+
+// ───────────────────────── People ─────────────────────────
+
+model User {
+  id                 String    @id @default(uuid()) @db.Uuid
+  companyId          String    @db.Uuid
+  email              String
+  name               String
+  phone              String?
+  /// argon2id hash. Never selected by list endpoints.
+  passwordHash       String
+  role               Role
+  active             Boolean   @default(true)
+  payType            PayType   @default(PER_JOB)
+  /// Hourly rate or salary-equivalent, minor units. Own rate for subcontractors.
+  rateMinor          Int?
+  /// Max simultaneously open leads (routing capacity).
+  leadCapacity       Int       @default(10)
+  /// Round-robin weight (higher = more leads).
+  routingWeight      Int       @default(1)
+  /// Admin 2FA (TOTP). Secret stored encrypted by the app; null = not enrolled.
+  totpSecretEnc      String?
+  /// Subcontractor compliance documents.
+  insuranceExpiresAt DateTime? @db.Timestamptz(3)
+  idVerifiedAt       DateTime? @db.Timestamptz(3)
+  workingHours       Json?
+  createdAt          DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime  @updatedAt @db.Timestamptz(3)
+  deletedAt          DateTime? @db.Timestamptz(3)
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+
+  cities         UserCity[]
+  services       UserService[]
+  assignedLeads  Lead[]                @relation("LeadAssignee")
+  routingTargets LeadRoutingDecision[] @relation("RoutingTarget")
+  routingActors  LeadRoutingDecision[] @relation("RoutingActor")
+  jobAssignments JobAssignment[]
+  auditLogs      AuditLog[]
+
+  @@unique([companyId, email])
+  @@unique([id, companyId])
+  @@index([companyId, role, active])
+  @@map("users")
+}
+
+/// City scope of a user. ADMIN is company-wide regardless; others see only these cities.
+model UserCity {
+  userId    String @db.Uuid
+  cityId    String @db.Uuid
+  companyId String @db.Uuid
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  city    City    @relation(fields: [cityId], references: [id], onDelete: Cascade)
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+
+  @@id([userId, cityId])
+  @@index([cityId])
+  @@map("user_cities")
+}
+
+model UserService {
+  userId    String @db.Uuid
+  serviceId String @db.Uuid
+  companyId String @db.Uuid
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  service Service @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+
+  @@id([userId, serviceId])
+  @@index([serviceId])
+  @@map("user_services")
+}
+
+model Customer {
+  id           String    @id @default(uuid()) @db.Uuid
+  companyId    String    @db.Uuid
+  /// Home city. Customers are city-scoped for RLS.
+  cityId       String    @db.Uuid
+  name         String
+  phone        String
+  /// Normalised (digits and leading +) for duplicate detection.
+  phoneNorm    String
+  email        String?
+  /// Lowercased for duplicate detection.
+  emailNorm    String?
+  notes        String?
+  tags         String[]
+  /// Merge target when duplicates are merged into one customer.
+  mergedIntoId String?   @db.Uuid
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime  @updatedAt @db.Timestamptz(3)
+  deletedAt    DateTime? @db.Timestamptz(3)
+
+  company    Company    @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  city       City       @relation(fields: [cityId], references: [id], onDelete: Restrict)
+  mergedInto Customer?  @relation("CustomerMerge", fields: [mergedIntoId], references: [id], onDelete: SetNull)
+  mergedFrom Customer[] @relation("CustomerMerge")
+
+  addresses Address[]
+  leads     Lead[]
+  quotes    Quote[]
+  bookings  Booking[]
+  jobs      Job[]
+  invoices  Invoice[]
+
+  @@index([companyId, cityId, name])
+  @@index([companyId, phoneNorm])
+  @@index([companyId, emailNorm])
+  @@map("customers")
+}
+
+model Address {
+  id          String    @id @default(uuid()) @db.Uuid
+  companyId   String    @db.Uuid
+  cityId      String    @db.Uuid
+  customerId  String    @db.Uuid
+  label       String?
+  line1       String
+  line2       String?
+  postcode    String
+  /// Site contact shown to assigned crew (so crew need no access to the customer record).
+  contactName String?
+  accessNotes String?
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @db.Timestamptz(3)
+  deletedAt   DateTime? @db.Timestamptz(3)
+
+  company  Company  @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  city     City     @relation(fields: [cityId], references: [id], onDelete: Restrict)
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  bookings Booking[]
+  jobs     Job[]
+
+  @@index([customerId])
+  @@index([companyId, cityId])
+  @@map("addresses")
+}
+
+// ───────────────────────── Marketing ─────────────────────────
+
+model Campaign {
+  id          String      @id @default(uuid()) @db.Uuid
+  companyId   String      @db.Uuid
+  /// null = company-wide campaign
+  cityId      String?     @db.Uuid
+  name        String
+  channel     LeadChannel
+  /// Matches utm_campaign on inbound leads (attribution join key).
+  utmCampaign String
+  externalId  String?
+  startsOn    DateTime    @db.Date
+  endsOn      DateTime?   @db.Date
+  active      Boolean     @default(true)
+  createdAt   DateTime    @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime    @updatedAt @db.Timestamptz(3)
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  city    City?   @relation(fields: [cityId], references: [id], onDelete: Restrict)
+
+  spend AdSpend[]
+  leads Lead[]
+
+  @@unique([companyId, utmCampaign])
+  @@index([companyId, channel])
+  @@map("campaigns")
+}
+
+model AdSpend {
+  id          String   @id @default(uuid()) @db.Uuid
+  companyId   String   @db.Uuid
+  cityId      String?  @db.Uuid
+  campaignId  String   @db.Uuid
+  day         DateTime @db.Date
+  amountMinor Int
+  impressions Int      @default(0)
+  clicks      Int      @default(0)
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  company  Company  @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  city     City?    @relation(fields: [cityId], references: [id], onDelete: Restrict)
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  @@unique([campaignId, day])
+  @@index([companyId, day])
+  @@map("ad_spends")
+}
+
+// ───────────────────────── Sales pipeline ─────────────────────────
+
+model Lead {
+  id         String  @id @default(uuid()) @db.Uuid
+  companyId  String  @db.Uuid
+  cityId     String  @db.Uuid
+  serviceId  String  @db.Uuid
+  customerId String? @db.Uuid
+
+  // Contact as submitted (before dedupe/merge)
+  name    String
+  phone   String
+  email   String?
+  message String?
+
+  // Attribution: first-touch, IMMUTABLE after insert (enforced by trigger in the invariants migration).
+  channel     LeadChannel
+  campaignId  String?     @db.Uuid
+  gclid       String?
+  fbclid      String?
+  utmSource   String?
+  utmMedium   String?
+  utmCampaign String?
+  utmTerm     String?
+  utmContent  String?
+  landingPage String?
+  referrer    String?
+
+  status         LeadStatus @default(NEW)
+  assigneeId     String?    @db.Uuid
+  /// First-contact deadline. Required whenever status is not NEW (CHECK in invariants migration).
+  slaDueAt       DateTime?  @db.Timestamptz(3)
+  firstContactAt DateTime?  @db.Timestamptz(3)
+  lostReason     String?
+
+  createdAt DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime  @updatedAt @db.Timestamptz(3)
+  deletedAt DateTime? @db.Timestamptz(3)
+
+  company  Company   @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  city     City      @relation(fields: [cityId], references: [id], onDelete: Restrict)
+  service  Service   @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+  customer Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  campaign Campaign? @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  assignee User?     @relation("LeadAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+
+  routing LeadRoutingDecision[]
+  quotes  Quote[]
+
+  @@unique([id, companyId])
+  // Lead inbox: by city + status, newest first
+  @@index([companyId, cityId, status, createdAt(sort: Desc)])
+  // "My leads" and SLA sweeps
+  @@index([assigneeId, status, slaDueAt])
+  // Marketing reports
+  @@index([companyId, campaignId, createdAt])
+  @@index([companyId, createdAt])
+  // Duplicate detection
+  @@index([companyId, phone])
+  @@index([customerId])
+  @@map("leads")
+}
+
+/// Append-only explainable routing log: one row per assignment / reassignment / override.
+model LeadRoutingDecision {
+  id          String   @id @default(uuid()) @db.Uuid
+  companyId   String   @db.Uuid
+  cityId      String   @db.Uuid
+  leadId      String   @db.Uuid
+  /// Who got the lead (null = no eligible person, escalated)
+  assigneeId  String?  @db.Uuid
+  /// Human-readable rule chain, e.g. "city+service+capacity+round-robin(w=2)".
+  rule        String
+  /// Structured inputs/candidates considered, for the explanation UI.
+  detail      Json?
+  /// Elapsed ms from lead creation to this decision.
+  decidedInMs Int?
+  /// Set for manual overrides and SLA reassignments.
+  actorId     String?  @db.Uuid
+  reason      String?
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  company  Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  city     City    @relation(fields: [cityId], references: [id], onDelete: Restrict)
+  lead     Lead    @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  assignee User?   @relation("RoutingTarget", fields: [assigneeId], references: [id], onDelete: SetNull)
+  actor    User?   @relation("RoutingActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([leadId, createdAt])
+  @@index([companyId, cityId, createdAt])
+  @@map("lead_routing_decisions")
+}
+
+model Quote {
+  id            String      @id @default(uuid()) @db.Uuid
+  companyId     String      @db.Uuid
+  cityId        String      @db.Uuid
+  leadId        String?     @db.Uuid
+  customerId    String      @db.Uuid
+  status        QuoteStatus @default(DRAFT)
+  currency      String      @default("GBP") @db.Char(3)
+  /// Line snapshot: [{ priceItemId, description, qty, unitPriceMinor, totalMinor }]
+  lines         Json
+  subtotalMinor Int
+  discountMinor Int         @default(0)
+  taxMinor      Int         @default(0)
+  totalMinor    Int
+  /// Opaque token for the customer-facing quote page.
+  publicToken   String      @unique @default(uuid())
+  validUntil    DateTime?   @db.Timestamptz(3)
+  sentAt        DateTime?   @db.Timestamptz(3)
+  acceptedAt    DateTime?   @db.Timestamptz(3)
+  createdAt     DateTime    @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime    @updatedAt @db.Timestamptz(3)
+  deletedAt     DateTime?   @db.Timestamptz(3)
+
+  company  Company  @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  city     City     @relation(fields: [cityId], references: [id], onDelete: Restrict)
+  lead     Lead?    @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
+
+  booking Booking?
+
+  @@index([companyId, cityId, status])
+  @@index([leadId])
+  @@index([customerId])
+  @@map("quotes")
+}
+
+model Booking {
+  id         String        @id @default(uuid()) @db.Uuid
+  companyId  String        @db.Uuid
+  cityId     String        @db.Uuid
+  quoteId    String?       @unique @db.Uuid
+  customerId String        @db.Uuid
+  addressId  String        @db.Uuid
+  status     BookingStatus @default(PENDING)
+  startsAt   DateTime      @db.Timestamptz(3)
+  endsAt     DateTime      @db.Timestamptz(3)
+  recurrence Recurrence    @default(NONE)
+  /// Parent of a recurring series (self-reference to the first booking).
+  seriesId   String?       @db.Uuid
+  createdAt  DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt  DateTime      @updatedAt @db.Timestamptz(3)
+  deletedAt  DateTime?     @db.Timestamptz(3)
+
+  company  Company  @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  city     City     @relation(fields: [cityId], references: [id], onDelete: Restrict)
+  quote    Quote?   @relation(fields: [quoteId], references: [id], onDelete: SetNull)
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  address  Address  @relation(fields: [addressId], references: [id], onDelete: Restrict)
+
+  job Job?
+
+  @@index([companyId, cityId, startsAt])
+  @@index([customerId])
+  @@map("bookings")
+}
+
+// ───────────────────────── Operations ─────────────────────────
+
+/// A Job carries NO money columns on purpose: crew (incl. subcontractors) can read jobs,
+/// and must never see internal pricing. Price lives on Quote / Invoice.
+model Job {
+  id                  String    @id @default(uuid()) @db.Uuid
+  companyId           String    @db.Uuid
+  cityId              String    @db.Uuid
+  serviceId           String    @db.Uuid
+  customerId          String    @db.Uuid
+  addressId           String    @db.Uuid
+  bookingId           String?   @unique @db.Uuid
+  status              JobStatus @default(SCHEDULED)
+  scheduledStart      DateTime  @db.Timestamptz(3)
+  scheduledEnd        DateTime  @db.Timestamptz(3)
+  startedAt           DateTime? @db.Timestamptz(3)
+  completedAt         DateTime? @db.Timestamptz(3)
+  onSiteMinutes       Int?
+  notes               String?
+  customerConfirmedAt DateTime? @db.Timestamptz(3)
+  createdAt           DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt           DateTime  @updatedAt @db.Timestamptz(3)
+  deletedAt           DateTime? @db.Timestamptz(3)
+
+  company  Company  @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  city     City     @relation(fields: [cityId], references: [id], onDelete: Restrict)
+  service  Service  @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  address  Address  @relation(fields: [addressId], references: [id], onDelete: Restrict)
+  booking  Booking? @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+
+  assignments JobAssignment[]
+  checklist   ChecklistItem[]
+  invoices    Invoice[]
+
+  @@unique([id, companyId])
+  // Kanban / calendar by city
+  @@index([companyId, cityId, status, scheduledStart])
+  @@index([companyId, scheduledStart])
+  @@index([customerId])
+  @@map("jobs")
+}
+
+/// A staff member or subcontractor on a job. Payout is per assignment (subcontractor payouts are separate from employee pay).
+model JobAssignment {
+  id          String   @id @default(uuid()) @db.Uuid
+  companyId   String   @db.Uuid
+  cityId      String   @db.Uuid
+  jobId       String   @db.Uuid
+  userId      String   @db.Uuid
+  /// Lead of the crew
+  isLead      Boolean  @default(false)
+  /// Agreed fixed payout in minor units (subcontractors / per-job pay); null = computed from rules.
+  payoutMinor Int?
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  city    City    @relation(fields: [cityId], references: [id], onDelete: Restrict)
+  job     Job     @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@unique([jobId, userId])
+  // Jobs by staff (join to jobs.scheduledStart for the date window)
+  @@index([userId, jobId])
+  @@index([companyId, cityId])
+  @@map("job_assignments")
+}
+
+model ChecklistItem {
+  id        String    @id @default(uuid()) @db.Uuid
+  companyId String    @db.Uuid
+  cityId    String    @db.Uuid
+  jobId     String    @db.Uuid
+  label     String
+  sort      Int       @default(0)
+  done      Boolean   @default(false)
+  doneAt    DateTime? @db.Timestamptz(3)
+  doneById  String?   @db.Uuid
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  city    City    @relation(fields: [cityId], references: [id], onDelete: Restrict)
+  job     Job     @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@index([jobId, sort])
+  @@map("checklist_items")
+}
+
+// ───────────────────────── Money ─────────────────────────
+
+model Invoice {
+  id            String        @id @default(uuid()) @db.Uuid
+  companyId     String        @db.Uuid
+  cityId        String        @db.Uuid
+  jobId         String?       @db.Uuid
+  customerId    String        @db.Uuid
+  /// Human-facing number, unique per company, e.g. "INV-000123".
+  number        String
+  status        InvoiceStatus @default(DRAFT)
+  currency      String        @default("GBP") @db.Char(3)
+  subtotalMinor Int
+  discountMinor Int           @default(0)
+  taxMinor      Int           @default(0)
+  /// = subtotal + tax - discount (CHECK constraint; one pure function in the app computes it).
+  totalMinor    Int
+  /// Denormalised sum of SUCCEEDED payments less refunds; maintained by the app in the payment transaction.
+  paidMinor     Int           @default(0)
+  issuedAt      DateTime?     @db.Timestamptz(3)
+  dueAt         DateTime?     @db.Timestamptz(3)
+  paidAt        DateTime?     @db.Timestamptz(3)
+  createdAt     DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime      @updatedAt @db.Timestamptz(3)
+  deletedAt     DateTime?     @db.Timestamptz(3)
+
+  company  Company  @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  city     City     @relation(fields: [cityId], references: [id], onDelete: Restrict)
+  job      Job?     @relation(fields: [jobId], references: [id], onDelete: SetNull)
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
+
+  lines    InvoiceLine[]
+  payments Payment[]
+
+  @@unique([companyId, number])
+  // Invoices by status (ageing / outstanding)
+  @@index([companyId, status, dueAt])
+  @@index([companyId, cityId, status])
+  @@index([jobId])
+  @@index([customerId])
+  @@map("invoices")
+}
+
+model InvoiceLine {
+  id             String @id @default(uuid()) @db.Uuid
+  companyId      String @db.Uuid
+  cityId         String @db.Uuid
+  invoiceId      String @db.Uuid
+  description    String
+  quantity       Int    @default(1)
+  unitPriceMinor Int
+  /// = quantity * unitPriceMinor (CHECK constraint)
+  lineTotalMinor Int
+  sort           Int    @default(0)
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  city    City    @relation(fields: [cityId], references: [id], onDelete: Restrict)
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([invoiceId, sort])
+  @@map("invoice_lines")
+}
+
+model Payment {
+  id              String        @id @default(uuid()) @db.Uuid
+  companyId       String        @db.Uuid
+  cityId          String        @db.Uuid
+  invoiceId       String        @db.Uuid
+  status          PaymentStatus @default(PENDING)
+  method          PaymentMethod @default(CARD)
+  amountMinor     Int
+  refundedMinor   Int           @default(0)
+  /// Provider object id (e.g. Stripe payment_intent). Unique per company.
+  providerRef     String?
+  /// Last webhook event id applied. UNIQUE = the same event processed twice cannot insert twice (business rule 8).
+  providerEventId String?       @unique
+  paidAt          DateTime?     @db.Timestamptz(3)
+  createdAt       DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime      @updatedAt @db.Timestamptz(3)
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  city    City    @relation(fields: [cityId], references: [id], onDelete: Restrict)
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+
+  @@unique([companyId, providerRef])
+  @@index([invoiceId, status])
+  @@index([companyId, status, paidAt])
+  @@map("payments")
+}
+
+/// Commission as data. Choose rules by (service, role) with the latest effectiveFrom <= job.completedAt
+/// and (effectiveTo is null or > completedAt). Null serviceId / role = applies to all.
+model CommissionRule {
+  id            String         @id @default(uuid()) @db.Uuid
+  companyId     String         @db.Uuid
+  serviceId     String?        @db.Uuid
+  role          Role?
+  kind          CommissionKind
+  /// PERCENT: basis points of job net revenue (1000 = 10.00%).
+  rateBps       Int?
+  /// FLAT: minor units per job.
+  flatMinor     Int?
+  /// TIERED: [{ fromMinor, toMinor|null, rateBps }]
+  tiers         Json?
+  effectiveFrom DateTime       @db.Timestamptz(3)
+  effectiveTo   DateTime?      @db.Timestamptz(3)
+  createdAt     DateTime       @default(now()) @db.Timestamptz(3)
+
+  company Company  @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  service Service? @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+
+  @@index([companyId, serviceId, role, effectiveFrom(sort: Desc)])
+  @@map("commission_rules")
+}
+
+// ───────────────────────── Audit ─────────────────────────
+
+/// Append-only. RLS grants INSERT and (admin-only) SELECT; no UPDATE or DELETE policy exists.
+model AuditLog {
+  id        String      @id @default(uuid()) @db.Uuid
+  companyId String      @db.Uuid
+  cityId    String?     @db.Uuid
+  actorId   String?     @db.Uuid
+  action    AuditAction
+  entity    String
+  entityId  String
+  before    Json?
+  after     Json?
+  reason    String?
+  ip        String?
+  createdAt DateTime    @default(now()) @db.Timestamptz(3)
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  city    City?   @relation(fields: [cityId], references: [id], onDelete: SetNull)
+  actor   User?   @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([companyId, entity, entityId, createdAt(sort: Desc)])
+  @@index([companyId, createdAt(sort: Desc)])
+  @@index([actorId, createdAt])
+  @@map("audit_logs")
+}
