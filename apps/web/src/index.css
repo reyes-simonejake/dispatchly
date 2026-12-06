@@ -1,0 +1,254 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@fontsource-variable/geist";
+
+@custom-variant dark (&:is(.dark *));
+
+/*
+ * Dispatchly design tokens: "calm control room". Source: roles/frontend/DESIGN-DIRECTION.md.
+ *
+ * THREE COLOURS ONLY (user decision): ink (and its grey tints), paper (white + canvas),
+ * and one accent (signal orange #FF5B1F, provisional until the user confirms).
+ * No green/amber/red/blue/purple anywhere. Status is shown with accent fill/outline,
+ * ink, grey, an icon and a word, never colour alone.
+ *
+ * Measured contrast (WCAG 2.x):
+ *   light  ink #111 on canvas 17.0 | ink-muted #5F5F5C on white 6.41, canvas 5.77, surface-muted 5.42
+ *          ink on accent #FF5B1F 6.09 (white on accent is 3.10: never used)
+ *          accent-strong #C43D0A (accent text) on white 5.23, canvas 4.70, accent-soft 4.61
+ *   dark   ink #F5F5F4 on canvas 17.9 | ink-muted #A1A1A0 on surface 6.99, surface-muted 6.36
+ *          ink-on-accent #111 on #FF6A33 6.62 | accent text #FF6A33 on surface 6.33, accent-soft 4.91
+ */
+
+:root {
+  --radius: 0.75rem; /* inputs and buttons: 12px */
+  --radius-card-size: 1.375rem; /* cards: 22px */
+
+  --background: #f3f3f1; /* canvas */
+  --foreground: #111111; /* ink */
+  --card: #ffffff; /* surface */
+  --card-foreground: #111111;
+  --popover: #ffffff;
+  --popover-foreground: #111111;
+
+  --primary: #ff5b1f; /* accent fill: primary action, key data point */
+  --primary-foreground: #111111;
+  --accent-strong: #c43d0a; /* accent as text */
+  --accent-soft: #ffebe4; /* accent at 12% on white */
+
+  --ink: #111111;
+  --ink-foreground: #ffffff;
+
+  --secondary: #ececea; /* surface-muted: inputs, inactive pills, done states */
+  --secondary-foreground: #111111;
+  --muted: #ececea;
+  --muted-foreground: #5f5f5c;
+  --accent: #ececea; /* shadcn hover surface name; not the brand accent */
+  --accent-foreground: #111111;
+
+  --destructive: #c43d0a; /* only for form error text; destructive actions are ink */
+  --border: #e4e4e1; /* line: only where a divider is unavoidable */
+  --input: #e4e4e1;
+  --ring: #111111;
+
+  --chart-1: #ff5b1f; /* the one value that matters */
+  --chart-2: #111111;
+  --chart-3: #8a8a86;
+  --chart-4: #c4c4bf;
+  --chart-5: #e4e4e1;
+
+  --sidebar: #f3f3f1;
+  --sidebar-foreground: #3a3a38;
+  --sidebar-primary: #111111;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #e6e6e3;
+  --sidebar-accent-foreground: #111111;
+  --sidebar-border: transparent;
+  --sidebar-ring: #111111;
+
+  --elevation-pop: 0 12px 32px -12px rgb(17 17 17 / 0.18), 0 2px 6px -2px rgb(17 17 17 / 0.08);
+}
+
+.dark {
+  --background: #0c0c0d;
+  --foreground: #f5f5f4;
+  --card: #161618;
+  --card-foreground: #f5f5f4;
+  --popover: #1f1f22;
+  --popover-foreground: #f5f5f4;
+
+  --primary: #ff6a33;
+  --primary-foreground: #111111;
+  --accent-strong: #ff6a33;
+  --accent-soft: #40251d; /* accent at 18% on surface */
+
+  --ink: #f5f5f4;
+  --ink-foreground: #111111;
+
+  --secondary: #1f1f22;
+  --secondary-foreground: #f5f5f4;
+  --muted: #1f1f22;
+  --muted-foreground: #a1a1a0;
+  --accent: #26262a;
+  --accent-foreground: #f5f5f4;
+
+  --destructive: #ff6a33;
+  --border: #2a2a2d;
+  --input: #2a2a2d;
+  --ring: #f5f5f4;
+
+  --chart-1: #ff6a33;
+  --chart-2: #f5f5f4;
+  --chart-3: #8a8a88;
+  --chart-4: #4a4a4c;
+  --chart-5: #2a2a2d;
+
+  --sidebar: #0c0c0d;
+  --sidebar-foreground: #c9c9c7;
+  --sidebar-primary: #f5f5f4;
+  --sidebar-primary-foreground: #111111;
+  --sidebar-accent: #1f1f22;
+  --sidebar-accent-foreground: #f5f5f4;
+  --sidebar-border: transparent;
+  --sidebar-ring: #f5f5f4;
+
+  --elevation-pop: 0 12px 32px -12px rgb(0 0 0 / 0.7), 0 0 0 1px rgb(255 255 255 / 0.06);
+}
+
+@theme inline {
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-heading: var(--font-sans);
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-ink: var(--ink);
+  --color-ink-foreground: var(--ink-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --color-accent-strong: var(--accent-strong);
+  --color-accent-soft: var(--accent-soft);
+
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+  --radius-card: var(--radius-card-size);
+
+  --shadow-pop: var(--elevation-pop);
+
+  /* Type scale from the direction doc: KPI 36 regular, H1 28 medium, body 14, label 12. */
+  --text-kpi: 2.25rem;
+  --text-kpi--line-height: 1.1;
+  --text-h1: 1.75rem;
+  --text-h1--line-height: 1.2;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    @apply font-sans antialiased;
+  }
+  /* One icon set (Lucide), one stroke width. */
+  svg.lucide {
+    stroke-width: 1.5;
+  }
+  body {
+    @apply bg-background text-foreground text-sm;
+  }
+
+  /* Browser surfaces carry the palette too. */
+  ::selection {
+    background-color: var(--accent-soft);
+    color: var(--foreground);
+  }
+  input,
+  textarea {
+    caret-color: var(--primary);
+  }
+  html {
+    scrollbar-color: color-mix(in srgb, var(--foreground) 22%, transparent) transparent;
+    scrollbar-width: thin;
+  }
+  a {
+    text-underline-offset: 0.2em;
+  }
+  html {
+    /* Keep focused elements clear of the 64px sticky top bar. */
+    scroll-padding-top: 5rem;
+  }
+  a,
+  button,
+  [role="button"],
+  input,
+  select,
+  textarea {
+    touch-action: manipulation;
+  }
+  :focus-visible {
+    outline-color: var(--ring);
+  }
+
+  /*
+   * Reduced motion: keep fades (they still show that something opened or changed)
+   * but drop movement and zoom from tw-animate-css enter/exit animations.
+   */
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      --tw-enter-scale: 1 !important;
+      --tw-exit-scale: 1 !important;
+      --tw-enter-translate-x: 0 !important;
+      --tw-enter-translate-y: 0 !important;
+      --tw-exit-translate-x: 0 !important;
+      --tw-exit-translate-y: 0 !important;
+      scroll-behavior: auto !important;
+    }
+    .animate-pulse {
+      animation: none;
+    }
+  }
+}
+
+/* A white island on the canvas: no border, no shadow, 22px radius. */
+@utility surface-card {
+  border-radius: var(--radius-card-size);
+  background-color: var(--card);
+  color: var(--card-foreground);
+}
