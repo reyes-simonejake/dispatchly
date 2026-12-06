@@ -1,0 +1,28 @@
+{
+  "name": "@dispatchly/db",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Prisma schema, migrations (incl. RLS) and deterministic fictional seed.",
+  "scripts": {
+    "format": "prisma format --schema schema.prisma",
+    "validate": "prisma validate --schema schema.prisma",
+    "generate": "prisma generate --schema schema.prisma",
+    "migrate:dev": "prisma migrate dev --schema schema.prisma",
+    "migrate:deploy": "prisma migrate deploy --schema schema.prisma",
+    "seed": "tsx seed.ts",
+    "reset": "tsx reset.ts",
+    "reseed": "tsx reset.ts --seed",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "prisma": { "schema": "schema.prisma", "seed": "tsx seed.ts" },
+  "dependencies": {
+    "@prisma/client": "~6.19.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "prisma": "~6.19.3",
+    "tsx": "^4.19.0",
+    "typescript": "^5.8.0"
+  }
+}
