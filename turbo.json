@@ -2,10 +2,27 @@
   "$schema": "https://turbo.build/schema.json",
   "tasks": {
     "dev": { "cache": false, "persistent": true },
-    "build": { "dependsOn": ["^build"], "outputs": ["dist/**", ".next/**"] },
-    "lint": {},
-    "typecheck": { "dependsOn": ["^build"] },
-    "test": { "dependsOn": ["^build"] },
-    "e2e": { "dependsOn": ["build"], "cache": false }
+    "build": {
+      "dependsOn": ["^build"],
+      "env": ["VITE_*", "NODE_ENV"],
+      "outputs": ["dist/**", ".next/**"]
+    },
+    "lint": { "outputs": [] },
+    "typecheck": { "dependsOn": ["^build"], "outputs": [] },
+    "test": { "dependsOn": ["^build"], "outputs": ["coverage/**"] },
+    "test:integration": {
+      "dependsOn": ["^build"],
+      "cache": false,
+      "passThroughEnv": ["DATABASE_URL", "DIRECT_URL", "REDIS_URL", "NODE_ENV"]
+    },
+    "db:migrate:deploy": {
+      "cache": false,
+      "passThroughEnv": ["DATABASE_URL", "DIRECT_URL"]
+    },
+    "e2e": {
+      "dependsOn": ["build"],
+      "cache": false,
+      "passThroughEnv": ["BASE_URL", "CI"]
+    }
   }
 }
