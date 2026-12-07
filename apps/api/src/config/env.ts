@@ -44,8 +44,11 @@ export const EnvSchema = z
      * Makes RLS apply even when DATABASE_URL logs in as a member of it (e.g. the local superuser).
      */
     DB_APP_ROLE: z.string().regex(PG_ROLE_NAME, "must be a plain lowercase Postgres role name").default("dispatchly_app"),
-    /** Upper bound for one request transaction, in ms. */
-    DB_TX_TIMEOUT_MS: z.coerce.number().int().min(1000).max(60_000).default(10_000),
+    /**
+     * Upper bound for one request transaction, in ms: Prisma's interactive-transaction timeout AND Postgres
+     * statement_timeout / idle_in_transaction_session_timeout. Cannot be 0 (which would disable it; SEC-13).
+     */
+    DB_TX_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30_000).default(10_000),
     /** Comma-separated browser origins allowed by CORS. Empty = no cross-origin browser access. */
     CORS_ORIGINS: z
       .string()

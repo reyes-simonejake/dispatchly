@@ -111,7 +111,7 @@ describe("HTTP pipeline (no database)", () => {
       expect(res.body.user).toEqual({ id: USER, companyId: COMPANY, name: "Mara Demo", email: "mara@demo.test", role: "CITY_MANAGER", cityIds: [CITY_A] });
       expect(res.body.allCities).toBe(false);
       expect(fake.calls[0]).toEqual({ kind: "unsafe", sql: 'SET LOCAL ROLE "dispatchly_app"' });
-      expect(fake.calls[1]!.values).toEqual([COMPANY, USER, "CITY_MANAGER", CITY_A]);
+      expect(fake.calls[1]!.values).toEqual([COMPANY, USER, "CITY_MANAGER", CITY_A, "10000", "10000"]);
     });
 
     it("GET /me is 401 when the user is gone or inactive", async () => {
