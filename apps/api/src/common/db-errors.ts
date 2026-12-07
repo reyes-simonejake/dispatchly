@@ -1,0 +1,132 @@
+/**
+ * Maps database failures to HTTP problems. Pure (duck-typed, no Prisma import) so it is unit-testable.
+ *
+ * Never put the raw database message in a response or a log: Postgres messages can contain row values
+ * ("Failing row contains (...)") and Prisma messages contain query arguments, i.e. personal data.
+ */
+
+export interface MappedDbError {
+  status: number;
+  title: string;
+  detail: string;
+  /** Stable machine-readable reason for clients (constraint name or a named business rule). */
+  code: string;
+}
+
+interface ErrorLike {
+  name?: unknown;
+  code?: unknown;
+  message?: unknown;
+  meta?: Record<string, unknown> | undefined;
+}
+
+const SQLSTATE = /^[0-9A-Z]{5}$/;
+
+/** Prisma error codes that stand for a SQLSTATE. */
+const PRISMA_TO_SQLSTATE: Record<string, string> = {
+  P2002: "23505", // unique
+  P2003: "23503", // foreign key
+  P2004: "23514", // "A constraint failed on the database"
+  P2011: "23502", // not null
+};
+
+/** Business-rule triggers in prisma/migrations/*_invariants raise check_violation with these messages. */
+const TRIGGER_RULES: Array<{ pattern: RegExp; code: string; detail: string }> = [
+  {
+    pattern: /incomplete checklist/i,
+    code: "job_checklist_incomplete",
+    detail: "Complete every checklist item before marking the job done.",
+  },
+  {
+    pattern: /cannot be PAID without a successful payment/i,
+    code: "job_payment_missing",
+    detail: "A job can only be marked paid after a successful payment is recorded.",
+  },
+  {
+    pattern: /attribution is immutable/i,
+    code: "lead_attribution_immutable",
+    detail: "A lead's marketing source cannot be changed after it is created.",
+  },
+];
+
+function asErrorLike(err: unknown): ErrorLike | null {
+  return typeof err === "object" && err !== null ? (err as ErrorLike) : null;
+}
+
+function messageOf(e: ErrorLike): string {
+  return typeof e.message === "string" ? e.message : "";
+}
+
+/** Finds the Postgres SQLSTATE behind an error from Prisma (any client error class) or a raw pg driver. */
+export function extractSqlState(err: unknown): string | undefined {
+  const e = asErrorLike(err);
+  if (!e) return undefined;
+  const code = typeof e.code === "string" ? e.code : undefined;
+
+  // Raw query failures (P2010) and driver adapters carry the SQLSTATE in meta.
+  for (const key of ["code", "sqlState"]) {
+    const v = e.meta?.[key];
+    if (typeof v === "string" && SQLSTATE.test(v)) return v;
+  }
+  if (code && PRISMA_TO_SQLSTATE[code]) return PRISMA_TO_SQLSTATE[code];
+  if (code && SQLSTATE.test(code) && !code.startsWith("P")) return code; // node-postgres style
+  // PrismaClientUnknownRequestError: `PostgresError { code: "23514", ... }`
+  const m = /code:\s*"?([0-9A-Z]{5})"?/.exec(messageOf(e));
+  return m?.[1];
+}
+
+function checkConstraintName(message: string): string | undefined {
+  // Prisma's Debug-formatted errors escape the quotes (\"name\"); pg driver messages do not.
+  return /violates check constraint \\?"([a-z0-9_]+)\\?"/i.exec(message)?.[1];
+}
+
+/** Returns the HTTP problem for a database error, or null if it is not a recognised database error (→ 500). */
+export function mapDatabaseError(err: unknown): MappedDbError | null {
+  const e = asErrorLike(err);
+  if (!e) return null;
+
+  if (e.code === "P2025") {
+    return { status: 404, title: "Not Found", detail: "The record does not exist or you cannot access it.", code: "not_found" };
+  }
+  if (e.code === "P2028" || e.code === "P1001" || e.code === "P1008" || e.code === "P1017") {
+    return { status: 503, title: "Service Unavailable", detail: "The database is unavailable. Try again shortly.", code: "db_unavailable" };
+  }
+
+  const state = extractSqlState(err);
+  if (!state) return null;
+  const message = messageOf(e);
+
+  switch (state) {
+    case "23514": {
+      const constraint = checkConstraintName(message);
+      if (constraint) {
+        // A declarative CHECK: the submitted values are inconsistent (e.g. totals that do not add up).
+        return { status: 422, title: "Unprocessable Content", detail: "The values break a business rule.", code: constraint };
+      }
+      // A trigger: the change is not allowed in the record's current state.
+      const rule = TRIGGER_RULES.find((r) => r.pattern.test(message));
+      return {
+        status: 409,
+        title: "Conflict",
+        detail: rule?.detail ?? "This change is not allowed in the record's current state.",
+        code: rule?.code ?? "state_conflict",
+      };
+    }
+    case "23505":
+      return { status: 409, title: "Conflict", detail: "A record with the same unique value already exists.", code: "unique_violation" };
+    case "23503":
+      return { status: 422, title: "Unprocessable Content", detail: "A referenced record does not exist.", code: "foreign_key_violation" };
+    case "23502":
+      return { status: 422, title: "Unprocessable Content", detail: "A required value is missing.", code: "not_null_violation" };
+    case "42501":
+      // RLS WITH CHECK failure or a privilege the app role lacks (e.g. updating append-only audit_logs).
+      return { status: 403, title: "Forbidden", detail: "You are not allowed to make this change.", code: "forbidden" };
+    case "40001":
+    case "40P01":
+      return { status: 503, title: "Service Unavailable", detail: "The request conflicted with another one. Try again.", code: "retry" };
+    case "57014":
+      return { status: 503, title: "Service Unavailable", detail: "The request took too long. Try again.", code: "timeout" };
+    default:
+      return null;
+  }
+}
