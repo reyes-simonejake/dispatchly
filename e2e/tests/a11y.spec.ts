@@ -44,18 +44,10 @@ const SCREENS: Screen[] = [
   },
 ];
 
-/**
- * Violations already handed to frontend (handoffs/2026-12-07-qa-to-frontend-a11y.md). The "no new violations"
- * tests skip these rule ids so a regression elsewhere (contrast, names, landmarks) still fails the build.
- * The strict tests below are test.fixme until frontend fixes them; then delete KNOWN and the fixme.
- */
-const KNOWN_RULES = ["definition-list", "dlitem", "label-content-name-mismatch", "aria-required-attr"];
-
 /** A scan with a readable failure message: rule, impact, and the first few offending nodes. */
-async function scan(page: Page, skip: string[] = []) {
+async function scan(page: Page) {
   const results = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
-    .disableRules(skip)
     .analyze();
   return results.violations.map((v) => ({
     rule: v.id,
@@ -66,11 +58,24 @@ async function scan(page: Page, skip: string[] = []) {
   }));
 }
 
+/**
+ * Axe reads computed colours, so a scan taken while an element is mid-fade (or before the web font swaps in)
+ * can report a contrast failure that is gone a frame later. Wait until fonts are loaded and no animation or
+ * transition is running, then scan. This is a state wait, not a sleep.
+ */
+async function settled(page: Page) {
+  await page.evaluate(() => document.fonts.ready);
+  await expect
+    .poll(() => page.evaluate(() => document.getAnimations().filter((a) => a.playState === "running").length))
+    .toBe(0);
+}
+
 async function open(page: Page, screen: Screen, theme: "light" | "dark") {
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: theme });
   await page.goto(screen.path);
   await screen.ready(page);
   await expect(page.locator("html")).toHaveClass(theme === "dark" ? /dark/ : /^(?!.*dark).*$/);
+  await settled(page);
 }
 
 for (const theme of ["light", "dark"] as const) {
@@ -80,13 +85,7 @@ for (const theme of ["light", "dark"] as const) {
       test.describe(screen.name, () => {
         test.use({ persona: screen.persona });
 
-        test(`${screen.name}: no violations beyond the known, handed-off ones`, async ({ page }) => {
-          await open(page, screen, theme);
-          expect(await scan(page, KNOWN_RULES)).toEqual([]);
-        });
-
-        // Handoff: handoffs/2026-12-07-qa-to-frontend-a11y.md
-        test.fixme(`${screen.name}: no violations at all`, async ({ page }) => {
+        test(`${screen.name}: no violations at all`, async ({ page }) => {
           await open(page, screen, theme);
           expect(await scan(page)).toEqual([]);
         });

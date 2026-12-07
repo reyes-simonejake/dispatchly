@@ -25,4 +25,4 @@ tests/flows.spec.ts    mock scenarios, command palette, Today hold-to-finish, jo
 tests/a11y.spec.ts     axe on Dashboard, Inquiries, Invoices and Today, light and dark
 ```
 
-`test.fixme` tests are known bugs with a handoff in `handoffs/`.
+A test that exposes a real bug is marked `test.fixme` with the reason and a handoff in `handoffs/`; none are open now.
