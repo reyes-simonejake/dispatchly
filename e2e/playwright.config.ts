@@ -15,6 +15,9 @@ export default defineConfig({
   expect: { timeout: 7_000 },
   use: {
     baseURL,
+    // Fixed zone and locale so formatted times and the frozen clock are the same on every machine.
+    timezoneId: "Asia/Manila",
+    locale: "en-PH",
     trace: "on-first-retry",
     screenshot: "off",
     video: "off",
