@@ -13,7 +13,7 @@
     "test": "turbo run test",
     "test:integration": "turbo run test:integration",
     "e2e": "turbo run e2e",
-    "db:migrate:deploy": "turbo run db:migrate:deploy",
+    "db:migrate:deploy": "pnpm --filter @dispatchly/db migrate:deploy",
     "services:up": "docker compose up -d --wait",
     "services:down": "docker compose down",
     "services:reset": "docker compose down -v && docker compose up -d --wait"
