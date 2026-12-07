@@ -74,6 +74,16 @@ async function as(tx: Tx, role: string, ctx: { companyId?: string; userId?: stri
   );
 }
 
+/** JSON.stringify that tolerates bigint (assert messages are built eagerly). */
+const js = (v: unknown) => JSON.stringify(v, (_, x) => (typeof x === "bigint" ? Number(x) : x));
+
+/** The API before any session exists: the app role with every app.* setting cleared (settings are transaction-local, so clear them explicitly). */
+async function noSession(tx: Tx) {
+  await exec(tx, "RESET ROLE");
+  await q(tx, `SELECT set_config('app.company_id', '', true), set_config('app.user_id', '', true), set_config('app.role', '', true), set_config('app.city_ids', '', true)`);
+  await exec(tx, "SET LOCAL ROLE dispatchly_app");
+}
+
 async function main() {
   const [co] = await prisma.$queryRawUnsafe<{ id: string; slug: string; widgetKey: string; defaultCityId: string }[]>(
     `SELECT id, slug, "widgetKey", "defaultCityId" FROM companies LIMIT 1`,
@@ -103,7 +113,7 @@ async function main() {
               pg_has_role('dispatchly_api', 'dispatchly_app', 'MEMBER') AS member FROM pg_roles WHERE rolname = 'dispatchly_api'`,
     );
     assert(r, "role dispatchly_api does not exist");
-    assert(r.rolcanlogin && !r.rolinherit && !r.rolsuper && !r.rolbypassrls && !r.rolcreatedb && !r.rolcreaterole && r.member, JSON.stringify(r));
+    assert(r.rolcanlogin && !r.rolinherit && !r.rolsuper && !r.rolbypassrls && !r.rolcreatedb && !r.rolcreaterole && r.member, js(r));
   });
   await check("dispatchly_api has no table rights until it switches role (fails closed)", async () => {
     await rolledBack(async (tx) => {
@@ -182,7 +192,7 @@ async function main() {
       `SELECT (SELECT count(*) FROM users WHERE phone !~ '^\\+63 ') + (SELECT count(*) FROM customers WHERE phone !~ '^\\+63 ') AS bad,
               (SELECT count(*) FROM users WHERE "workingHours" IS NULL) AS nohours`,
     );
-    assert(Number(r!.bad) === 0 && Number(r!.nohours) === 0, JSON.stringify(r, (_, v) => (typeof v === "bigint" ? Number(v) : v)));
+    assert(Number(r!.bad) === 0 && Number(r!.nohours) === 0, js(r));
   });
 
   console.log("\ncompany lookup before a session");
@@ -244,7 +254,7 @@ async function main() {
     );
     const n = Number(r!.n);
     assert(n > 0 && Number(r!.distinct) === n, "references not unique");
-    assert(r!.mn === "JOB-000001" && r!.mx === `JOB-${String(n).padStart(6, "0")}` && r!.counter === n, JSON.stringify(r, (_, v) => (typeof v === "bigint" ? Number(v) : v)));
+    assert(r!.mn === "JOB-000001" && r!.mx === `JOB-${String(n).padStart(6, "0")}` && r!.counter === n, js(r));
   });
   await check("insert assigns the next reference under RLS; supplied/changed references are rejected; counter is private", async () => {
     await rolledBack(async (tx) => {
@@ -369,7 +379,7 @@ async function main() {
     const [c] = await prisma.$queryRawUnsafe<{ data_type: string; is_nullable: string }[]>(
       `SELECT data_type, is_nullable FROM information_schema.columns WHERE table_name = 'invoices' AND column_name = 'lastReminderAt'`,
     );
-    assert(c && c.data_type === "timestamp with time zone" && c.is_nullable === "YES", JSON.stringify(c));
+    assert(c && c.data_type === "timestamp with time zone" && c.is_nullable === "YES", js(c));
   });
 
 
@@ -581,7 +591,7 @@ async function main() {
          FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'users' ORDER BY ordinal_position`,
     );
     const denied = cols.filter((c) => !c.ok).map((c) => c.column_name).sort();
-    assert(JSON.stringify(denied) === JSON.stringify([...SECRET_COLS].sort()), `unreadable columns: ${denied.join(", ")}`);
+    assert(js(denied) === js([...SECRET_COLS].sort()), `unreadable columns: ${denied.join(", ")}`);
   });
   await check("login lookup still serves the credentials (SECURITY DEFINER), and /me-shaped reads work", async () => {
     await rolledBack(async (tx) => {
@@ -605,7 +615,7 @@ async function main() {
         await exec(tx, "RESET ROLE");
         await as(tx, role, ctx);
         const seen = (await q<{ id: string }>(tx, `SELECT id FROM users ORDER BY id`)).map((r) => r.id);
-        assert(JSON.stringify(seen) === JSON.stringify(expected), `${role} sees ${seen.length} users, expected ${expected.length} (self + same city)`);
+        assert(js(seen) === js(expected), `${role} sees ${seen.length} users, expected ${expected.length} (self + same city)`);
         assert(seen.length < Number(all[0]!.n), `${role} sees the whole company`);
         const uc = await q<{ userId: string; cityId: string }>(tx, `SELECT "userId", "cityId" FROM user_cities`);
         assert(uc.every((r) => r.cityId === fx.cityId || r.userId === ctx.userId), `${role} sees city rows of other cities`);
@@ -731,14 +741,14 @@ async function main() {
       const [b] = await q<{ jobId: string; bookingId: string }>(tx, `SELECT id AS "jobId", "bookingId" FROM jobs WHERE "bookingId" IS NOT NULL LIMIT 1`);
       await exec(tx, `DELETE FROM bookings WHERE id = '${b!.bookingId}'`);
       const [after] = await q<{ bookingId: string | null; companyId: string }>(tx, `SELECT "bookingId", "companyId" FROM jobs WHERE id = '${b!.jobId}'`);
-      assert(after!.bookingId === null && after!.companyId === co.id, JSON.stringify(after));
+      assert(after!.bookingId === null && after!.companyId === co.id, js(after));
       const N = "00000000-0000-4000-8000-0000000000c1";
       await exec(tx, `INSERT INTO customers (id, "companyId", "cityId", name, phone, "phoneNorm", "updatedAt") VALUES ('${N}', '${co.id}', '${fx.cityId}', 'Merge Target', '+63 900 000 0002', '+639000000002', now())`);
       const [dup] = await q<{ id: string }>(tx, `SELECT id FROM customers WHERE id <> '${N}' AND "cityId" = '${fx.cityId}' LIMIT 1`);
-      await exec(tx, `UPDATE customers SET "mergedIntoId" = '${N}' WHERE id = '${dup!.id}'`);
+      await exec(tx, `UPDATE customers SET "mergedIntoId" = '${N}', "deletedAt" = now() WHERE id = '${dup!.id}'`); // merged rows are always soft-deleted (Phase 2)
       await exec(tx, `DELETE FROM customers WHERE id = '${N}'`);
       const [m] = await q<{ mergedIntoId: string | null; companyId: string }>(tx, `SELECT "mergedIntoId", "companyId" FROM customers WHERE id = '${dup!.id}'`);
-      assert(m!.mergedIntoId === null && m!.companyId === co.id, JSON.stringify(m));
+      assert(m!.mergedIntoId === null && m!.companyId === co.id, js(m));
     });
   });
 
@@ -797,6 +807,390 @@ async function main() {
     const [a] = await prisma.$queryRawUnsafe<{ passwordHash: string }[]>(`SELECT "passwordHash" FROM users WHERE role = 'ADMIN' LIMIT 1`);
     if (isLocalTarget()) assert(a!.passwordHash.startsWith("$argon2id$"), "local seed keeps the demo hash");
     else assert(process.env.SEED_DEMO_ADMIN_LOGIN === "1" || !a!.passwordHash.startsWith("$argon2id$"), "admin login must be disabled on a non-local seed");
+  });
+
+  // ════════════════════════════════════════════════════════════════════════════════════════════════════════
+  // Phase 2: sessions cut-off, customer dedupe and merge, first touch, routing log, SLA clock and load, public intake.
+  // ════════════════════════════════════════════════════════════════════════════════════════════════════════
+  const svcId = (await prisma.$queryRawUnsafe<{ id: string }[]>(`SELECT id FROM services ORDER BY id LIMIT 1`))[0]!.id;
+  const E = (n: number) => `00000000-0000-4000-8000-00000000e${String(n).padStart(3, "0")}`;
+  const insCust = (tx: Tx, id: string, cityId: string, phone: string, email: string | null = null, companyId = co.id) =>
+    exec(tx, `INSERT INTO customers (id, "companyId", "cityId", name, phone, email, "updatedAt") VALUES ($1::uuid, $2::uuid, $3::uuid, 'Test Person', $4, $5, now())`, id, companyId, cityId, phone, email);
+  const insLead = (tx: Tx, id: string, cityId: string, customerId: string, createdAt: string, channel: string, source: string | null = null) =>
+    exec(tx, `INSERT INTO leads (id, "companyId", "cityId", "serviceId", "customerId", name, phone, channel, "utmSource", "createdAt", "updatedAt")
+              VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, 'Test Person', '+63 900 000 0000', $6::"LeadChannel", $7, $8::timestamptz, $8::timestamptz)`,
+      id, co.id, cityId, svcId, customerId, channel, source, createdAt);
+  const rolesCtx: [string, { companyId?: string; userId?: string; cityIds?: string[] }, string | null][] = [
+    ["ADMIN", ctxAdmin, adminId], ["SYSTEM", { companyId: co.id }, null], ["CITY_MANAGER", ctxMgr, mgrOf], ["STAFF", ctxStaff, fx.staffId], ["SUBCONTRACTOR", ctxCrew, fx.crewId],
+  ];
+
+  console.log("\nPhase 2: session cut-off (users.sessionsValidAfter)");
+  await check("sessionsValidAfter is a nullable timestamptz that every login role can read on its own row but nobody can UPDATE; credentials stay hidden", async () => {
+    const [c] = await prisma.$queryRawUnsafe<{ data_type: string; is_nullable: string }[]>(
+      `SELECT data_type, is_nullable FROM information_schema.columns WHERE table_name = 'users' AND column_name = 'sessionsValidAfter'`);
+    assert(c && c.data_type === "timestamp with time zone" && c.is_nullable === "YES", js(c));
+    await rolledBack(async (tx) => {
+      for (const [role, ctx, self] of rolesCtx) {
+        await exec(tx, "RESET ROLE");
+        await as(tx, role, ctx);
+        const rows = await q<{ sessionsValidAfter: Date | null }>(tx, `SELECT "sessionsValidAfter" FROM users ${self ? `WHERE id = '${self}'` : "LIMIT 1"}`);
+        assert(rows.length === 1, `${role} cannot read sessionsValidAfter of its own row`);
+        await expectFail(tx, `${role} updates it`, `UPDATE users SET "sessionsValidAfter" = now() WHERE id = '${fx.staffId}'`, "permission denied");
+        await expectFail(tx, `${role} reads passwordHash`, `SELECT "passwordHash" FROM users`, "permission denied");
+      }
+    });
+  });
+  await check("app_revoke_sessions: self or admin only, same company, monotonic, not executable by PUBLIC", async () => {
+    const [f] = await prisma.$queryRawUnsafe<{ proacl: string }[]>(`SELECT proacl::text FROM pg_proc WHERE proname = 'app_revoke_sessions'`);
+    assert(f && !/(^\{|,)=X\//.test(f.proacl) && f.proacl.includes("dispatchly_app=X"), `acl ${f?.proacl}`);
+    await rolledBack(async (tx) => {
+      await as(tx, "STAFF", ctxStaff);
+      const [r1] = await q<{ t: Date }>(tx, `SELECT app_revoke_sessions() AS t`);
+      const [own] = await q<{ v: Date }>(tx, `SELECT "sessionsValidAfter" v FROM users WHERE id = '${fx.staffId}'`);
+      assert(own!.v.getTime() === r1!.t.getTime(), "stored cut-off differs from the returned one");
+      const [r2] = await q<{ t: Date }>(tx, `SELECT app_revoke_sessions('${fx.staffId}') AS t`);
+      assert(r2!.t.getTime() >= r1!.t.getTime(), "cut-off moved backwards");
+      await expectFail(tx, "staff revokes a colleague", `SELECT app_revoke_sessions('${fx.crewId}')`, "not allowed");
+      await exec(tx, "RESET ROLE");
+      await as(tx, "ADMIN", ctxAdmin);
+      await q(tx, `SELECT app_revoke_sessions('${fx.crewId}')`);
+      await exec(tx, "RESET ROLE");
+      await as(tx, "ADMIN", { companyId: "00000000-0000-4000-8000-0000000000ff", userId: adminId });
+      await expectFail(tx, "admin of another company", `SELECT app_revoke_sessions('${fx.staffId}')`, "user not found");
+      await noSession(tx);
+      await expectFail(tx, "no session", `SELECT app_revoke_sessions('${fx.staffId}')`, "not allowed");
+    });
+  });
+
+  console.log("\nPhase 2: customer dedupe");
+  await check("phone and email are normalised by the database (Philippine formats, forged phoneNorm ignored, bad phone rejected)", async () => {
+    const [n] = await prisma.$queryRawUnsafe<Record<string, string | null>[]>(
+      `SELECT app_norm_phone('0917 123 4567') a, app_norm_phone('+63 917-123-4567') b, app_norm_phone('639171234567') c, app_norm_phone('(02) 8123 4567') d,
+              app_norm_phone('12') e, app_norm_phone(NULL) f, app_norm_email('  Ana@Example.TEST ') g, app_norm_email('  ') h`);
+    assert(n!.a === "+639171234567" && n!.b === "+639171234567" && n!.c === "+639171234567", js(n));
+    assert(n!.d === "+63281234567" && n!.e === null && n!.f === null && n!.g === "ana@example.test" && n!.h === null, js(n));
+    await rolledBack(async (tx) => {
+      await exec(tx, `INSERT INTO customers (id, "companyId", "cityId", name, phone, "phoneNorm", email, "emailNorm", "updatedAt")
+                      VALUES ($1::uuid, $2::uuid, $3::uuid, 'Forger', '0917 000 0001', 'forged', 'MiXed@Example.test', 'forged@x.test', now())`, E(1), co.id, cityA.id);
+      const [r] = await q<{ phoneNorm: string; emailNorm: string }>(tx, `SELECT "phoneNorm", "emailNorm" FROM customers WHERE id = $1::uuid`, E(1));
+      assert(r!.phoneNorm === "+639170000001" && r!.emailNorm === "mixed@example.test", js(r));
+      await expectFail(tx, "bad phone", `INSERT INTO customers (id, "companyId", "cityId", name, phone, "updatedAt") VALUES ($1::uuid, $2::uuid, $3::uuid, 'x', 'call me', now())`, "phone number is not valid", E(2), co.id, cityA.id);
+    });
+  });
+  await check("a second live customer with the same phone or email in the company is refused (23505); another company, deleted and merged rows are not blocked", async () => {
+    await rolledBack(async (tx) => {
+      await insCust(tx, E(3), cityA.id, "+63 900 099 0001", "dup.probe@example.test");
+      await expectFail(tx, "same phone, other format, other city", `INSERT INTO customers (id, "companyId", "cityId", name, phone, "updatedAt") VALUES ($1::uuid, $2::uuid, $3::uuid, 'x', '0900 099 0001', now())`, `"phoneNorm"`, E(4), co.id, cityB.id);
+      await expectFail(tx, "same email, different case", `INSERT INTO customers (id, "companyId", "cityId", name, phone, email, "updatedAt") VALUES ($1::uuid, $2::uuid, $3::uuid, 'x', '+63 900 099 0002', 'DUP.PROBE@example.test', now())`, `"emailNorm"`, E(4), co.id, cityA.id);
+      await insCust(tx, E(5), cityA.id, "+63 900 099 0003", null); // no email: many NULL emails are fine
+      await insCust(tx, E(6), cityA.id, "+63 900 099 0004", null);
+      // another company may use the same phone
+      await exec(tx, `INSERT INTO companies (id, name, slug, "updatedAt") VALUES ($1::uuid, 'Other Demo Co', 'other-demo-e1', now())`, E(10));
+      await exec(tx, `INSERT INTO cities (id, "companyId", name, slug, "serviceAreaCodes", "updatedAt") VALUES ($1::uuid, $2::uuid, 'Other City', 'other-city', ARRAY[]::text[], now())`, E(11), E(10));
+      await insCust(tx, E(12), E(11), "+63 900 099 0001", "dup.probe@example.test", E(10));
+      // soft-deleted rows do not hold the number
+      await exec(tx, `UPDATE customers SET "deletedAt" = now() WHERE id = $1::uuid`, E(3));
+      await insCust(tx, E(13), cityA.id, "+63 900 099 0001", "dup.probe@example.test");
+    });
+  });
+  await check("find-or-create: new -> created; same phone in another format -> the same customer; email-only match; both match different customers -> suggestion", async () => {
+    await rolledBack(async (tx) => {
+      await as(tx, "SYSTEM", { companyId: co.id });
+      const f = (name: string, phone: string, email: string | null) =>
+        q<{ customerId: string; cityId: string; created: boolean; matchedBy: string | null; otherMatchId: string | null }>(
+          tx, `SELECT * FROM app_customer_find_or_create($1::uuid, $2::uuid, $3, $4, $5)`, co.id, cityA.id, name, phone, email);
+      const [a] = await f("Probe A", "0917 555 0001", "probe.a@example.test");
+      assert(a!.created && a!.matchedBy === null && a!.cityId === cityA.id, js(a));
+      const [b] = await f("Probe A again", "+63 917 555 0001", null);
+      assert(!b!.created && b!.customerId === a!.customerId && b!.matchedBy === "PHONE", js(b));
+      const [c] = await f("Probe A third", "0917 555 0099", "PROBE.A@example.test");
+      assert(!c!.created && c!.customerId === a!.customerId && c!.matchedBy === "EMAIL", js(c));
+      const [d] = await f("Probe D", "0917 555 0002", "probe.d@example.test");
+      assert(d!.created, "second probe should be new");
+      const [e] = await f("Mixed", "+63 917 555 0002", "probe.a@example.test");
+      assert(!e!.created && e!.customerId === d!.customerId && e!.matchedBy === "PHONE" && e!.otherMatchId === a!.customerId, js(e));
+      const [cnt] = await q<{ n: bigint }>(tx, `SELECT count(*) n FROM customers WHERE "phoneNorm" IN ('+639175550001', '+639175550002')`);
+      assert(Number(cnt!.n) === 2, `expected 2 customers, got ${cnt!.n}`);
+      await expectFail(tx, "invalid phone", `SELECT * FROM app_customer_find_or_create($1::uuid, $2::uuid, 'x', 'abc', NULL)`, "phone number is not valid", co.id, cityA.id);
+    });
+  });
+  await check("find-or-create under RLS: a manager cannot find or create around a customer of a city they cannot see", async () => {
+    await rolledBack(async (tx) => {
+      await insCust(tx, E(20), cityB.id, "+63 900 099 0020", null);
+      await as(tx, "CITY_MANAGER", mA);
+      const rows = await q<{ n: bigint }>(tx, `SELECT count(*) n FROM customers WHERE id = $1::uuid`, E(20));
+      assert(Number(rows[0]!.n) === 0, "city A manager should not see the city B customer");
+      await expectFail(tx, "invisible duplicate", `SELECT * FROM app_customer_find_or_create($1::uuid, $2::uuid, 'x', '+63 900 099 0020', NULL)`, "outside your access", co.id, cityA.id);
+      const [created] = await q<{ created: boolean }>(tx, `SELECT created FROM app_customer_find_or_create($1::uuid, $2::uuid, 'Fresh', '+63 900 099 0021', NULL)`, co.id, cityA.id);
+      assert(created!.created, "a genuinely new contact should be created for the manager's city");
+      await expectFail(tx, "other company id", `SELECT * FROM app_customer_find_or_create($1::uuid, $2::uuid, 'x', '+63 900 099 0022', NULL)`, "row-level security", "00000000-0000-4000-8000-0000000000ff", cityA.id);
+    });
+  });
+  await check("race: concurrent find-or-create calls with the same contact leave exactly ONE customer", async () => {
+    const phone = "+63 900 099 7001";
+    try {
+      const run = (i: number) =>
+        prisma.$transaction(async (tx) => {
+          await as(tx, "SYSTEM", { companyId: co.id });
+          const [r] = await q<{ customerId: string; created: boolean }>(
+            tx, `SELECT "customerId", created FROM app_customer_find_or_create($1::uuid, $2::uuid, $3, $4, $5)`, co.id, cityA.id, `Racer ${i}`, i % 2 ? "0900 099 7001" : phone, i % 2 ? "racer@example.test" : null);
+          return r!;
+        });
+      const res = await Promise.all([0, 1, 2, 3, 4, 5].map(run));
+      const [cnt] = await prisma.$queryRawUnsafe<{ n: bigint }[]>(`SELECT count(*) n FROM customers WHERE "phoneNorm" = '+639000997001'`);
+      assert(Number(cnt!.n) === 1, `expected 1 customer, got ${cnt!.n}`);
+      assert(new Set(res.map((r) => r.customerId)).size === 1, "calls returned different customers");
+      assert(res.filter((r) => r.created).length === 1, `expected exactly one creator, got ${res.filter((r) => r.created).length}`);
+    } finally {
+      await prisma.$executeRawUnsafe(`DELETE FROM customers WHERE "phoneNorm" = '+639000997001'`);
+    }
+  });
+
+  console.log("\nPhase 2: customer merge");
+  await check("merge re-points leads, quotes, jobs, invoices, addresses and notes in one call; frees the phone; keeps the earlier first touch; audits", async () => {
+    await rolledBack(async (tx) => {
+      const [j] = await q<{ customerId: string }>(tx, `SELECT "customerId" FROM jobs WHERE id = $1::uuid`, fx.jobId);
+      const dupe = j!.customerId;
+      const [dp] = await q<{ phoneNorm: string; cityId: string }>(tx, `SELECT "phoneNorm", "cityId" FROM customers WHERE id = $1::uuid`, dupe);
+      await insCust(tx, E(30), dp!.cityId, "+63 900 099 0030", "survivor.probe@example.test");
+      await exec(tx, `INSERT INTO customer_notes (id, "companyId", "cityId", "customerId", body, "authorId") VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 'written by someone else', $5::uuid)`, E(31), co.id, dp!.cityId, dupe, adminId);
+      const kids = async (cust: string) => (await q<Record<string, bigint>>(tx,
+        `SELECT (SELECT count(*) FROM leads WHERE "customerId" = $1::uuid) leads, (SELECT count(*) FROM quotes WHERE "customerId" = $1::uuid) quotes,
+                (SELECT count(*) FROM bookings WHERE "customerId" = $1::uuid) bookings, (SELECT count(*) FROM jobs WHERE "customerId" = $1::uuid) jobs,
+                (SELECT count(*) FROM invoices WHERE "customerId" = $1::uuid) invoices, (SELECT count(*) FROM addresses WHERE "customerId" = $1::uuid) addresses,
+                (SELECT count(*) FROM customer_notes WHERE "customerId" = $1::uuid) notes`, cust))[0]!;
+      const before = await kids(dupe);
+      assert(Number(before.jobs) > 0 && Number(before.invoices) > 0 && Number(before.addresses) > 0 && Number(before.notes) > 0, `fixture too thin: ${js(before)}`);
+      const [ft0] = await q<{ firstTouchAt: Date | null }>(tx, `SELECT "firstTouchAt" FROM customers WHERE id = $1::uuid`, dupe);
+      await as(tx, "CITY_MANAGER", { companyId: co.id, userId: mgrOf, cityIds: [dp!.cityId] });
+      const [res] = await q<{ m: Record<string, number | string> }>(tx, `SELECT app_merge_customers($1::uuid, $2::uuid, 'probe') AS m`, E(30), dupe);
+      for (const k of ["leads", "quotes", "bookings", "jobs", "invoices", "addresses"] as const) assert(res!.m[k] === Number(before[k]), `${k}: moved ${res!.m[k]} of ${before[k]}`);
+      assert(res!.m.notes === Number(before.notes), `notes: moved ${res!.m.notes} of ${before.notes}`);
+      await exec(tx, "RESET ROLE");
+      const left = await kids(dupe);
+      assert(Object.values(left).every((v) => Number(v) === 0), `duplicate still owns rows: ${js(left)}`);
+      const after = await kids(E(30));
+      assert(Number(after.jobs) === Number(before.jobs) && Number(after.notes) === Number(before.notes) + 1, `survivor: ${js(after)}`);
+      const [d] = await q<{ mergedIntoId: string; deletedAt: Date | null }>(tx, `SELECT "mergedIntoId", "deletedAt" FROM customers WHERE id = $1::uuid`, dupe);
+      assert(d!.mergedIntoId === E(30) && d!.deletedAt !== null, js(d));
+      const [s] = await q<{ firstTouchAt: Date | null }>(tx, `SELECT "firstTouchAt" FROM customers WHERE id = $1::uuid`, E(30));
+      assert((ft0!.firstTouchAt === null) === (s!.firstTouchAt === null) && (!ft0!.firstTouchAt || s!.firstTouchAt!.getTime() === ft0!.firstTouchAt.getTime()), "survivor did not adopt the earlier first touch");
+      const [aud] = await q<{ n: bigint }>(tx, `SELECT count(*) n FROM audit_logs WHERE entity = 'customer' AND "entityId" = $1 AND after->>'survivorId' = $1`, E(30));
+      assert(Number(aud!.n) === 1, "no audit row for the merge");
+      await insCust(tx, E(32), dp!.cityId, dp!.phoneNorm); // the merged customer's phone is free again
+    });
+  });
+  await check("merge is refused for field roles, no session, other cities, other companies, the same or an already merged customer; merged rows cannot be un-merged or chained", async () => {
+    await rolledBack(async (tx) => {
+      await insCust(tx, E(40), cityA.id, "+63 900 099 0040");
+      await insCust(tx, E(41), cityA.id, "+63 900 099 0041");
+      await insCust(tx, E(42), cityB.id, "+63 900 099 0042");
+      for (const [role, ctx] of [["STAFF", ctxStaff], ["SUBCONTRACTOR", ctxCrew]] as const) {
+        await exec(tx, "RESET ROLE");
+        await as(tx, role, ctx);
+        await expectFail(tx, `${role} merges`, `SELECT app_merge_customers($1::uuid, $2::uuid)`, "not allowed", E(40), E(41));
+      }
+      await noSession(tx);
+      await expectFail(tx, "no session", `SELECT app_merge_customers($1::uuid, $2::uuid)`, "not allowed", E(40), E(41));
+      await exec(tx, "RESET ROLE");
+      await as(tx, "CITY_MANAGER", mA);
+      await expectFail(tx, "other city", `SELECT app_merge_customers($1::uuid, $2::uuid)`, "outside your cities", E(40), E(42));
+      await expectFail(tx, "same customer twice", `SELECT app_merge_customers($1::uuid, $1::uuid)`, "two different customers", E(40));
+      await exec(tx, "RESET ROLE");
+      await as(tx, "ADMIN", { companyId: "00000000-0000-4000-8000-0000000000ff", userId: adminId });
+      await expectFail(tx, "other company", `SELECT app_merge_customers($1::uuid, $2::uuid)`, "customer not found", E(40), E(41));
+      await exec(tx, "RESET ROLE");
+      await as(tx, "ADMIN", ctxAdmin);
+      await q(tx, `SELECT app_merge_customers($1::uuid, $2::uuid)`, E(40), E(41));
+      await expectFail(tx, "already merged", `SELECT app_merge_customers($1::uuid, $2::uuid)`, "must be live", E(40), E(41));
+      await exec(tx, "RESET ROLE");
+      await expectFail(tx, "un-merge", `UPDATE customers SET "mergedIntoId" = NULL WHERE id = '${E(41)}'`, "cannot be un-merged");
+      await insCust(tx, E(43), cityA.id, "+63 900 099 0043");
+      await expectFail(tx, "chain into a merged customer", `UPDATE customers SET "mergedIntoId" = '${E(41)}', "deletedAt" = now() WHERE id = '${E(43)}'`, "itself merged");
+      await expectFail(tx, "merged but not deleted", `UPDATE customers SET "mergedIntoId" = '${E(40)}' WHERE id = '${E(43)}'`, "customers_merged_is_deleted");
+    });
+  });
+
+  console.log("\nPhase 2: first-touch attribution");
+  await check("the earliest lead sets the customer's first touch; later leads do not move it; it cannot be edited; lead attribution stays immutable", async () => {
+    await rolledBack(async (tx) => {
+      await insCust(tx, E(50), cityA.id, "+63 900 099 0050");
+      await insLead(tx, E(51), cityA.id, E(50), "2026-05-10T01:00:00Z", "GOOGLE_ADS", "google");
+      const ft = () => q<{ firstTouchChannel: string; firstTouchLeadId: string; firstTouchAt: Date }>(tx, `SELECT "firstTouchChannel", "firstTouchLeadId", "firstTouchAt" FROM customers WHERE id = $1::uuid`, E(50)).then((r) => r[0]!);
+      let r = await ft();
+      assert(r.firstTouchChannel === "GOOGLE_ADS" && r.firstTouchLeadId === E(51), js(r));
+      await insLead(tx, E(52), cityA.id, E(50), "2026-05-20T01:00:00Z", "META_ADS", "facebook");
+      r = await ft();
+      assert(r.firstTouchLeadId === E(51), "a later lead moved the first touch");
+      await insLead(tx, E(53), cityA.id, E(50), "2026-05-01T01:00:00Z", "ORGANIC", "google");
+      r = await ft();
+      assert(r.firstTouchChannel === "ORGANIC" && r.firstTouchLeadId === E(53), "an earlier lead should win");
+      await expectFail(tx, "edit first touch", `UPDATE customers SET "firstTouchChannel" = 'DIRECT' WHERE id = '${E(50)}'`, "first-touch attribution is immutable");
+      await expectFail(tx, "lead attribution", `UPDATE leads SET "utmSource" = 'x' WHERE id = '${E(53)}'`, "lead attribution is immutable");
+      // linking an existing lead later also carries it
+      await insCust(tx, E(54), cityA.id, "+63 900 099 0054");
+      await exec(tx, `UPDATE leads SET "customerId" = $1::uuid WHERE id = $2::uuid`, E(54), E(52));
+      const [m] = await q<{ firstTouchLeadId: string }>(tx, `SELECT "firstTouchLeadId" FROM customers WHERE id = $1::uuid`, E(54));
+      assert(m!.firstTouchLeadId === E(52), "linking a lead later did not carry attribution");
+    });
+  });
+
+  console.log("\nPhase 2: routing decision log");
+  await check("decisions store kind, rule version, explanation, candidates and previous assignee; bad shapes are refused; the log stays append-only", async () => {
+    await rolledBack(async (tx) => {
+      await insCust(tx, E(60), cityA.id, "+63 900 099 0060");
+      await insLead(tx, E(61), cityA.id, E(60), "2026-05-10T01:00:00Z", "DIRECT");
+      const ins = (extra: string, vals: string) =>
+        `INSERT INTO lead_routing_decisions (id, "companyId", "cityId", "leadId", rule ${extra}) VALUES (gen_random_uuid(), '${co.id}', '${cityA.id}', '${E(61)}', 'r' ${vals})`;
+      await exec(tx, ins(`, kind, "ruleVersion", explanation, candidates, "assigneeId", "previousAssigneeId", "actorId"`,
+        `, 'SLA_BREACH', 2, 'moved', '[{"userId":"x","selected":true,"reasons":["a"]}]'::jsonb, '${mgrA}', '${mgrB}', NULL`));
+      await expectFail(tx, "SLA_BREACH without previous", ins(`, kind`, `, 'SLA_BREACH'`), "lead_routing_breach_has_previous");
+      await expectFail(tx, "MANUAL without actor", ins(`, kind`, `, 'MANUAL'`), "lead_routing_manual_has_actor");
+      await exec(tx, ins(`, kind, "actorId"`, `, 'MANUAL', '${mgrA}'`));
+      await expectFail(tx, "candidates not an array", ins(`, candidates`, `, '{"a":1}'::jsonb`), "lead_routing_candidates_shape");
+      await expectFail(tx, "rule version 0", ins(`, "ruleVersion"`, `, 0`), "lead_routing_rule_version");
+      await expectFail(tx, "append-only", `UPDATE lead_routing_decisions SET explanation = 'x'`, "append-only");
+    });
+  });
+  await check("the seed carries the Phase 2 story: initial, SLA_BREACH and MANUAL decisions with candidates, previous assignee and timeline events", async () => {
+    const kinds = await prisma.$queryRawUnsafe<{ kind: string; n: bigint; withCands: bigint; withExpl: bigint; withPrev: bigint }[]>(
+      `SELECT kind::text, count(*) n, count(candidates) "withCands", count(explanation) "withExpl", count("previousAssigneeId") "withPrev" FROM lead_routing_decisions GROUP BY kind`);
+    const by = Object.fromEntries(kinds.map((k) => [k.kind, k]));
+    for (const k of ["INITIAL", "SLA_BREACH", "MANUAL"]) assert(by[k] && Number(by[k].n) > 0, `no ${k} decision in the seed`);
+    assert(kinds.every((k) => k.n === k.withCands && k.n === k.withExpl), "every decision should carry candidates and an explanation");
+    assert(Number(by.SLA_BREACH!.withPrev) === Number(by.SLA_BREACH!.n), "SLA_BREACH without previous assignee");
+    const [o] = await prisma.$queryRawUnsafe<{ n: bigint }[]>(
+      `SELECT count(*) n FROM leads WHERE status = 'ASSIGNED' AND "firstContactAt" IS NULL AND "slaDueAt" < TIMESTAMPTZ '2026-06-01 09:00:00+00' AND "slaBreachedAt" IS NULL AND "deletedAt" IS NULL`);
+    assert(Number(o!.n) >= 1, "the seed has no overdue, not-yet-swept lead");
+    const [r] = await prisma.$queryRawUnsafe<{ n: bigint }[]>(
+      `SELECT count(*) n FROM leads l WHERE l."slaBreachedAt" IS NOT NULL AND EXISTS (SELECT 1 FROM lead_routing_decisions d WHERE d."leadId" = l.id AND d.kind = 'SLA_BREACH')
+         AND EXISTS (SELECT 1 FROM lead_events e WHERE e."leadId" = l.id AND e.text LIKE 'SLA breached%')`);
+    assert(Number(r!.n) >= 1, "the seed has no breached-and-reassigned lead with timeline events");
+    const [mp] = await prisma.$queryRawUnsafe<{ merged: bigint; moved: bigint; audit: bigint; repeatMatched: bigint }[]>(
+      `SELECT (SELECT count(*) FROM customers WHERE "mergedIntoId" IS NOT NULL) merged,
+              (SELECT count(*) FROM leads l JOIN customers c ON c.id = l."customerId" WHERE c.name = 'Ramil Navarro' AND c."mergedIntoId" IS NULL AND c."deletedAt" IS NULL) moved,
+              (SELECT count(*) FROM audit_logs WHERE entity = 'customer' AND reason LIKE '%second phone%') audit,
+              (SELECT count(*) FROM leads WHERE phone = '0900 003 0001') "repeatMatched"`);
+    assert(Number(mp!.merged) === 1 && Number(mp!.moved) === 2 && Number(mp!.audit) === 1 && Number(mp!.repeatMatched) === 1, js(mp));
+    const [ft] = await prisma.$queryRawUnsafe<{ firstTouchChannel: string }[]>(`SELECT "firstTouchChannel" FROM customers WHERE name = 'Rhea Imperial'`);
+    assert(ft!.firstTouchChannel === "ORGANIC", "returning customer should keep the organic first touch");
+  });
+
+  console.log("\nPhase 2: SLA clock and routing load");
+  await check("slaDueAt defaults to createdAt + the company SLA when omitted; an explicit value stays; contact cannot precede arrival", async () => {
+    await rolledBack(async (tx) => {
+      await insCust(tx, E(70), cityA.id, "+63 900 099 0070");
+      await insLead(tx, E(71), cityA.id, E(70), "2026-05-10T01:00:00Z", "DIRECT");
+      const [l] = await q<{ d: number }>(tx, `SELECT extract(epoch FROM ("slaDueAt" - "createdAt"))::int d FROM leads WHERE id = $1::uuid`, E(71));
+      const [c] = await q<{ m: number }>(tx, `SELECT "leadSlaMinutes" m FROM companies WHERE id = $1::uuid`, co.id);
+      assert(l!.d === c!.m * 60, `slaDueAt - createdAt = ${l!.d}s, expected ${c!.m * 60}s`);
+      await exec(tx, `INSERT INTO leads (id, "companyId", "cityId", "serviceId", name, phone, channel, "slaDueAt", "createdAt", "updatedAt")
+                      VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 'x', '+63 900 000 0000', 'DIRECT', '2026-05-10T05:00:00Z', '2026-05-10T01:00:00Z', now())`, E(72), co.id, cityA.id, svcId);
+      const [e] = await q<{ d: number }>(tx, `SELECT extract(epoch FROM ("slaDueAt" - "createdAt"))::int d FROM leads WHERE id = $1::uuid`, E(72));
+      assert(e!.d === 4 * 3600, "explicit slaDueAt was overwritten");
+      await expectFail(tx, "contact before arrival", `UPDATE leads SET "firstContactAt" = "createdAt" - interval '1 minute' WHERE id = '${E(71)}'`, "leads_first_contact_order");
+      await expectFail(tx, "raw IP as fingerprint", `UPDATE leads SET "intakeFingerprint" = '203.0.113.7' WHERE id = '${E(71)}'`, "leads_fingerprint_shape");
+    });
+  });
+  const [tgt] = await prisma.$queryRawUnsafe<{ cityId: string }[]>(
+    `SELECT uc."cityId" FROM user_cities uc JOIN user_services us ON us."userId" = uc."userId" JOIN users u ON u.id = uc."userId"
+      WHERE u.role = 'STAFF' GROUP BY 1, us."serviceId" ORDER BY count(*) DESC, 1, us."serviceId" LIMIT 1`);
+  const otherCity = cities.find((c) => c.id !== tgt!.cityId)!;
+  const otherMgr = await userIn("CITY_MANAGER", otherCity.id);
+  await check("app_routing_candidates: open-lead load equals a direct count, headroom = capacity - load, no crew, RLS limits a manager to their cities", async () => {
+    await rolledBack(async (tx) => {
+      const [t] = await q<{ cityId: string; serviceId: string }>(tx,
+        `SELECT uc."cityId", us."serviceId" FROM user_cities uc JOIN user_services us ON us."userId" = uc."userId" JOIN users u ON u.id = uc."userId"
+          WHERE u.role = 'STAFF' GROUP BY 1, 2 ORDER BY count(*) DESC, 1, 2 LIMIT 1`);
+      await as(tx, "SYSTEM", { companyId: co.id });
+      const rows = await q<{ userId: string; role: string; leadCapacity: number; openLeads: number; headroom: number; lastAssignedAt: Date | null }>(
+        tx, `SELECT * FROM app_routing_candidates($1::uuid, $2::uuid)`, t!.cityId, t!.serviceId);
+      assert(rows.length >= 2, `only ${rows.length} candidates`);
+      assert(rows.every((r) => r.role === "STAFF" || r.role === "CITY_MANAGER"), "crew leaked into the candidates");
+      for (const r of rows) {
+        const [n] = await q<{ n: bigint }>(tx, `SELECT count(*) n FROM leads WHERE "assigneeId" = $1::uuid AND status IN ('NEW','ASSIGNED','CONTACTED','QUOTED') AND "deletedAt" IS NULL`, r.userId);
+        assert(r.openLeads === Number(n!.n) && r.headroom === r.leadCapacity - r.openLeads, `${r.userId}: ${js(r)} vs ${n!.n}`);
+      }
+      assert(rows.some((r) => r.lastAssignedAt !== null), "no lastAssignedAt (round-robin needs it)");
+      await exec(tx, "RESET ROLE");
+      await as(tx, "CITY_MANAGER", { companyId: co.id, userId: otherMgr, cityIds: [otherCity.id] });
+      const seen = await q<{ userId: string }>(tx, `SELECT * FROM app_routing_candidates($1::uuid, $2::uuid)`, t!.cityId, t!.serviceId);
+      assert(seen.every((r) => rows.some((x) => x.userId === r.userId)) && seen.length < rows.length, `manager of another city saw ${seen.length} of ${rows.length} candidates`);
+    });
+  });
+  await check("the open-load count can be answered from leads_open_load_idx (EXPLAIN, seq scan disabled)", async () => {
+    await rolledBack(async (tx) => {
+      await exec(tx, "SET LOCAL enable_seqscan = off");
+      const plan = await q<{ "QUERY PLAN": string }>(tx,
+        `EXPLAIN SELECT count(*) FROM leads WHERE "companyId" = $1::uuid AND "assigneeId" = $2::uuid AND status IN ('NEW','ASSIGNED','CONTACTED','QUOTED') AND "deletedAt" IS NULL`, co.id, mgrA);
+      const text = plan.map((p) => p["QUERY PLAN"]).join("\n");
+      assert(/leads_open_load_idx/.test(text), `plan does not use the partial index:\n${text}`);
+    });
+  });
+
+  console.log("\nPhase 2: public lead intake (no session)");
+  await check("app_public_lead_intake works with no company context, validates its input, derives attribution, carries first touch, writes a timeline event, returns ids only", async () => {
+    const [camp] = await prisma.$queryRawUnsafe<{ utmCampaign: string; id: string }[]>(`SELECT "utmCampaign", id FROM campaigns WHERE channel = 'GOOGLE_ADS' ORDER BY id LIMIT 1`);
+    await rolledBack(async (tx) => {
+      await noSession(tx); // what the API has before any session exists: no app.* settings at all
+      const [n0] = await q<{ n: bigint }>(tx, `SELECT count(*) n FROM leads`);
+      assert(Number(n0!.n) === 0, "no session must mean no rows");
+      const call = (key: string | null, city: string, service: string, name: string, phone: string, email: string | null, attr: object, fp: string | null = null, max = 5) =>
+        q<Record<string, unknown>>(tx, `SELECT * FROM app_public_lead_intake($1, $2::uuid, $3::uuid, $4, $5, $6, 'hello', $7::jsonb, NULL::"LeadChannel", $8, $9::int)`, key, city, service, name, phone, email, js(attr), fp, max);
+      const fp = "a".repeat(64);
+      const [a] = await call(co.widgetKey, cityA.id, svcId, "  Widget Person ", "0917 700 0001", "Widget@Example.test", { gclid: "g123", utmSource: "google", utmMedium: "cpc", utmCampaign: camp!.utmCampaign, landingPage: "/book", unknown: "ignored" }, fp);
+      assert(a!.leadCreated === true && a!.customerCreated === true && a!.companyId === co.id && a!.cityId === cityA.id && a!.slaDueAt instanceof Date, js(a));
+      assert(!("phone" in a!) && !("email" in a!) && !("name" in a!), "intake must not return contact data");
+      await exec(tx, "RESET ROLE");
+      const [l] = await q<{ channel: string; campaignId: string; status: string; assigneeId: string | null; intakeFingerprint: string; phone: string; email: string; firstTouchChannel: string; ev: bigint; secs: number }>(tx,
+        `SELECT l.channel::text, l."campaignId", l.status::text, l."assigneeId", l."intakeFingerprint", l.phone, l.email, c."firstTouchChannel"::text,
+                (SELECT count(*) FROM lead_events e WHERE e."leadId" = l.id) ev, extract(epoch FROM (l."slaDueAt" - l."createdAt"))::int secs
+           FROM leads l JOIN customers c ON c.id = l."customerId" WHERE l.id = $1::uuid`, a!.leadId);
+      assert(l!.channel === "GOOGLE_ADS" && l!.campaignId === camp!.id && l!.status === "NEW" && l!.assigneeId === null, js(l));
+      assert(l!.intakeFingerprint === fp && l!.email === "widget@example.test" && l!.firstTouchChannel === "GOOGLE_ADS" && Number(l!.ev) === 1 && l!.secs > 0, js(l));
+      await exec(tx, "SET LOCAL ROLE dispatchly_app");
+      const [dbl] = await call(co.widgetKey, cityA.id, svcId, "Widget Person", "+63 917 700 0001", null, {}, fp);
+      assert(dbl!.leadCreated === false && dbl!.leadId === a!.leadId && dbl!.customerCreated === false, "double submit should return the same lead");
+      await expectFail(tx, "unknown key", `SELECT * FROM app_public_lead_intake('wk_unknown', $1::uuid, $2::uuid, 'x', '0917 700 0002')`, "unknown widget key", cityA.id, svcId);
+      await expectFail(tx, "null key", `SELECT * FROM app_public_lead_intake(NULL, $1::uuid, $2::uuid, 'x', '0917 700 0002')`, "unknown widget key", cityA.id, svcId);
+      await expectFail(tx, "unknown city", `SELECT * FROM app_public_lead_intake($1, gen_random_uuid(), $2::uuid, 'x', '0917 700 0002')`, "unknown city or service", co.widgetKey, svcId);
+      await expectFail(tx, "bad phone", `SELECT * FROM app_public_lead_intake($1, $2::uuid, $3::uuid, 'x', 'nope')`, "phone number is not valid", co.widgetKey, cityA.id, svcId);
+      await expectFail(tx, "bad email", `SELECT * FROM app_public_lead_intake($1, $2::uuid, $3::uuid, 'x', '0917 700 0003', 'not-an-email')`, "email is not valid", co.widgetKey, cityA.id, svcId);
+      await expectFail(tx, "raw ip as fingerprint", `SELECT * FROM app_public_lead_intake($1, $2::uuid, $3::uuid, 'x', '0917 700 0003', NULL, NULL, '{}', NULL, '203.0.113.9')`, "64-character", co.widgetKey, cityA.id, svcId);
+      await expectFail(tx, "oversized attribution", `SELECT * FROM app_public_lead_intake($1, $2::uuid, $3::uuid, 'x', '0917 700 0003', NULL, NULL, $4::jsonb)`, "attribution value utmSource", co.widgetKey, cityA.id, svcId, js({ utmSource: "x".repeat(600) }));
+    });
+  });
+  await check("intake rate limit: the 6th submission from one fingerprint in an hour is refused (P0429); another fingerprint is not; unknown city of another company is refused", async () => {
+    await rolledBack(async (tx) => {
+      await exec(tx, "SET LOCAL ROLE dispatchly_app");
+      const fp = "b".repeat(64);
+      for (let i = 0; i < 5; i++) {
+        await q(tx, `SELECT * FROM app_public_lead_intake($1, $2::uuid, $3::uuid, 'Flood', $4, NULL, NULL, '{}', NULL, $5)`, co.widgetKey, cityA.id, svcId, `0917 701 000${i}`, fp);
+      }
+      await expectFail(tx, "6th", `SELECT * FROM app_public_lead_intake($1, $2::uuid, $3::uuid, 'Flood', '0917 701 0009', NULL, NULL, '{}', NULL, $4)`, "P0429", co.widgetKey, cityA.id, svcId, fp);
+      await q(tx, `SELECT * FROM app_public_lead_intake($1, $2::uuid, $3::uuid, 'Calm', '0917 701 0010', NULL, NULL, '{}', NULL, $4)`, co.widgetKey, cityA.id, svcId, "c".repeat(64));
+      await exec(tx, "RESET ROLE");
+      await exec(tx, `INSERT INTO companies (id, name, slug, "updatedAt") VALUES ($1::uuid, 'Other Demo Co', 'other-demo-e2', now())`, E(80));
+      await exec(tx, `INSERT INTO cities (id, "companyId", name, slug, "serviceAreaCodes", "updatedAt") VALUES ($1::uuid, $2::uuid, 'Other City', 'other-city', ARRAY[]::text[], now())`, E(81), E(80));
+      await exec(tx, "SET LOCAL ROLE dispatchly_app");
+      await expectFail(tx, "another company's city", `SELECT * FROM app_public_lead_intake($1, $2::uuid, $3::uuid, 'x', '0917 701 0011')`, "unknown city or service", co.widgetKey, E(81), svcId);
+    });
+  });
+  await check("the new functions are not executable by PUBLIC (dispatchly_app only)", async () => {
+    const rows = await prisma.$queryRawUnsafe<{ proname: string; proacl: string }[]>(
+      `SELECT proname, proacl::text FROM pg_proc WHERE proname IN ('app_revoke_sessions','app_customer_find_or_create','app_merge_customers','app_routing_candidates','app_public_lead_intake')`);
+    assert(rows.length === 5, `functions missing: ${rows.map((r) => r.proname)}`);
+    for (const r of rows) assert(r.proacl && !/(^\{|,)=X\//.test(r.proacl) && r.proacl.includes("dispatchly_app=X"), `${r.proname}: ${r.proacl}`);
+  });
+  await check("RLS still isolates cities after the Phase 2 changes: a manager sees only their city's customers and leads, and cannot create a lead in another city", async () => {
+    await rolledBack(async (tx) => {
+      await as(tx, "CITY_MANAGER", mA);
+      for (const t of ["customers", "leads", "lead_routing_decisions", "lead_events"]) {
+        const rows = await q<{ cityId: string }>(tx, `SELECT "cityId" FROM ${t}`);
+        assert(rows.length > 0 && rows.every((r) => r.cityId === cityA.id), `${t}: manager of ${cityA.slug} sees another city`);
+      }
+      await expectFail(tx, "lead in another city", `INSERT INTO leads (id, "companyId", "cityId", "serviceId", name, phone, channel, "updatedAt") VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3::uuid, 'x', '+63 900 000 0000', 'DIRECT', now())`, "row-level security", co.id, cityB.id, svcId);
+    });
   });
 
   console.log(`\n${passed} passed, ${failures.length} failed`);
