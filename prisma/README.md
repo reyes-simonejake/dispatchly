@@ -21,6 +21,13 @@ Owner: **db**. Schema, migrations (incl. RLS), deterministic seed.
 | `migrations/20261207001100_users_secret_columns` | SEC-02: column privileges hide `passwordHash`, `totpSecretEnc`, `rateMinor`; `app_user_rates()`, `app_set_*` setters; user listings limited to shared cities. |
 | `migrations/20261207001200_tenant_scoped_fks` | SEC-05: composite `(x, companyId[, cityId])` foreign keys on every tenant link; PAID guard filters by company. |
 | `migrations/20261207001300_append_only_audit` | SEC-07: audit actor must be the caller (SYSTEM: NULL); routing decisions cannot be deleted. |
+| `migrations/20261207001400_users_sessions_valid_after` | `users.sessionsValidAfter` (readable, not writable by the app role), `app_revoke_sessions()`. |
+| `migrations/20261207001500_customer_dedupe` | Phone/email normalised by trigger, partial UNIQUE per company on live customers, merge guard, `app_customer_find_or_create()`. |
+| `migrations/20261207001600_customer_first_touch` | First-touch columns on `customers`, copied from the earliest lead by trigger; write-once, earliest wins. |
+| `migrations/20261207001700_customer_merge` | `app_merge_customers()`: re-points children, retires the duplicate, audits. |
+| `migrations/20261207001800_routing_decision_detail` | `lead_routing_decisions`: kind, ruleVersion, explanation, candidates, previousAssigneeId. |
+| `migrations/20261207001900_lead_sla_and_load` | SLA clock starts at arrival (`leads_default_sla`), `slaBreachedAt`, `intakeFingerprint`, open-load index, `app_routing_candidates()`. |
+| `migrations/20261207002000_public_lead_intake` | `app_public_lead_intake()`: session-less widget insert (validated, rate limited, deduped). |
 | `seed.ts` / `reset.ts` / `db-reset.ts` | Deterministic fictional seed (Philippines, PHP, 12% VAT); guarded reset. |
 | `verify.ts` | RLS / constraint / trigger / seed-arithmetic checks; every mutation is rolled back. |
 
@@ -88,6 +95,16 @@ granted to `dispatchly_app` only, return **only the uuid**) resolve the tenant f
 | `app_company_by_widget_key(key text) -> uuid` | public lead intake: then `runAsSystem(companyId)` |
 | `app_login_lookup(companyId, email)` | credential row for one user |
 | `app_refresh_token_lookup(tokenHash text)` | company/user/family of a presented refresh token (then `runAsSystem(companyId)` to rotate) |
+
+## Phase 2 functions (leads, routing, customers)
+Exact contracts, error codes and examples: `handoffs/2026-12-07-db-to-backend-phase2.md`. All are `EXECUTE` for `dispatchly_app` only.
+| Function | Use |
+|---|---|
+| `app_public_lead_intake(widgetKey, city, service, name, phone, ...)` | website widget: no session needed (call as `dispatchly_app` with no `app.*` settings); returns ids only |
+| `app_customer_find_or_create(company, city, name, phone, email)` | atomic dedupe (SECURITY INVOKER: RLS applies); returns the existing customer or a new one |
+| `app_merge_customers(survivor, duplicate, reason)` | managers/admins; one transaction; audited |
+| `app_routing_candidates(city, service)` | people for this city and service with open-lead load, headroom and last assignment |
+| `app_revoke_sessions(userId)` | bump `users.sessionsValidAfter` (self or ADMIN/SYSTEM) |
 `NULL` result = unknown. `companies.widgetKey` is a public identifier (`wk_` + 24-64 alphanumerics), not a secret; `NULL` disables intake.
 
 ## Conventions added in this round
