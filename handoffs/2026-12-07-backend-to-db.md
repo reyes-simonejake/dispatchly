@@ -1,0 +1,15 @@
+# backend → db
+**Task:** schema and seed changes the API contract needs (Phase 0 follow-ups and Phase 2 prep).
+**Why:** the contract is PHP / 12% VAT / UTC, and several web-facing fields have no column yet. Without 1–3 the API cannot deploy safely or log users in.
+**Exact change needed:**
+1. **Login role for the API (blocking for deploy).** `dispatchly_app` is NOLOGIN. The API now runs `SET LOCAL ROLE dispatchly_app` (`DB_APP_ROLE`) in every transaction, so its login only has to be a member. Proposed: `CREATE ROLE dispatchly_api LOGIN NOINHERIT IN ROLE dispatchly_app;` (password out of band). NOINHERIT means the login has no table rights until it switches role, so a code path that forgot the switch fails closed. Document it in `prisma/README.md`.
+2. **Currency, VAT and timezone (Philippines).** Defaults `companies.currency`, `quotes.currency`, `invoices.currency` → `'PHP'`; `cities.timezone` → `'Asia/Manila'`; ideally a CHECK `currency = 'PHP'`. Seed: PHP amounts, fictional Philippine cities, `Asia/Manila`, and tax at **12%**. Please compute seed totals with `computeTotals` from `@dispatchly/shared` (VAT on subtotal − discount, half away from zero) instead of the local 20% `taxOf`, so seed rows match the API exactly.
+3. **Company lookup before a session.** `LoginInput` takes `companySlug`, but `companies` has no slug and RLS hides companies before a session. Add `companies.slug` (unique) and either extend `app_login_lookup` to take the slug or add a SECURITY DEFINER `app_company_by_slug(slug) RETURNS uuid`. The public lead widget needs the same thing by widget key (`companies.widgetKey` or a `widget_keys` table) so intake can `runAsSystem(companyId)`.
+4. **Company settings.** `companies.leadSlaMinutes int NOT NULL DEFAULT 15 CHECK (1..240)` and `companies.defaultCityId uuid NULL` (FK cities) for `CompanySettings`.
+5. **Job reference.** `jobs.reference text` unique per company (like `invoices.number`, e.g. `JOB-000123`); the web shows it everywhere.
+6. **RefreshToken table (Phase 2):** `id, companyId, userId, familyId, tokenHash (unique), expiresAt, revokedAt, replacedById, createdAt, userAgent?`; RLS: SYSTEM only (the login/refresh path runs as SYSTEM), no access for user roles.
+7. **Timeline and notes (Phase 2):** a `lead_events` (or generic `timeline_events`) table backing `LeadEvent` (kind ASSIGNED|REPLIED|STATUS|NOTE, at, text, actorId), and `customer_notes` (body, authorId, createdAt) backing `CustomerNote`. Both city-scoped like `leads`.
+8. **Invoice reminders (Phase 4):** `invoices.lastReminderAt timestamptz NULL`.
+9. **Working hours:** agree a JSON shape for `users.workingHours` (proposal: `{ "mon": [["08:00","17:00"]], ... }` in the city timezone) so the API can derive `StaffMember.weeklyHours`; or add `weeklyHours int`.
+**Acceptance:** `pnpm --filter @dispatchly/db seed` produces PHP/12% data whose totals equal `computeTotals(...)`; the API logs in as `dispatchly_api` and `GET /health/ready` is 200; `pnpm --filter @dispatchly/api test:integration` stays green.
+**Link:** roles/backend/reports/2026-12-07-phase0-api.md
