@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { type Control, Controller, type FieldError as RhfError, type FieldPath, type FieldValues } from "react-hook-form";
+import { type Control, Controller, type FieldPath, type FieldValues } from "react-hook-form";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
@@ -24,7 +24,8 @@ export function SelectField<T extends FieldValues, TOut>({
   options: Option[];
   placeholder: string;
   description?: ReactNode;
-  error?: RhfError;
+  /** Anything with a message: a react-hook-form field error, or a nested one. */
+  error?: { message?: string };
 }) {
   const id = `field-${name}`;
   return (
