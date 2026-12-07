@@ -164,8 +164,22 @@ model Company {
   payments        Payment[]
   commissionRules CommissionRule[]
   auditLogs       AuditLog[]
+  counters        CompanyCounter[]
 
   @@map("companies")
+}
+
+/// Per-company counters (e.g. job references). Written ONLY by SECURITY DEFINER trigger functions: RLS is
+/// enabled with no policy and dispatchly_app has no grant, so the API never touches this table.
+model CompanyCounter {
+  companyId String @db.Uuid
+  key       String
+  last      Int    @default(0)
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+
+  @@id([companyId, key])
+  @@map("company_counters")
 }
 
 model City {
@@ -607,6 +621,9 @@ model Job {
   id                  String    @id @default(uuid()) @db.Uuid
   companyId           String    @db.Uuid
   cityId              String    @db.Uuid
+  /// Human-facing reference, unique per company, e.g. "JOB-000123". Assigned by a BEFORE INSERT trigger from
+  /// company_counters: do NOT supply it (the default "" is replaced; any other value raises). Immutable.
+  reference           String    @default("")
   serviceId           String    @db.Uuid
   customerId          String    @db.Uuid
   addressId           String    @db.Uuid
@@ -635,6 +652,7 @@ model Job {
   invoices    Invoice[]
 
   @@unique([id, companyId])
+  @@unique([companyId, reference])
   // Kanban / calendar by city
   @@index([companyId, cityId, status, scheduledStart])
   @@index([companyId, scheduledStart])
