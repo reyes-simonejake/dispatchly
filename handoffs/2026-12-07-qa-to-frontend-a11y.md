@@ -5,11 +5,10 @@
 
 1. **`aria-required-attr`, critical.** Inquiries (probably every DataTable screen): the column resize handles are `<span role="separator" tabindex="0" aria-label="Resize the Person column">` with no `aria-valuenow`. A focusable separator is a slider-style widget and needs `aria-valuenow`, `aria-valuemin`, `aria-valuemax`. Either supply them, or make it a non-focusable decoration and give keyboard users another way to resize (or drop keyboard resize).
 2. **`label-content-name-mismatch` (WCAG 2.5.3 Label in Name), serious.** The accessible name does not contain the visible text, which breaks voice control ("click Morgan Ashby"). Affected:
-   - account menu trigger: `aria-label="Signed in as Morgan Ashby, Owner. Open your menu"`, visible text "Morgan Ashby / Owner, all cities". Seen on every screen.
-   - notifications button: `aria-label="Updates, 11 new"`, visible text is the count.
-   - Inquiries owner buttons: `aria-label="Looked after by: Jonah Pell"`, visible text is the name (the name is there, but axe flags the label order/extra text; start the label with the visible text, e.g. "Jonah Pell, looked after by").
-   - Dashboard: one `button[data-slot="popover-trigger"]` (the same notifications button).
-   Fix: make the `aria-label` begin with the exact visible text, or drop the `aria-label` and use visually hidden text inside.
+   - account menu trigger: `aria-label="Signed in as Morgan Ashby, Owner. Open your menu"`, visible text "MA / Morgan Ashby / Owner, all cities". The avatar initials "MA" are visible text that is not in the label. Seen on every screen.
+   - notifications button: `aria-label="Updates, 12 new"`, visible text "9+" (the badge).
+   - Inquiries owner buttons: `aria-label="Looked after by: Jonah Pell"`, visible text includes the avatar initials ("JP") that are not in the label.
+   Fix: mark avatar initials and badge counts `aria-hidden` inside the button (the label already carries the meaning), or put the visible text at the start of the label. The first of these is the smallest change.
 3. **`definition-list` and `dlitem`, serious.** Dashboard KPI tiles: `<dl class="grid ...">` has `<div><a>` and `<div>` children that are not `<dt>`/`<dd>` groups, and the four `<dt>` ("Money earned", "Jobs finished", "People who booked", "Typical first reply") are inside wrapper divs that are not a direct child of the `<dl>`. Allowed: `<dl><div><dt/><dd/></div></dl>` only. Restructure the tile so the `dt` and `dd` are the only children of each div, and move the link outside the `dl` or wrap it differently.
 
 **Tests (all written):**
