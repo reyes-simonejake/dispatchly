@@ -126,7 +126,7 @@ enum AuditAction {
 model Company {
   id        String   @id @default(uuid()) @db.Uuid
   name      String
-  currency  String   @default("GBP") @db.Char(3)
+  currency  String   @default("PHP") @db.Char(3)
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
 
@@ -161,7 +161,7 @@ model City {
   companyId        String   @db.Uuid
   name             String
   slug             String
-  timezone         String   @default("Europe/London")
+  timezone         String   @default("Asia/Manila")
   /// Outward postcode prefixes (or similar) covered; used for service-area conflict checks.
   serviceAreaCodes String[]
   active           Boolean  @default(true)
@@ -526,7 +526,7 @@ model Quote {
   leadId        String?     @db.Uuid
   customerId    String      @db.Uuid
   status        QuoteStatus @default(DRAFT)
-  currency      String      @default("GBP") @db.Char(3)
+  currency      String      @default("PHP") @db.Char(3)
   /// Line snapshot: [{ priceItemId, description, qty, unitPriceMinor, totalMinor }]
   lines         Json
   subtotalMinor Int
@@ -683,7 +683,7 @@ model Invoice {
   /// Human-facing number, unique per company, e.g. "INV-000123".
   number        String
   status        InvoiceStatus @default(DRAFT)
-  currency      String        @default("GBP") @db.Char(3)
+  currency      String        @default("PHP") @db.Char(3)
   subtotalMinor Int
   discountMinor Int           @default(0)
   taxMinor      Int           @default(0)
