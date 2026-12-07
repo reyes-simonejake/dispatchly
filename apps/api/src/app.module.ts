@@ -1,0 +1,28 @@
+import { Module } from "@nestjs/common";
+import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR, APP_PIPE } from "@nestjs/core";
+import { AccessGuard } from "./auth/access.guard.js";
+import { AuthModule } from "./auth/auth.module.js";
+import { JwtAuthGuard } from "./auth/jwt-auth.guard.js";
+import { ProblemDetailsFilter } from "./common/problem-details.js";
+import { createValidationPipe } from "./common/validation.js";
+import { ConfigModule } from "./config/config.module.js";
+import { DbModule } from "./db/db.module.js";
+import { TenantTransactionInterceptor } from "./db/tenant-transaction.interceptor.js";
+import { HealthModule } from "./health/health.module.js";
+
+/**
+ * Request pipeline (in order): JwtAuthGuard (who) → AccessGuard (role + city) → TenantTransactionInterceptor
+ * (one RLS-scoped transaction) → validation pipe (Zod contract) → handler → ProblemDetailsFilter on any error.
+ * Guards are global and deny by default; routes opt out with @Public().
+ */
+@Module({
+  imports: [ConfigModule, DbModule, AuthModule, HealthModule],
+  providers: [
+    { provide: APP_GUARD, useClass: JwtAuthGuard },
+    { provide: APP_GUARD, useClass: AccessGuard },
+    { provide: APP_INTERCEPTOR, useClass: TenantTransactionInterceptor },
+    { provide: APP_PIPE, useFactory: createValidationPipe },
+    { provide: APP_FILTER, useClass: ProblemDetailsFilter },
+  ],
+})
+export class AppModule {}
