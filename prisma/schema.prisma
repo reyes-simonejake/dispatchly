@@ -303,6 +303,9 @@ model User {
   insuranceExpiresAt DateTime? @db.Timestamptz(3)
   idVerifiedAt       DateTime? @db.Timestamptz(3)
   workingHours       Json?
+  /// Session cut-off: access tokens with iat before this are rejected. NULL = none. Read-only for the app role;
+  /// bump it with app_revoke_sessions() (self or ADMIN/SYSTEM), never by UPDATE.
+  sessionsValidAfter DateTime? @db.Timestamptz(3)
   createdAt          DateTime  @default(now()) @db.Timestamptz(3)
   updatedAt          DateTime  @updatedAt @db.Timestamptz(3)
   deletedAt          DateTime? @db.Timestamptz(3)
