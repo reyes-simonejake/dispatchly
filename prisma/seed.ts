@@ -1,15 +1,20 @@
 /**
  * Deterministic, fictional demo seed.
  *  - Seeded PRNG + fixed "now" (ANCHOR) + hash-derived UUIDs: same output on every run.
- *  - Invented company, cities, people. Emails use the reserved example.test domain; phone numbers are
- *    from the UK drama range (07700 900xxx). No real people, companies or branding.
+ *  - Invented Philippine company, cities and people (names are random pairings of common given names and surnames,
+ *    not real individuals). Emails use the reserved example.test domain; phone numbers are +63 numbers in the
+ *    unassigned 900 prefix (+63 900 xxx xxxx). No real people, companies or branding.
+ *  - Money: PHP in centavos (integer minor units). Quote/invoice totals come from computeTotals() in
+ *    @dispatchly/shared at 12% VAT, so rows satisfy the DB CHECKs and equal what the API computes.
  *  - Runs as the DB owner (bypasses RLS). Resets first, so it is safe to re-run.
+ *  - Needs @dispatchly/shared built (the `seed` script builds it first).
  *
  *   pnpm --filter @dispatchly/db seed
  */
 import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { PrismaClient, Prisma } from "@prisma/client";
+import { computeTotals, CURRENCY, VAT_RATE_BPS } from "@dispatchly/shared";
 import { resetDatabase } from "./db-reset.ts";
 
 // ───────── determinism helpers ─────────
@@ -45,7 +50,6 @@ const DAY = 24 * HOUR;
 /** Fixed "now" for all seeded data (UTC). */
 const ANCHOR = Date.UTC(2026, 5, 1, 9, 0, 0);
 const at = (ms: number) => new Date(ms);
-const taxOf = (net: number) => Math.floor((net * 20 + 50) / 100); // 20% rounded half up, integer maths only
 const chunks = <T>(a: T[], n = 500): T[][] => {
   const out: T[][] = [];
   for (let i = 0; i < a.length; i += n) out.push(a.slice(i, i + n));
@@ -56,28 +60,32 @@ async function insert<T>(rows: T[], fn: (c: T[]) => Promise<unknown>) {
 }
 
 // ───────── invented vocab ─────────
-const FIRST_A = ["Ar", "Bel", "Cor", "Dev", "Elo", "Fen", "Gia", "Hal", "Ira", "Jos", "Kel", "Lio", "Mar", "Nev", "Oli", "Per", "Quin", "Ros", "Sol", "Tam"];
-const FIRST_B = ["a", "en", "is", "o", "ys", "ar", "el", "in"];
-const LAST_A = ["Ash", "Brook", "Cal", "Dun", "Elm", "Fair", "Glen", "Hollow", "Iron", "Juniper", "Kest", "Lark", "Moss", "North", "Oak", "Pine", "Quarry", "Reed", "Slate", "Thorn"];
-const LAST_B = ["wick", "ford", "by", "ham", "stone", "worth", "ley", "field"];
-const personName = () => `${pick(FIRST_A)}${pick(FIRST_B)} ${pick(LAST_A)}${pick(LAST_B)}`;
-const STREETS = ["Lantern Row", "Foxglove Lane", "Tidewater Close", "Marlpit Street", "Copperbeech Road", "Wren Hollow", "Saltmarsh Way", "Kiln Yard"];
+const FIRST = ["Marlo", "Jessa", "Rhea", "Dindo", "Liza", "Nilo", "Aileen", "Benjie", "Carla", "Joel", "Mylene", "Rico", "Tess", "Wilma", "Ramil", "Gina", "Alvin", "Cherry", "Noel", "Maricel", "Edgar", "Joyce", "Ronnie", "Faith", "Lando", "Bea", "Dodong", "Ana", "Rommel", "Nena"];
+const LAST = ["Alcantara", "Bautista", "Calderon", "Dimaculangan", "Evangelista", "Fajardo", "Guevarra", "Hilario", "Imperial", "Javier", "Katigbak", "Lumibao", "Manalastas", "Navarro", "Ocampo", "Pangilinan", "Quiambao", "Ramos", "Salvador", "Tolentino"];
+const personName = () => `${pick(FIRST)} ${pick(LAST)}`;
+const STREETS = ["Dahlia Street", "Kamagong Road", "Ilang-Ilang Avenue", "Narra Lane", "Acacia Drive", "Banaba Street", "Yakal Road", "Molave Street"];
+const BARANGAYS = ["Brgy. Maliwanag", "Brgy. Matahimik", "Brgy. Mapayapa", "Brgy. Masagana", "Brgy. Maunlad"];
 
+// Invented cities. serviceAreaCodes are made-up 4-digit postal prefixes.
 const CITIES = [
-  { slug: "brindlemoor", name: "Brindlemoor", code: "BM" },
-  { slug: "corrowick", name: "Corrowick", code: "CK" },
-  { slug: "dunmere-bay", name: "Dunmere Bay", code: "DB" },
-  { slug: "easterlow", name: "Easterlow", code: "EL" },
+  { slug: "santa-aurelia", name: "Santa Aurelia", code: "91" },
+  { slug: "port-marisol", name: "Port Marisol", code: "92" },
+  { slug: "san-isidoro", name: "San Isidoro", code: "93" },
+  { slug: "tanaw-bay", name: "Tanaw Bay", code: "94" },
 ] as const;
+const TIMEZONE = "Asia/Manila";
 
+/** Base price list in PESOS per size (small, medium, large), within the demo price bands. Converted to centavos below. */
 const SERVICES = [
-  { slug: "standard-clean", name: "Standard Home Clean", mins: 120, base: 9500 },
-  { slug: "deep-clean", name: "Deep Clean", mins: 240, base: 18000 },
-  { slug: "end-of-tenancy", name: "End of Tenancy Clean", mins: 300, base: 24000 },
-  { slug: "oven-appliance", name: "Oven and Appliance Clean", mins: 90, base: 6500 },
-  { slug: "window-clean", name: "Window Clean", mins: 90, base: 5500 },
-  { slug: "office-clean", name: "Office Clean", mins: 180, base: 14000 },
+  { slug: "regular-clean", name: "Regular Home Clean", mins: 120, pesos: [1200, 1700, 2400] },
+  { slug: "deep-clean", name: "Deep Clean", mins: 240, pesos: [3500, 5000, 7000] },
+  { slug: "end-of-tenancy", name: "End of Tenancy Clean", mins: 300, pesos: [6000, 8500, 12000] },
+  { slug: "carpet-care", name: "Carpet Care", mins: 120, pesos: [1800, 3000, 4500] },
+  { slug: "window-clean", name: "Window Clean", mins: 90, pesos: [1000, 1800, 3000] },
+  { slug: "office-clean", name: "Office Clean", mins: 180, pesos: [4000, 8000, 15000] },
 ] as const;
+const SIZE_LABELS = ["Small (1-2 bed)", "Medium (3 bed)", "Large (4+ bed)"] as const;
+const pesos = (n: number) => n * 100; // pesos -> centavos
 
 const CHECKLIST = ["Arrive and walk-through", "Kitchen surfaces and sink", "Bathroom and toilet", "Floors vacuumed and mopped", "Final photo and customer sign-off"];
 
@@ -85,22 +93,42 @@ const CHECKLIST = ["Arrive and walk-through", "Kitchen surfaces and sink", "Bath
 const DEMO_PASSWORD_HASH =
   "$argon2id$v=19$m=19456,t=2,p=1$ZGlzcGF0Y2hseS1kZW1vLXNhbHQ$Qsc70KeVcXlc+oh1mapatrwJotcqQX16Vby5s0qgXew";
 
-const SLA_MINUTES = 15;
+const SLA_MINUTES = 15; // = companies.leadSlaMinutes below
+const COMPANY_SLUG = "lumbayan-demo";
+/** Fictional public widget key (random-looking, not a secret, derived so the seed stays deterministic). */
+const WIDGET_KEY = `wk_${createHash("sha1").update("dispatchly-seed:widget-key").digest("hex").slice(0, 32)}`;
+
+/**
+ * users.workingHours contract (see the working_hours_shape migration): { mon: [["08:00","12:00"],["13:00","17:00"]], ... }
+ * in the user's city timezone (Asia/Manila). Office roles Mon-Fri; crew vary (Mon-Fri, Tue-Sat) and subcontractors work 3 days.
+ */
+function workingHoursFor(role: string, n: number): Prisma.InputJsonValue {
+  const split = [["08:00", "12:00"], ["13:00", "17:00"]];
+  const office = [["09:00", "18:00"]];
+  const days = (keys: string[], iv: string[][]) => Object.fromEntries(keys.map((k) => [k, iv]));
+  if (role === "ADMIN" || role === "CITY_MANAGER") return days(["mon", "tue", "wed", "thu", "fri"], office);
+  if (role === "STAFF") return days(n % 3 === 0 ? ["tue", "wed", "thu", "fri", "sat"] : ["mon", "tue", "wed", "thu", "fri"], split);
+  return days(n % 2 === 0 ? ["mon", "wed", "fri"] : ["tue", "thu", "sat"], [["08:00", "16:00"]]);
+}
 
 export async function seed(prisma: PrismaClient): Promise<void> {
   await resetDatabase(prisma);
 
   // ───────── company, cities, services, prices ─────────
   const companyId = uid("company", 1);
-  await prisma.company.create({ data: { id: companyId, name: "Marrowby Demo Cleaning Co.", currency: "GBP" } });
+  await prisma.company.create({
+    data: { id: companyId, name: "Lumbayan Demo Cleaning Co.", slug: COMPANY_SLUG, widgetKey: WIDGET_KEY, currency: CURRENCY, leadSlaMinutes: SLA_MINUTES },
+  });
 
   const cities = CITIES.map((c, i) => ({ ...c, id: uid("city", i) }));
   await prisma.city.createMany({
     data: cities.map((c) => ({
-      id: c.id, companyId, name: c.name, slug: c.slug, timezone: "Europe/London",
-      serviceAreaCodes: [`${c.code}1`, `${c.code}2`, `${c.code}3`],
+      id: c.id, companyId, name: c.name, slug: c.slug, timezone: TIMEZONE,
+      serviceAreaCodes: [`${c.code}01`, `${c.code}02`, `${c.code}03`],
     })),
   });
+  // Company default city (composite FK (defaultCityId, id) -> cities (id, companyId): the city must be the company's own).
+  await prisma.$executeRaw`UPDATE "companies" SET "defaultCityId" = ${cities[0]!.id}::uuid WHERE "id" = ${companyId}::uuid`;
 
   const services = SERVICES.map((s, i) => ({ ...s, id: uid("service", i) }));
   await prisma.service.createMany({
@@ -110,10 +138,9 @@ export async function seed(prisma: PrismaClient): Promise<void> {
   type Price = { id: string; serviceId: string; kind: "BASE" | "ADDON"; name: string; unit: number };
   const prices: Price[] = [];
   for (const s of services) {
-    const sizes: [string, number][] = [["Small (1-2 bed)", 1], ["Medium (3 bed)", 1.4], ["Large (4+ bed)", 1.9]];
-    sizes.forEach(([label, f], i) => prices.push({ id: uid("price", `${s.slug}-b${i}`), serviceId: s.id, kind: "BASE", name: `${s.name}: ${label}`, unit: Math.round((s.base * f) / 100) * 100 }));
-    prices.push({ id: uid("price", `${s.slug}-a0`), serviceId: s.id, kind: "ADDON", name: "Inside fridge", unit: 2500 });
-    prices.push({ id: uid("price", `${s.slug}-a1`), serviceId: s.id, kind: "ADDON", name: "Eco products", unit: 1500 });
+    s.pesos.forEach((p, i) => prices.push({ id: uid("price", `${s.slug}-b${i}`), serviceId: s.id, kind: "BASE", name: `${s.name}: ${SIZE_LABELS[i]}`, unit: pesos(p) }));
+    prices.push({ id: uid("price", `${s.slug}-a0`), serviceId: s.id, kind: "ADDON", name: "Inside fridge", unit: pesos(300) });
+    prices.push({ id: uid("price", `${s.slug}-a1`), serviceId: s.id, kind: "ADDON", name: "Eco products", unit: pesos(200) });
   }
   await prisma.priceItem.createMany({
     data: prices.map((p) => ({
@@ -135,11 +162,12 @@ export async function seed(prisma: PrismaClient): Promise<void> {
     people.push({ id, role, cityIdx, serviceIdx, weight: int(1, 3), name });
     userRows.push({
       id, companyId, email: `${first}.${last}.${pn}@example.test`, name,
-      phone: `+44 7700 900${String(100 + pn).padStart(3, "0")}`, passwordHash: DEMO_PASSWORD_HASH, role,
+      phone: `+63 900 001 ${String(pn).padStart(4, "0")}`, passwordHash: DEMO_PASSWORD_HASH, role,
       payType: role === "SUBCONTRACTOR" ? "PER_JOB" : role === "STAFF" ? "HOURLY" : "SALARY",
-      rateMinor: role === "STAFF" ? int(1250, 1700) : role === "SUBCONTRACTOR" ? int(1800, 2400) : null,
+      rateMinor: role === "STAFF" ? int(pesos(80), pesos(150)) : role === "SUBCONTRACTOR" ? int(pesos(150), pesos(250)) : null,
       leadCapacity: role === "STAFF" || role === "CITY_MANAGER" ? int(6, 14) : 0,
       routingWeight: people[people.length - 1]!.weight,
+      workingHours: workingHoursFor(role, pn),
       ...extra,
     });
   };
@@ -167,11 +195,11 @@ export async function seed(prisma: PrismaClient): Promise<void> {
 
   // ───────── campaigns and daily spend (90 days) ─────────
   const campaigns = [
-    { n: "google-search-brindlemoor", name: "Google Search: Brindlemoor", ch: "GOOGLE_ADS", city: 0, daily: 2200 },
-    { n: "google-search-corrowick", name: "Google Search: Corrowick", ch: "GOOGLE_ADS", city: 1, daily: 1800 },
-    { n: "google-brand", name: "Google Brand Terms", ch: "GOOGLE_ADS", city: null, daily: 900 },
-    { n: "meta-spring-offer", name: "Meta Spring Deep Clean Offer", ch: "META_ADS", city: null, daily: 1600 },
-    { n: "meta-retarget", name: "Meta Retargeting", ch: "META_ADS", city: 2, daily: 700 },
+    { n: "google-search-santa-aurelia", name: "Google Search: Santa Aurelia", ch: "GOOGLE_ADS", city: 0, daily: pesos(1200) },
+    { n: "google-search-port-marisol", name: "Google Search: Port Marisol", ch: "GOOGLE_ADS", city: 1, daily: pesos(1000) },
+    { n: "google-brand", name: "Google Brand Terms", ch: "GOOGLE_ADS", city: null, daily: pesos(500) },
+    { n: "meta-summer-offer", name: "Meta Summer Deep Clean Offer", ch: "META_ADS", city: null, daily: pesos(900) },
+    { n: "meta-retarget", name: "Meta Retargeting", ch: "META_ADS", city: 2, daily: pesos(400) },
     { n: "friends-referral", name: "Neighbour Referral Scheme", ch: "REFERRAL", city: null, daily: 0 },
   ] as const;
   const camp = campaigns.map((c, i) => ({ ...c, id: uid("campaign", i) }));
@@ -200,13 +228,15 @@ export async function seed(prisma: PrismaClient): Promise<void> {
       { id: uid("rule", 1), companyId, role: "STAFF", kind: "PERCENT", rateBps: 800, effectiveFrom: at(Date.UTC(2025, 0, 1)), effectiveTo: at(Date.UTC(2026, 2, 1)) },
       { id: uid("rule", 2), companyId, role: "STAFF", kind: "PERCENT", rateBps: 1000, effectiveFrom: at(Date.UTC(2026, 2, 1)) },
       { id: uid("rule", 3), companyId, serviceId: services[1]!.id, role: "STAFF", kind: "PERCENT", rateBps: 1200, effectiveFrom: at(Date.UTC(2026, 3, 15)) },
-      { id: uid("rule", 4), companyId, role: "CITY_MANAGER", kind: "TIERED", tiers: [{ fromMinor: 0, toMinor: 500000, rateBps: 200 }, { fromMinor: 500000, toMinor: null, rateBps: 350 }], effectiveFrom: at(Date.UTC(2025, 0, 1)) },
-      { id: uid("rule", 5), companyId, role: "SUBCONTRACTOR", kind: "FLAT", flatMinor: 500, effectiveFrom: at(Date.UTC(2025, 0, 1)) },
+      { id: uid("rule", 4), companyId, role: "CITY_MANAGER", kind: "TIERED", tiers: [{ fromMinor: 0, toMinor: pesos(50000), rateBps: 200 }, { fromMinor: pesos(50000), toMinor: null, rateBps: 350 }], effectiveFrom: at(Date.UTC(2025, 0, 1)) },
+      { id: uid("rule", 5), companyId, role: "SUBCONTRACTOR", kind: "FLAT", flatMinor: pesos(100), effectiveFrom: at(Date.UTC(2025, 0, 1)) },
     ],
   });
 
   // ───────── customers, addresses, leads, routing, quotes, bookings, jobs ─────────
-  const L = { customers: [] as Prisma.CustomerCreateManyInput[], addresses: [] as Prisma.AddressCreateManyInput[], leads: [] as Prisma.LeadCreateManyInput[], routing: [] as Prisma.LeadRoutingDecisionCreateManyInput[], quotes: [] as Prisma.QuoteCreateManyInput[], bookings: [] as Prisma.BookingCreateManyInput[], jobs: [] as Prisma.JobCreateManyInput[], assigns: [] as Prisma.JobAssignmentCreateManyInput[], checklist: [] as Prisma.ChecklistItemCreateManyInput[], invoices: [] as Prisma.InvoiceCreateManyInput[], lines: [] as Prisma.InvoiceLineCreateManyInput[], payments: [] as Prisma.PaymentCreateManyInput[] };
+  const L = { customers: [] as Prisma.CustomerCreateManyInput[], addresses: [] as Prisma.AddressCreateManyInput[], leads: [] as Prisma.LeadCreateManyInput[], routing: [] as Prisma.LeadRoutingDecisionCreateManyInput[], quotes: [] as Prisma.QuoteCreateManyInput[], bookings: [] as Prisma.BookingCreateManyInput[], jobs: [] as Prisma.JobCreateManyInput[], assigns: [] as Prisma.JobAssignmentCreateManyInput[], checklist: [] as Prisma.ChecklistItemCreateManyInput[], invoices: [] as Prisma.InvoiceCreateManyInput[], lines: [] as Prisma.InvoiceLineCreateManyInput[], payments: [] as Prisma.PaymentCreateManyInput[], events: [] as Prisma.LeadEventCreateManyInput[], notes: [] as Prisma.CustomerNoteCreateManyInput[] };
+  const personById = new Map(people.map((p) => [p.id, p]));
+  const NOTE_TEXTS = ["Prefers morning visits.", "Has two cats; keep doors closed.", "Pays by bank transfer; send the invoice by email.", "Gate guard must be told before arrival.", "Asked about a recurring weekly clean."];
   const customersByCity: { id: string; addressId: string; name: string }[][] = cities.map(() => []);
   const rrCounter: Record<string, number> = {};
   const jobStatusUpdates: Record<string, string[]> = { IN_PROGRESS: [], DONE: [], PAID: [], CANCELLED: [] };
@@ -246,11 +276,15 @@ export async function seed(prisma: PrismaClient): Promise<void> {
     if (!customer) {
       custN++;
       const cid = uid("customer", custN), aid = uid("address", custN);
-      const phone = `+44 7700 900${String(custN % 1000).padStart(3, "0")}`;
+      const phone = `+63 900 002 ${String(custN).padStart(4, "0")}`;
       const [f = "x", l = "y"] = contactName.toLowerCase().split(" ");
       const email = chance(0.85) ? `${f}.${l}.${custN}@example.test` : null;
       L.customers.push({ id: cid, companyId, cityId: city.id, name: contactName, phone, phoneNorm: phone.replace(/\s/g, ""), email, emailNorm: email, tags: chance(0.1) ? ["vip"] : [], createdAt: at(createdAt) });
-      L.addresses.push({ id: aid, companyId, cityId: city.id, customerId: cid, label: "Home", line1: `${int(1, 120)} ${pick(STREETS)}`, postcode: `${city.code}${int(1, 3)} ${int(1, 9)}${pick(["AB", "XQ", "LZ", "TN"])}`, contactName, accessNotes: chance(0.3) ? "Key safe by the side gate" : null, createdAt: at(createdAt) });
+      L.addresses.push({ id: aid, companyId, cityId: city.id, customerId: cid, label: "Home", line1: `${int(1, 240)} ${pick(STREETS)}, ${pick(BARANGAYS)}`, postcode: `${city.code}0${int(1, 3)}`, contactName, accessNotes: chance(0.3) ? "Ring the gate bell; guard keeps the spare key" : null, createdAt: at(createdAt) });
+      if (chance(0.12)) {
+        const mgr = people.find((p) => p.role === "CITY_MANAGER" && p.cityIdx.includes(ci))!;
+        L.notes.push({ id: uid("cnote", custN), companyId, cityId: city.id, customerId: cid, body: pick(NOTE_TEXTS), authorId: mgr.id, createdAt: at(createdAt + int(1, 20) * HOUR) });
+      }
       customer = { id: cid, addressId: aid, name: contactName };
       customersByCity[ci]!.push(customer);
     }
@@ -285,7 +319,7 @@ export async function seed(prisma: PrismaClient): Promise<void> {
 
     L.leads.push({
       id: leadId, companyId, cityId: city.id, serviceId: service.id, customerId: customer.id,
-      name: contactName, phone: "+44 7700 900000", email: null,
+      name: contactName, phone: "+63 900 000 0000", email: null,
       message: chance(0.4) ? "Looking for a quote for this month." : null,
       channel, campaignId: campaign?.id ?? null,
       gclid: channel === "GOOGLE_ADS" ? `demo_gclid_${hex("g")}` : null,
@@ -297,6 +331,20 @@ export async function seed(prisma: PrismaClient): Promise<void> {
       createdAt: at(createdAt), updatedAt: at(createdAt),
     });
 
+    // timeline: routing decisions, first reply, loss, occasional note
+    for (const r of L.routing.filter((x) => x.leadId === leadId)) {
+      L.events.push({ id: uid("levent", `${n}-r-${r.id}`), companyId, cityId: city.id, leadId, kind: "ASSIGNED", at: r.createdAt as Date, text: `Routed to ${personById.get(r.assigneeId as string)?.name ?? "nobody"} (${r.rule})`, actorId: null });
+    }
+    if (firstContactAt && finalOwner) {
+      L.events.push({ id: uid("levent", `${n}-c`), companyId, cityId: city.id, leadId, kind: "REPLIED", at: at(firstContactAt), text: "First contact made by phone.", actorId: finalOwner.id });
+    }
+    if (status === "LOST" && finalOwner) {
+      L.events.push({ id: uid("levent", `${n}-l`), companyId, cityId: city.id, leadId, kind: "STATUS", at: at((firstContactAt ?? createdAt) + HOUR), text: `Marked lost: ${L.leads[L.leads.length - 1]!.lostReason}`, actorId: finalOwner.id });
+    }
+    if (finalOwner && chance(0.15)) {
+      L.events.push({ id: uid("levent", `${n}-n`), companyId, cityId: city.id, leadId, kind: "NOTE", at: at((firstContactAt ?? createdAt) + 5 * MIN), text: pick(NOTE_TEXTS), actorId: finalOwner.id });
+    }
+
     if (status !== "QUOTED" && status !== "BOOKED") continue;
 
     // quote from price list
@@ -304,23 +352,32 @@ export async function seed(prisma: PrismaClient): Promise<void> {
     const base = pick(bases);
     const addons = prices.filter((p) => p.serviceId === service.id && p.kind === "ADDON").filter(() => chance(0.35));
     const lines = [base, ...addons].map((p) => ({ priceItemId: p.id, description: p.name, qty: 1, unitPriceMinor: p.unit, totalMinor: p.unit }));
-    const subtotal = lines.reduce((s, l) => s + l.totalMinor, 0);
-    const discount = chance(0.2) ? Math.round((subtotal * 10) / 100) : 0;
-    const tax = taxOf(subtotal - discount);
-    const total = subtotal + tax - discount;
+    const grossMinor = lines.reduce((s, l) => s + l.totalMinor, 0);
+    const discountWanted = chance(0.2) ? Math.round((grossMinor * 10) / 100) : 0;
+    // The ONLY place totals are computed: same function as the API (12% VAT on subtotal - discount, half away from zero).
+    const { subtotalMinor: subtotal, discountMinor: discount, taxMinor: tax, totalMinor: total } = computeTotals({
+      lines: lines.map((l) => ({ quantity: l.qty, unitPriceMinor: l.unitPriceMinor })),
+      discountMinor: discountWanted,
+      vatRateBps: VAT_RATE_BPS,
+    });
     const quoteId = uid("quote", n);
     const quoteAt = Math.min((firstContactAt ?? createdAt) + int(10, 180) * MIN, ANCHOR - 2 * MIN);
     L.quotes.push({
-      id: quoteId, companyId, cityId: city.id, leadId, customerId: customer.id,
+      id: quoteId, companyId, cityId: city.id, leadId, customerId: customer.id, currency: CURRENCY,
       status: status === "BOOKED" ? "ACCEPTED" : "SENT", lines, subtotalMinor: subtotal, discountMinor: discount, taxMinor: tax, totalMinor: total,
       publicToken: uid("quote-token", n), validUntil: at(quoteAt + 14 * DAY), sentAt: at(quoteAt),
       acceptedAt: status === "BOOKED" ? at(quoteAt + int(1, 48) * HOUR) : null, createdAt: at(quoteAt), updatedAt: at(quoteAt),
     });
+    if (finalOwner) {
+      L.events.push({ id: uid("levent", `${n}-q`), companyId, cityId: city.id, leadId, kind: "STATUS", at: at(quoteAt), text: "Quote sent.", actorId: finalOwner.id });
+      if (status === "BOOKED") L.events.push({ id: uid("levent", `${n}-b`), companyId, cityId: city.id, leadId, kind: "STATUS", at: at(Math.min(quoteAt + int(1, 48) * HOUR, ANCHOR)), text: "Quote accepted; booked.", actorId: finalOwner.id });
+    }
     if (status !== "BOOKED") continue;
 
     // booking and job
     const live = n % 20 === 7; // a few jobs on site right now for the dispatch board
-    const startsAt = live ? ANCHOR - 40 * MIN : quoteAt + int(1, 9) * DAY + int(0, 8) * HOUR - (quoteAt % HOUR);
+    // Whole hours between 08:00 and 16:00 Manila time (00:00-08:00 UTC), 1-9 days after the quote.
+    const startsAt = live ? ANCHOR - 40 * MIN : Math.floor((quoteAt + int(1, 9) * DAY) / DAY) * DAY + int(0, 8) * HOUR;
     const endsAt = startsAt + service.mins * MIN;
     const bookingId = uid("booking", n);
     const cancelled = !live && chance(0.06);
@@ -374,7 +431,7 @@ export async function seed(prisma: PrismaClient): Promise<void> {
       const invStatus = paid ? "PAID" : partial ? "PART_PAID" : "SENT";
       const paidMinor = paid ? total : partial ? Math.round(total / 2) : 0;
       L.invoices.push({
-        id: invoiceId, companyId, cityId: city.id, jobId, customerId: customer.id, number: `INV-${String(invN).padStart(6, "0")}`,
+        id: invoiceId, companyId, cityId: city.id, jobId, customerId: customer.id, currency: CURRENCY, number: `INV-${String(invN).padStart(6, "0")}`,
         status: invStatus, subtotalMinor: subtotal, discountMinor: discount, taxMinor: tax, totalMinor: total, paidMinor,
         issuedAt: at(issuedAt), dueAt: at(issuedAt + 14 * DAY), paidAt: paid ? at(Math.min(issuedAt + int(1, 6) * DAY, ANCHOR)) : null, createdAt: at(issuedAt), updatedAt: at(issuedAt),
       });
@@ -402,6 +459,8 @@ export async function seed(prisma: PrismaClient): Promise<void> {
   await insert(L.customers, (c) => prisma.customer.createMany({ data: c }));
   await insert(L.addresses, (c) => prisma.address.createMany({ data: c }));
   await insert(L.leads, (c) => prisma.lead.createMany({ data: c }));
+  await insert(L.events, (c) => prisma.leadEvent.createMany({ data: c }));
+  await insert(L.notes, (c) => prisma.customerNote.createMany({ data: c }));
   await insert(L.routing, (c) => prisma.leadRoutingDecision.createMany({ data: c }));
   await insert(L.quotes, (c) => prisma.quote.createMany({ data: c }));
   await insert(L.bookings, (c) => prisma.booking.createMany({ data: c }));
@@ -440,7 +499,7 @@ export async function seed(prisma: PrismaClient): Promise<void> {
   console.log(
     `seeded: 1 company, ${cities.length} cities, ${services.length} services, ${people.length} users, ${camp.length} campaigns, ` +
       `${spend.length} spend rows, ${L.customers.length} customers, ${L.leads.length} leads, ${L.quotes.length} quotes, ` +
-      `${L.jobs.length} jobs, ${L.invoices.length} invoices, ${L.payments.length} payments`,
+      `${L.jobs.length} jobs, ${L.invoices.length} invoices, ${L.payments.length} payments, ${L.events.length} lead events, ${L.notes.length} customer notes`,
   );
 }
 
