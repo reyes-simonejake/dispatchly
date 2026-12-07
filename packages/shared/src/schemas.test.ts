@@ -13,6 +13,7 @@ import {
   JobStatus,
   LeadChannel,
   LeadStatus,
+  MAX_PAGE,
   PageQuery,
   PayType,
   PaymentMethod,
@@ -137,6 +138,12 @@ describe("paging", () => {
     expect(PageQuery.parse({})).toEqual({ page: 1, pageSize: 25 });
     expect(PageQuery.parse({ page: "2", pageSize: "50" })).toEqual({ page: 2, pageSize: 50 });
     expect(PageQuery.safeParse({ pageSize: 101 }).success).toBe(false);
+  });
+  it("bounds PageQuery.page (SEC-13)", () => {
+    expect(PageQuery.parse({ page: String(MAX_PAGE) }).page).toBe(MAX_PAGE);
+    for (const page of [MAX_PAGE + 1, "1e9", "99999999999999999999", 0, -1, 1.5, "abc"]) {
+      expect(PageQuery.safeParse({ page }).success, String(page)).toBe(false);
+    }
   });
   it("wraps items as { items, total }", () => {
     const Cities = paged(City);

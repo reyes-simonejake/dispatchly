@@ -32,9 +32,12 @@ export const ProblemDetails = z.object({
 });
 export type ProblemDetails = z.infer<typeof ProblemDetails>;
 
-/** Owner: backend. Query parameters for every paged list. `page` is 1-based; `pageSize` is capped at 100. */
+/** Owner: backend. Highest page number a list accepts (bounds the SQL OFFSET; SEC-13). Use filters to go deeper. */
+export const MAX_PAGE = 10_000;
+
+/** Owner: backend. Query parameters for every paged list. `page` is 1-based and at most MAX_PAGE; `pageSize` is capped at 100. */
 export const PageQuery = z.object({
-  page: z.coerce.number().int().min(1).default(1),
+  page: z.coerce.number().int().min(1).max(MAX_PAGE).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(25),
 });
 export type PageQuery = z.infer<typeof PageQuery>;
