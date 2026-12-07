@@ -17,7 +17,7 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { homePath, ROLE_LABEL } from "@/lib/nav";
+import { homePath } from "@/lib/nav";
 import { useSession } from "@/lib/session";
 import { isTheme, useTheme } from "@/lib/theme";
 import { isScenario, SCENARIOS } from "./options";
@@ -54,12 +54,12 @@ export function UserMenu() {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
-        aria-label={`Signed in as ${persona.name}, ${ROLE_LABEL[persona.role]}. Open your menu`}
+        aria-label={`Signed in as ${persona.name} ${persona.title}. Open your menu`}
         className="inline-flex h-11 items-center gap-2.5 rounded-full glass py-1.5 pr-1.5 pl-1.5 text-left sm:pr-3 outline-none hover:bg-(--glass-bg-strong) focus-visible:ring-3 focus-visible:ring-ring/50 data-[state=open]:bg-muted"
       >
         <PersonAvatar name={persona.name} size="md" />
         <span className="hidden min-w-0 leading-tight lg:grid">
-          <span className="truncate text-sm font-medium">{persona.name}</span>
+          <span className="truncate text-sm font-medium">{persona.name}</span>{" "}
           <span className="truncate text-xs text-muted-foreground">{persona.title}</span>
         </span>
         {scenario !== "live" ? <FlaskConical className="size-4 text-accent-strong" aria-label="Practice view is on" /> : null}
