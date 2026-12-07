@@ -165,6 +165,7 @@ model Company {
   commissionRules CommissionRule[]
   auditLogs       AuditLog[]
   counters        CompanyCounter[]
+  refreshTokens   RefreshToken[]
 
   @@map("companies")
 }
@@ -303,6 +304,7 @@ model User {
   routingActors  LeadRoutingDecision[] @relation("RoutingActor")
   jobAssignments JobAssignment[]
   auditLogs      AuditLog[]
+  refreshTokens  RefreshToken[]
 
   @@unique([companyId, email])
   @@unique([id, companyId])
@@ -819,6 +821,36 @@ model CommissionRule {
 
   @@index([companyId, serviceId, role, effectiveFrom(sort: Desc)])
   @@map("commission_rules")
+}
+
+// ───────────────────────── Auth and timeline ─────────────────────────
+
+/// Rotating refresh token. Only the SHA-256 of the opaque token is stored. SYSTEM-only RLS: the login / refresh
+/// path runs as SYSTEM for the company; no user role can read or write it. To find the company from a presented
+/// token (before a session exists) use app_refresh_token_lookup(tokenHash).
+model RefreshToken {
+  id           String    @id @default(uuid()) @db.Uuid
+  companyId    String    @db.Uuid
+  userId       String    @db.Uuid
+  /// All tokens descended from one login share a family; reuse of a revoked token revokes the whole family.
+  familyId     String    @db.Uuid
+  tokenHash    String    @unique
+  expiresAt    DateTime  @db.Timestamptz(3)
+  revokedAt    DateTime? @db.Timestamptz(3)
+  /// The token that replaced this one on rotation.
+  replacedById String?   @db.Uuid
+  userAgent    String?
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+
+  company    Company        @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  user       User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  replacedBy RefreshToken?  @relation("RefreshRotation", fields: [replacedById], references: [id], onDelete: SetNull)
+  replaced   RefreshToken[] @relation("RefreshRotation")
+
+  @@index([userId])
+  @@index([familyId])
+  @@index([expiresAt])
+  @@map("refresh_tokens")
 }
 
 // ───────────────────────── Audit ─────────────────────────
