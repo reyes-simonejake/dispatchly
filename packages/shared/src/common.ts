@@ -1,0 +1,49 @@
+import { z } from "zod";
+
+/** Owner: backend. Every primary and foreign key is a UUID (Postgres `uuid`). */
+export const Uuid = z.uuid();
+export type Uuid = z.infer<typeof Uuid>;
+
+/**
+ * Owner: backend. A UTC timestamp as an ISO 8601 string with a `Z` suffix, e.g. "2026-12-07T09:30:00.000Z".
+ * Offsets like "+08:00" are rejected on purpose: the API stores and returns UTC only; the UI localises.
+ */
+export const IsoDateTime = z.iso.datetime({ offset: false });
+export type IsoDateTime = z.infer<typeof IsoDateTime>;
+
+/** Owner: backend. A calendar date without time, "YYYY-MM-DD" (Postgres `date`). */
+export const IsoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use the format YYYY-MM-DD.");
+export type IsoDate = z.infer<typeof IsoDate>;
+
+/**
+ * Owner: backend. RFC 9457 problem details: the body of EVERY error response
+ * (Content-Type `application/problem+json`). `status` and `title` are always present.
+ * `errors` lists field problems for validation failures (path is dot-joined, e.g. "source.channel").
+ * `code` is a stable machine-readable reason when one exists (e.g. "invoices_total_matches").
+ */
+export const ProblemDetails = z.object({
+  type: z.string().default("about:blank"),
+  title: z.string(),
+  status: z.number().int().min(400).max(599),
+  detail: z.string().optional(),
+  instance: z.string().optional(),
+  code: z.string().optional(),
+  errors: z.array(z.object({ path: z.string().max(500), message: z.string().max(1000) })).max(100).optional(),
+});
+export type ProblemDetails = z.infer<typeof ProblemDetails>;
+
+/** Owner: backend. Query parameters for every paged list. `page` is 1-based; `pageSize` is capped at 100. */
+export const PageQuery = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(25),
+});
+export type PageQuery = z.infer<typeof PageQuery>;
+
+/** Owner: backend. Envelope of every paged list response: `{ items, total }` (`total` = all matching rows). `items` never exceeds PageQuery.pageSize. */
+export function paged<T extends z.ZodType>(item: T) {
+  return z.object({ items: z.array(item).max(100), total: z.number().int().min(0) });
+}
+export interface Paged<T> {
+  items: T[];
+  total: number;
+}
