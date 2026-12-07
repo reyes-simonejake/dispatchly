@@ -1,0 +1,183 @@
+import type { Page } from "@playwright/test";
+import { PERSONAS, type PersonaKey } from "../fixtures/personas";
+import { expect, test } from "../fixtures/test";
+
+const DENIED_TITLE = /You can’t open the .+ page/;
+
+/** Calls the mock API from inside the page, acting as the given persona (the mock reads x-demo-persona). */
+async function api<T>(page: Page, path: string, personaId: string): Promise<{ status: number; body: T }> {
+  // The mock API is a service worker: wait until the app has rendered so it is active.
+  await page.getByRole("heading", { level: 1 }).waitFor();
+  return page.evaluate(
+    async ([p, id]) => {
+      const res = await fetch(p!, { headers: { "x-demo-persona": id!, accept: "application/json" } });
+      return { status: res.status, body: (await res.json().catch(() => null)) as never };
+    },
+    [path, personaId],
+  );
+}
+
+const DENIED: Array<[PersonaKey, string, string]> = [
+  ["sub", "/leads", "Inquiries"],
+  ["sub", "/customers", "Customers"],
+  ["sub", "/dashboard", "Dashboard"],
+  ["ashmoor", "/settings", "Settings"],
+  ["wrenfield", "/settings", "Settings"],
+  ["staff", "/invoices", "Invoices"],
+  ["staff", "/leads", "Inquiries"],
+];
+
+test.describe("deep links show the permission-denied state", () => {
+  for (const [key, path, title] of DENIED) {
+    test.describe(`${PERSONAS[key].name}`, () => {
+      test.use({ persona: key });
+      test(`${path}`, async ({ page }) => {
+        await page.goto(path);
+        await expect(page).toHaveURL(new RegExp(`${path}$`));
+        const denied = page.getByRole("alert").filter({ hasText: DENIED_TITLE });
+        await expect(denied).toBeVisible();
+        await expect(denied).toContainText(`${title} page`);
+        await expect(denied.getByRole("link", { name: "Go to your home screen" })).toHaveAttribute("href", PERSONAS[key].home);
+      });
+    });
+  }
+
+  test.describe("every route a role may not use, per the access map", () => {
+    for (const key of ["ashmoor", "staff", "sub"] as const) {
+      test.describe(PERSONAS[key].name, () => {
+        test.use({ persona: key });
+        for (const path of PERSONAS[key].denied) {
+          test(`${path} is denied`, async ({ page }) => {
+            await page.goto(path);
+            await expect(page.getByRole("alert").filter({ hasText: DENIED_TITLE })).toBeVisible();
+          });
+        }
+      });
+    }
+  });
+
+  test("the owner can open Settings (not denied)", async ({ page }) => {
+    await page.goto("/settings");
+    await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
+    await expect(page.getByRole("alert").filter({ hasText: DENIED_TITLE })).toHaveCount(0);
+  });
+});
+
+test.describe("partner team never sees internal pricing", () => {
+  test.use({ persona: "sub" });
+
+  test("the Jobs page shows jobs but no peso amounts", async ({ page }) => {
+    await page.goto("/jobs");
+    await expect(page.getByRole("heading", { level: 1, name: "My jobs" })).toBeVisible();
+    // Wait for real content, not the skeleton: at least one job row or card is rendered.
+    await expect(page.getByRole("main").getByText(/Fernhollow|clean|Clean|tenancy|Carpet/).first()).toBeVisible();
+    await expect(page.getByRole("status")).toHaveCount(0);
+    await expect(page.getByRole("main")).not.toContainText("₱");
+    await expect(page.getByRole("columnheader", { name: "Price" })).toHaveCount(0);
+  });
+
+  test("the Today view shows no peso amounts", async ({ page }) => {
+    await page.goto("/today");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(/jobs? to go|all done for today/);
+    await expect(page.getByRole("main")).not.toContainText("₱");
+  });
+
+  test("the API omits priceMinor for the partner team but not for the owner", async ({ page }) => {
+    await page.goto("/today");
+    const sub = await api<Array<Record<string, unknown>>>(page, "/api/jobs", PERSONAS.sub.id);
+    expect(sub.status).toBe(200);
+    expect(sub.body.length).toBeGreaterThan(0);
+    expect(sub.body.every((j) => !("priceMinor" in j))).toBe(true);
+    const admin = await api<Array<Record<string, unknown>>>(page, "/api/jobs", PERSONAS.admin.id);
+    expect(admin.body.some((j) => typeof j.priceMinor === "number")).toBe(true);
+  });
+
+  test("a partner team only gets its own jobs from the API", async ({ page }) => {
+    await page.goto("/today");
+    const res = await api<Array<{ assigneeId: string }>>(page, "/api/jobs", PERSONAS.sub.id);
+    expect(res.body.every((j) => j.assigneeId === PERSONAS.sub.id)).toBe(true);
+  });
+});
+
+test.describe("control: the owner does see pesos on Jobs (so the check above can fail)", () => {
+  test("Jobs shows ₱ amounts to the owner", async ({ page }) => {
+    await page.goto("/jobs");
+    await expect(page.getByRole("main").getByText("₱").first()).toBeVisible();
+  });
+});
+
+test.describe("city scoping: a manager sees only their own city", () => {
+  async function customerNames(page: Page): Promise<string[]> {
+    await page.goto("/customers");
+    const rows = page.getByRole("main").getByRole("row");
+    await expect(rows.nth(2)).toBeVisible();
+    return rows.evaluateAll((els) => els.slice(1).map((el) => (el.textContent ?? "").trim()).filter(Boolean));
+  }
+
+  test.describe("Ashmoor manager", () => {
+    test.use({ persona: "ashmoor" });
+    test("sees a city pill locked to Ashmoor and only Ashmoor customers", async ({ page }) => {
+      const names = await customerNames(page);
+      expect(names.length).toBeGreaterThan(0);
+      await expect(page.getByLabel("City: Ashmoor. You can only see this city.")).toBeVisible();
+      // Customers list is not contaminated by the other city's rows.
+      const wren = await api<Array<{ name: string }>>(page, "/api/customers", PERSONAS.wrenfield.id);
+      for (const c of wren.body) expect(names.join("\n")).not.toContain(c.name);
+    });
+  });
+
+  test.describe("Wrenfield manager", () => {
+    test.use({ persona: "wrenfield" });
+    test("sees a city pill locked to Wrenfield and none of Ashmoor's customers", async ({ page }) => {
+      const names = await customerNames(page);
+      expect(names.length).toBeGreaterThan(0);
+      await expect(page.getByLabel("City: Wrenfield. You can only see this city.")).toBeVisible();
+      const ash = await api<Array<{ name: string }>>(page, "/api/customers", PERSONAS.ashmoor.id);
+      for (const c of ash.body) expect(names.join("\n")).not.toContain(c.name);
+    });
+  });
+
+  test.describe("API contract (runs against the mock now; point at the real API later)", () => {
+    test.use({ persona: "ashmoor" });
+    for (const entity of ["customers", "leads", "jobs", "invoices", "staff"] as const) {
+      test(`${entity}: a manager asking for another city still gets only their own`, async ({ page }) => {
+        await page.goto("/dashboard");
+        const own = await api<Array<{ cityId: string }>>(page, `/api/${entity}`, PERSONAS.ashmoor.id);
+        const forged = await api<Array<{ cityId: string }>>(page, `/api/${entity}?cityId=city-wrenfield`, PERSONAS.ashmoor.id);
+        expect(own.status).toBe(200);
+        expect(forged.status).toBe(200);
+        expect(own.body.length).toBeGreaterThan(0);
+        expect(forged.body).toHaveLength(own.body.length);
+        expect(new Set(forged.body.map((r) => r.cityId))).toEqual(new Set(["city-ashmoor"]));
+      });
+    }
+
+    test("the two managers' lead lists share no ids", async ({ page }) => {
+      await page.goto("/dashboard");
+      const a = await api<Array<{ id: string }>>(page, "/api/leads", PERSONAS.ashmoor.id);
+      const w = await api<Array<{ id: string }>>(page, "/api/leads", PERSONAS.wrenfield.id);
+      expect(w.body.length).toBeGreaterThan(0);
+      const ids = new Set(a.body.map((l) => l.id));
+      expect(w.body.some((l) => ids.has(l.id))).toBe(false);
+    });
+
+    test("an owner can narrow to one city; a manager can't see settings via the API", async ({ page }) => {
+      await page.goto("/dashboard");
+      const settings = await api(page, "/api/settings", PERSONAS.ashmoor.id);
+      expect(settings.status).toBe(403);
+      const owner = await api<Array<{ cityId: string }>>(page, "/api/leads?cityId=city-wrenfield", PERSONAS.admin.id);
+      expect(new Set(owner.body.map((l) => l.cityId))).toEqual(new Set(["city-wrenfield"]));
+    });
+  });
+
+  test.describe("owner view", () => {
+    test("the owner's city pill defaults to all cities and can narrow it", async ({ page }) => {
+      await page.goto("/leads");
+      const pill = page.getByRole("button", { name: /^City: All cities/ });
+      await expect(pill).toBeVisible();
+      await pill.click();
+      await page.getByRole("menuitemradio", { name: "Wrenfield" }).click();
+      await expect(page.getByRole("button", { name: /^City: Wrenfield/ })).toBeVisible();
+    });
+  });
+});
