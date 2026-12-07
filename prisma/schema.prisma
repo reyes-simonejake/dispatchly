@@ -707,28 +707,30 @@ model ChecklistItem {
 // ───────────────────────── Money ─────────────────────────
 
 model Invoice {
-  id            String        @id @default(uuid()) @db.Uuid
-  companyId     String        @db.Uuid
-  cityId        String        @db.Uuid
-  jobId         String?       @db.Uuid
-  customerId    String        @db.Uuid
+  id             String        @id @default(uuid()) @db.Uuid
+  companyId      String        @db.Uuid
+  cityId         String        @db.Uuid
+  jobId          String?       @db.Uuid
+  customerId     String        @db.Uuid
   /// Human-facing number, unique per company, e.g. "INV-000123".
-  number        String
-  status        InvoiceStatus @default(DRAFT)
-  currency      String        @default("PHP") @db.Char(3)
-  subtotalMinor Int
-  discountMinor Int           @default(0)
-  taxMinor      Int           @default(0)
+  number         String
+  status         InvoiceStatus @default(DRAFT)
+  currency       String        @default("PHP") @db.Char(3)
+  subtotalMinor  Int
+  discountMinor  Int           @default(0)
+  taxMinor       Int           @default(0)
   /// = subtotal + tax - discount (CHECK constraint; one pure function in the app computes it).
-  totalMinor    Int
+  totalMinor     Int
   /// Denormalised sum of SUCCEEDED payments less refunds; maintained by the app in the payment transaction.
-  paidMinor     Int           @default(0)
-  issuedAt      DateTime?     @db.Timestamptz(3)
-  dueAt         DateTime?     @db.Timestamptz(3)
-  paidAt        DateTime?     @db.Timestamptz(3)
-  createdAt     DateTime      @default(now()) @db.Timestamptz(3)
-  updatedAt     DateTime      @updatedAt @db.Timestamptz(3)
-  deletedAt     DateTime?     @db.Timestamptz(3)
+  paidMinor      Int           @default(0)
+  issuedAt       DateTime?     @db.Timestamptz(3)
+  dueAt          DateTime?     @db.Timestamptz(3)
+  paidAt         DateTime?     @db.Timestamptz(3)
+  /// When the last payment reminder was sent; null = never.
+  lastReminderAt DateTime?     @db.Timestamptz(3)
+  createdAt      DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime      @updatedAt @db.Timestamptz(3)
+  deletedAt      DateTime?     @db.Timestamptz(3)
 
   company  Company  @relation(fields: [companyId], references: [id], onDelete: Restrict)
   city     City     @relation(fields: [cityId], references: [id], onDelete: Restrict)
