@@ -87,15 +87,15 @@ function Delta({ value, lowerIsBetter = false, previousLabel }: { value: PeriodV
 function KpiTile({ label, info, icon: Icon, value, context, delta, highlight = false, to, linkLabel }: { label: string; info: ReactNode; icon: ComponentType<{ className?: string }>; value: ReactNode; context: ReactNode; delta: ReactNode; highlight?: boolean; to: string; linkLabel: string }) {
   return (
     <div className="group/kpi @container surface-card relative flex min-w-0 flex-col justify-between gap-4 p-5 transition-[translate,box-shadow] duration-(--duration-base) ease-(--ease-out-soft) has-[a:hover]:-translate-y-0.5 has-[a:focus-visible]:ring-3 has-[a:focus-visible]:ring-ring/50 motion-reduce:transition-none motion-reduce:has-[a:hover]:translate-y-0">
-      <Link to={to} className="absolute inset-0 z-0 rounded-[inherit] outline-none" aria-label={`${label}: ${linkLabel}`} />
-      <div className="pointer-events-none flex items-center gap-2.5 [&_button]:pointer-events-auto [&_button]:relative [&_button]:z-10">
+      <dt className="pointer-events-none flex items-center gap-2.5 [&_button]:pointer-events-auto [&_button]:relative [&_button]:z-10">
         <span aria-hidden className={cn("hidden size-8 shrink-0 place-items-center rounded-full @[12rem]:grid [&_svg]:block [&_svg]:size-4", highlight ? "bg-primary text-primary-foreground" : "bg-muted")}>
           <Icon />
         </span>
-        <dt className="min-w-0 flex-1 truncate text-sm text-muted-foreground">{label}</dt>
+        <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground">{label}</span>
         <InfoTip label={label}>{info}</InfoTip>
-      </div>
+      </dt>
       <dd className="pointer-events-none grid gap-2">
+        <Link to={to} className="pointer-events-auto absolute inset-0 z-0 rounded-[inherit] outline-none" aria-label={`${label}: ${linkLabel}`} />
         <span className="text-[2rem] leading-none tracking-[-0.02em] whitespace-nowrap">{value}</span>
         <span className="truncate text-xs text-muted-foreground">{context}</span>
         <span className="mt-1.5">{delta}</span>

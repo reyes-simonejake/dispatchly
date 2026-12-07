@@ -27,9 +27,10 @@ export function PersonAvatar({ name, size = "md", className }: { name: string; s
   return (
     <span
       aria-hidden
-      className={cn("grid shrink-0 place-items-center rounded-full leading-none font-medium select-none", SIZE[size], TINT[tint(name)], className)}
-    >
-      {initials(name)}
-    </span>
+      data-initials={initials(name)}
+      // The initials are drawn with CSS, so they are not text in the page: a button that holds an
+      // avatar keeps a label that matches its real visible words (WCAG 2.5.3 Label in Name).
+      className={cn("grid shrink-0 place-items-center rounded-full leading-none font-medium select-none after:content-[attr(data-initials)]", SIZE[size], TINT[tint(name)], className)}
+    />
   );
 }

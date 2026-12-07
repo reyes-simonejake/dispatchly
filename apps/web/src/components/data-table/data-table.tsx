@@ -72,6 +72,7 @@ export interface DataTableProps<T extends RowData> {
 
 const isTyping = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || Boolean(t.closest("input, textarea, select, [role=combobox]")));
 const MIN_COL = 72;
+const MAX_COL = 640;
 
 /** Page buttons with ellipses: 1 … 4 5 6 … 12. */
 function pageList(current: number, count: number): Array<number | "gap"> {
@@ -85,6 +86,8 @@ function pageList(current: number, count: number): Array<number | "gap"> {
   });
   return out;
 }
+
+const clampCol = (w: number) => Math.min(MAX_COL, Math.max(MIN_COL, Math.round(w)));
 
 const isInteractive = (target: EventTarget | null) =>
   target instanceof HTMLElement && Boolean(target.closest("button, a, input, [role=checkbox], [role=menuitem]"));
@@ -114,6 +117,25 @@ export function DataTable<T extends RowData>(props: DataTableProps<T>) {
     },
     [setWidthEl],
   );
+  // Rendered header widths, so every resize handle can report its column's current width (aria-valuenow).
+  const [measured, setMeasured] = useState<Record<string, number>>({});
+  useEffect(() => {
+    const section = sectionRef.current;
+    if (!section) return;
+    const measure = () => {
+      const next: Record<string, number> = {};
+      section.querySelectorAll<HTMLElement>("th[data-col]").forEach((th) => {
+        if (th.dataset.col) next[th.dataset.col] = Math.round(th.getBoundingClientRect().width);
+      });
+      setMeasured((prev) => {
+        const keys = Object.keys(next);
+        return keys.length === Object.keys(prev).length && keys.every((k) => prev[k] === next[k]) ? prev : next;
+      });
+    };
+    const ro = new ResizeObserver(measure); // fires once on observe, then whenever the table resizes
+    ro.observe(section);
+    return () => ro.disconnect();
+  }, [widths, columnVisibility, width.value]);
   const autoHidden: Record<string, boolean> = {};
   for (const c of columns) {
     const id = c.id ?? ("accessorKey" in c ? String(c.accessorKey) : undefined);
@@ -211,7 +233,7 @@ export function DataTable<T extends RowData>(props: DataTableProps<T>) {
     if (!th) return;
     const x0 = e.clientX;
     const w0 = th.getBoundingClientRect().width;
-    const onMove = (ev: PointerEvent) => setWidths((w) => ({ ...w, [id]: Math.max(MIN_COL, Math.round(w0 + ev.clientX - x0)) }));
+    const onMove = (ev: PointerEvent) => setWidths((w) => ({ ...w, [id]: clampCol(w0 + ev.clientX - x0) }));
     const onUp = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
@@ -225,7 +247,7 @@ export function DataTable<T extends RowData>(props: DataTableProps<T>) {
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
     e.preventDefault();
     const current = widths[id] ?? e.currentTarget.closest("th")?.getBoundingClientRect().width ?? 120;
-    setWidths((w) => ({ ...w, [id]: Math.max(MIN_COL, Math.round(current + (e.key === "ArrowLeft" ? -16 : 16))) }));
+    setWidths((w) => ({ ...w, [id]: clampCol(current + (e.key === "ArrowLeft" ? -16 : 16)) }));
   };
   const resetWidth = (id: string) => setWidths(({ [id]: _drop, ...rest }) => rest);
 
@@ -321,6 +343,7 @@ export function DataTable<T extends RowData>(props: DataTableProps<T>) {
                     <th
                       key={header.id}
                       scope="col"
+                      data-col={header.column.id}
                       aria-sort={sorted === "asc" ? "ascending" : sorted === "desc" ? "descending" : canSort ? "none" : undefined}
                       className={cn(
                         "group/th sticky top-0 z-[5] h-10 bg-muted px-3 align-middle text-[13px] font-normal whitespace-nowrap text-muted-foreground",
@@ -335,7 +358,9 @@ export function DataTable<T extends RowData>(props: DataTableProps<T>) {
                           role="separator"
                           aria-orientation="vertical"
                           aria-label={`Resize the ${meta.label} column`}
-                          aria-valuenow={widths[header.column.id]}
+                          aria-valuenow={clampCol(widths[header.column.id] ?? measured[header.column.id] ?? 160)}
+                          aria-valuemin={MIN_COL}
+                          aria-valuemax={MAX_COL}
                           tabIndex={0}
                           title="Drag to resize, double-click to reset"
                           onPointerDown={startResize(header.column.id)}

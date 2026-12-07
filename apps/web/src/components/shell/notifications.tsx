@@ -94,9 +94,11 @@ export function Notifications() {
       >
         <Bell aria-hidden />
         {unread > 0 ? (
-          <span className="absolute -top-0.5 -right-0.5 grid h-5 min-w-5 place-items-center rounded-full bg-primary px-1 text-[11px] leading-none font-medium text-primary-foreground ring-2 ring-background nums">
-            {unread > 9 ? "9+" : unread}
-          </span>
+          <span
+            aria-hidden
+            data-count={unread > 9 ? "9+" : unread}
+            className="absolute -top-0.5 -right-0.5 grid h-5 min-w-5 place-items-center rounded-full bg-primary px-1 text-[11px] leading-none font-medium text-primary-foreground ring-2 ring-background nums after:content-[attr(data-count)]"
+          />
         ) : null}
       </PopoverTrigger>
       <PopoverContent align="end" sideOffset={8} className="w-96 p-2">

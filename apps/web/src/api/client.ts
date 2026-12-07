@@ -50,8 +50,11 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
   const headers = new Headers(init.headers);
   headers.set("accept", "application/json");
   if (init.body) headers.set("content-type", "application/json");
-  headers.set(PERSONA_HEADER, context.personaId);
-  if (context.scenario !== "live") headers.set(SCENARIO_HEADER, context.scenario);
+  // Demo-only: the mock API reads these. They are never sent to a real API.
+  if (__USE_MOCKS__) {
+    headers.set(PERSONA_HEADER, context.personaId);
+    if (context.scenario !== "live") headers.set(SCENARIO_HEADER, context.scenario);
+  }
 
   let response: Response;
   try {

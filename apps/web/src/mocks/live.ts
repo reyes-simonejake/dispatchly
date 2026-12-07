@@ -6,6 +6,7 @@ import { FIRST, LAST, type MockDb } from "./fixtures";
  * "should" have happened since the last request are applied to the mock database.
  *   - a new lead arrives every 45 to 90 s (the inbox, dashboard and bell update)
  *   - jobs move to in progress at their start time and to done at their end time
+ *   - a job a person started or moved early stays in progress until its end time
  * SLA countdowns tick on the client clock, so a lead tips into "late" on its own.
  */
 const LIVE_KEY = "dispatchly.mock-live";
@@ -38,10 +39,6 @@ export function advanceLive(db: MockDb, now = Date.now()): boolean {
     const end = Date.parse(j.endsAt);
     if (j.status === "SCHEDULED" && start <= now && end > now && start > now - 86_400_000) {
       j.status = "IN_PROGRESS";
-      changed = true;
-    } else if (j.status === "IN_PROGRESS" && start > now) {
-      // Seeded "in progress" before its start time (the seed doesn't know the clock): not started yet.
-      j.status = "SCHEDULED";
       changed = true;
     } else if (j.status === "IN_PROGRESS" && end <= now) {
       j.status = "DONE";
