@@ -9,7 +9,7 @@ graph TD
   T[PR to main / push to main] --> L[lint] & TC[typecheck] & U[unit] & D[detect]
   L & TC & U --> B[build]
   L & TC & U & D --> I{test:integration defined?}
-  I -->|yes| IT[integration: Postgres 16 + Redis 7 services, migrate, test]
+  I -->|yes| IT[integration: Postgres 16 (same major as Neon and docker-compose) + Redis 7 services, migrate, test]
   I -->|no| S[skipped]
   B & IT & S --> OK[ci-ok: single required check]
   T --> DR[dependency-review, PR only] & GL[secret-scan: gitleaks, full history]
@@ -23,6 +23,7 @@ graph TD
 | build | `pnpm build` | lint, typecheck, unit | 15 min |
 | detect | sets `integration=true` if any workspace `package.json` has a `test:integration` script | none | 5 min |
 | integration | `pnpm db:migrate:deploy` then `pnpm test:integration` against service containers | lint, typecheck, unit, detect | 20 min |
+| e2e | `pnpm e2e` (Playwright Chromium, web on its mock API, `VITE_USE_MOCKS=true`); report and traces uploaded on failure. Runs on push/dispatch, and on PRs only if web, e2e, shared or build-config files changed | lint, typecheck, unit, detect | 25 min |
 | ci-ok | fails unless every needed job is `success` or `skipped` | all above | 2 min |
 | dependency-review | blocks PRs adding deps with high/critical advisories or GPL/AGPL licences | none | 5 min |
 | secret-scan | gitleaks over full git history | none | 10 min |

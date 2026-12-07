@@ -11,8 +11,15 @@ Multi-city CRM and operations platform for service businesses: lead routing, boo
 nvm use
 pnpm install
 cp .env.example .env
+# The API refuses to start with an empty or placeholder secret. Generate one and paste it
+# after JWT_ACCESS_SECRET= in .env (do this before pnpm dev):
+openssl rand -base64 48
+pnpm services:up          # Postgres 16 and Redis in Docker (needed for the API, not for the web app alone)
 pnpm dev
 ```
+
+The web app on its own needs no `.env` and no backend: it runs on its in-browser mock API.
+Only `.env.example` is committed. Anything named `VITE_*` ends up in the browser bundle, so never put a secret in one.
 
 ## Repo map
 | Path | What |

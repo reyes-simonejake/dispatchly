@@ -22,7 +22,7 @@
     "e2e": {
       "dependsOn": ["build"],
       "cache": false,
-      "passThroughEnv": ["BASE_URL", "CI"]
+      "passThroughEnv": ["BASE_URL", "CI", "E2E_PORT", "VITE_USE_MOCKS"]
     }
   }
 }

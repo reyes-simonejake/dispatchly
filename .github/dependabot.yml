@@ -35,3 +35,9 @@ updates:
     commit-message:
       prefix: chore
       include: scope
+    ignore:
+      # Postgres major is a decision, not a drive-by bump: it must match the hosted Neon version and the
+      # CI service image (.github/workflows/ci.yml, `postgres:16-alpine`). Dependabot cannot see the CI
+      # service image, so majors are ignored here. Change both files together, by hand.
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
