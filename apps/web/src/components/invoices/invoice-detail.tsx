@@ -50,7 +50,7 @@ function RecordPayment({ invoice, onPay, pending }: { invoice: Invoice; onPay: D
   const balance = balanceOf(invoice);
   const Schema = z.object({
     amount: z.coerce
-      .number({ invalid_type_error: "Enter an amount in pesos, like 1500." })
+      .number({ error: "Enter an amount in pesos, like 1500." })
       .positive("The amount must be more than 0.")
       .max(balance / 100, `They only owe ${formatMoney(balance)}.`),
   });

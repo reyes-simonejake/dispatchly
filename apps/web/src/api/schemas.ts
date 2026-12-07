@@ -8,7 +8,7 @@ export const CompanySettingsInput = z.object({
   companyName: z.string().trim().min(2, "Enter at least 2 characters.").max(80, "Keep it under 80 characters."),
   defaultCityId: z.string().min(1, "Choose a default city."),
   leadSlaMinutes: z.coerce
-    .number({ invalid_type_error: "Enter a number of minutes." })
+    .number({ error: "Enter a number of minutes." })
     .int("Use whole minutes.")
     .min(1, "The SLA must be at least 1 minute.")
     .max(240, "Keep the SLA at 4 hours or less."),
@@ -50,7 +50,7 @@ export const NewJobForm = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Choose a date."),
   time: z.string().regex(/^\d{2}:\d{2}$/, "Choose a start time."),
   price: z.coerce
-    .number({ invalid_type_error: "Enter a price in pesos, like 2450." })
+    .number({ error: "Enter a price in pesos, like 2450." })
     .positive("The price must be more than 0.")
     .max(50_000, "Jobs over ₱50,000 need a quote first."),
 });
@@ -60,7 +60,7 @@ export const CreateInvoiceForm = z.object({
   customerName: z.string().trim().min(2, "Enter who the invoice is for."),
   cityId: z.string().min(1, "Choose a city."),
   amount: z.coerce
-    .number({ invalid_type_error: "Enter an amount in pesos, like 3500." })
+    .number({ error: "Enter an amount in pesos, like 3500." })
     .positive("The amount must be more than 0.")
     .max(250_000, "For more than ₱250,000, split it into smaller invoices."),
   termsDays: z.coerce.number().int().min(0).max(60),
