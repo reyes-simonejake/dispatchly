@@ -15,7 +15,7 @@ export function RouteGate({ routeId, children }: { routeId: RouteId; children: R
   return (
     <>
       <PageHeader title={labelFor(item, "ADMIN")} />
-      <PermissionDenied what={labelFor(item, "ADMIN").toLowerCase()} />
+      <PermissionDenied what={`the ${labelFor(item, "ADMIN")} page`} />
     </>
   );
 }

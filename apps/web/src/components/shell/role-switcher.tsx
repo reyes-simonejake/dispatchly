@@ -1,9 +1,9 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ChevronsUpDown, FlaskConical, RotateCcw } from "lucide-react";
+import { ChevronDown, FlaskConical, Monitor, Moon, RotateCcw, Sun } from "lucide-react";
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
 import { api } from "@/api";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { PersonAvatar } from "@/components/common/person-avatar";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -17,15 +17,20 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar";
-import { initials } from "@/lib/format";
 import { homePath, ROLE_LABEL } from "@/lib/nav";
 import { useSession } from "@/lib/session";
+import { isTheme, useTheme } from "@/lib/theme";
 import { isScenario, SCENARIOS } from "./options";
 
-/** Sidebar footer: who you are acting as, plus demo-only controls. */
-export function RoleSwitcher() {
+const THEME_ICON = { light: Sun, dark: Moon, system: Monitor } as const;
+
+/**
+ * Top-bar account pill: who you are acting as, plus the demo controls (view as
+ * another role, mock scenario, reset) and the theme.
+ */
+export function UserMenu() {
   const { persona, personas, setPersonaId, scenario, setScenario } = useSession();
+  const { theme, setTheme } = useTheme();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
@@ -33,7 +38,7 @@ export function RoleSwitcher() {
     mutationFn: api.demo.reset,
     onSuccess: async () => {
       await queryClient.invalidateQueries();
-      toast.success("Demo data reset");
+      toast.success("Practice data is back to the start");
     },
     onError: (error) => toast.error(error.message),
   });
@@ -43,64 +48,83 @@ export function RoleSwitcher() {
     if (!next || next.id === persona.id) return;
     setPersonaId(next.id);
     navigate(homePath(next.role));
-    toast(`Now viewing as ${next.name}`, { description: next.title });
+    toast(`You’re now seeing the app as ${next.name}`, { description: next.title });
   }
 
   return (
-    <SidebarMenu>
-      <SidebarMenuItem>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <SidebarMenuButton size="lg" className="rounded-full data-[state=open]:bg-sidebar-accent" aria-label={`Acting as ${persona.name}, ${ROLE_LABEL[persona.role]}. Switch role`}>
-              <Avatar className="size-8">
-                <AvatarFallback className="bg-ink text-xs font-medium text-ink-foreground">{initials(persona.name)}</AvatarFallback>
-              </Avatar>
-              <span className="grid flex-1 text-left leading-tight">
-                <span className="truncate text-sm font-medium">{persona.name}</span>
-                <span className="truncate text-xs text-muted-foreground">{persona.title}</span>
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        aria-label={`Signed in as ${persona.name}, ${ROLE_LABEL[persona.role]}. Open your menu`}
+        className="inline-flex h-11 items-center gap-2.5 rounded-full glass py-1.5 pr-1.5 pl-1.5 text-left sm:pr-3 outline-none hover:bg-(--glass-bg-strong) focus-visible:ring-3 focus-visible:ring-ring/50 data-[state=open]:bg-muted"
+      >
+        <PersonAvatar name={persona.name} size="md" />
+        <span className="hidden min-w-0 leading-tight lg:grid">
+          <span className="truncate text-sm font-medium">{persona.name}</span>
+          <span className="truncate text-xs text-muted-foreground">{persona.title}</span>
+        </span>
+        {scenario !== "live" ? <FlaskConical className="size-4 text-accent-strong" aria-label="Practice view is on" /> : null}
+        <ChevronDown className="hidden size-4 text-muted-foreground sm:block" aria-hidden />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" sideOffset={8} className="w-72">
+        <DropdownMenuLabel className="flex items-center gap-3 py-2">
+          <PersonAvatar name={persona.name} size="lg" />
+          <span className="grid min-w-0 leading-tight">
+            <span className="truncate text-sm font-medium">{persona.name}</span>
+            <span className="truncate text-xs font-normal text-muted-foreground">{persona.title}</span>
+          </span>
+        </DropdownMenuLabel>
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">See the app as</DropdownMenuLabel>
+        <DropdownMenuRadioGroup value={persona.id} onValueChange={switchTo}>
+          {personas.map((p) => (
+            <DropdownMenuRadioItem key={p.id} value={p.id} className="py-1.5">
+              <span className="grid leading-tight">
+                <span className="text-sm">{p.name}</span>
+                <span className="text-xs text-muted-foreground">{p.title}</span>
               </span>
-              {scenario !== "live" ? <FlaskConical className="size-4 text-accent-strong" aria-label="Mock scenario active" /> : null}
-              <ChevronsUpDown className="ml-auto size-4 text-muted-foreground" aria-hidden />
-            </SidebarMenuButton>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent side="top" align="start" className="w-(--radix-dropdown-menu-trigger-width) min-w-64">
-            <DropdownMenuLabel className="text-xs text-muted-foreground">View the app as</DropdownMenuLabel>
-            <DropdownMenuRadioGroup value={persona.id} onValueChange={switchTo}>
-              {personas.map((p) => (
-                <DropdownMenuRadioItem key={p.id} value={p.id} className="py-1.5">
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger>
+            {(() => {
+              const Icon = THEME_ICON[theme];
+              return <Icon aria-hidden />;
+            })()}
+            Look
+          </DropdownMenuSubTrigger>
+          <DropdownMenuSubContent>
+            <DropdownMenuRadioGroup value={theme} onValueChange={(v) => isTheme(v) && setTheme(v)}>
+              <DropdownMenuRadioItem value="light">Light</DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="dark">Dark</DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="system">Same as my device</DropdownMenuRadioItem>
+            </DropdownMenuRadioGroup>
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger>
+            <FlaskConical aria-hidden />
+            Practice view: {SCENARIOS.find((s) => s.value === scenario)?.label}
+          </DropdownMenuSubTrigger>
+          <DropdownMenuSubContent className="min-w-56">
+            <DropdownMenuRadioGroup value={scenario} onValueChange={(v) => isScenario(v) && setScenario(v)}>
+              {SCENARIOS.map((s) => (
+                <DropdownMenuRadioItem key={s.value} value={s.value}>
                   <span className="grid leading-tight">
-                    <span className="text-sm">{p.name}</span>
-                    <span className="text-xs text-muted-foreground">{p.title}</span>
+                    <span>{s.label}</span>
+                    <span className="text-xs text-muted-foreground">{s.hint}</span>
                   </span>
                 </DropdownMenuRadioItem>
               ))}
             </DropdownMenuRadioGroup>
-            <DropdownMenuSeparator />
-            <DropdownMenuSub>
-              <DropdownMenuSubTrigger>
-                <FlaskConical aria-hidden />
-                Mock scenario: {SCENARIOS.find((s) => s.value === scenario)?.label}
-              </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent className="min-w-56">
-                <DropdownMenuRadioGroup value={scenario} onValueChange={(v) => isScenario(v) && setScenario(v)}>
-                  {SCENARIOS.map((s) => (
-                    <DropdownMenuRadioItem key={s.value} value={s.value}>
-                      <span className="grid leading-tight">
-                        <span>{s.label}</span>
-                        <span className="text-xs text-muted-foreground">{s.hint}</span>
-                      </span>
-                    </DropdownMenuRadioItem>
-                  ))}
-                </DropdownMenuRadioGroup>
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
-            <DropdownMenuItem disabled={reset.isPending} onSelect={() => reset.mutate()}>
-              <RotateCcw aria-hidden />
-              Reset demo data
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </SidebarMenuItem>
-    </SidebarMenu>
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+        <DropdownMenuItem disabled={reset.isPending} onSelect={() => reset.mutate()}>
+          <RotateCcw aria-hidden />
+          Start practice data over
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

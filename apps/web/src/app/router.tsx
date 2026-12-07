@@ -1,11 +1,11 @@
 import type { ComponentType } from "react";
 import { createBrowserRouter } from "react-router";
 import { AppShell } from "@/components/shell/app-shell";
-import type { RouteHandle } from "@/components/shell/breadcrumbs";
 import type { RouteId } from "@/lib/nav";
 import { AppError, HomeRedirect, ScreenError } from "./route-elements";
 
-const handle = (routeId: RouteId): RouteHandle => ({ routeId });
+/** Route metadata: which nav item a route belongs to. */
+const handle = (routeId: RouteId) => ({ routeId });
 
 /** Each screen is its own chunk, loaded on first visit. */
 const screen = (load: () => Promise<{ default: ComponentType }>) => async () => ({ Component: (await load()).default });

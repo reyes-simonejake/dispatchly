@@ -1,23 +1,26 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, MapPin, Play, Sun } from "lucide-react";
+import { MapPin, Play, Sun } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router";
 import { toast } from "sonner";
 import { api } from "@/api";
 import { queries } from "@/api/queries";
 import type { Job, JobStatus } from "@/api/types";
-import { ServiceName } from "@/components/ref-names";
 import { EmptyState, LoadingState, QueryView } from "@/components/states/states";
-import { JobStatusBadge } from "@/components/status-badge";
+import { JobStatusLabel } from "@/components/status";
+import { HoldButton } from "@/components/today/hold-button";
+import { Checklist, PhotoTile, RunningLate } from "@/components/today/job-extras";
 import { Button } from "@/components/ui/button";
 import { dayRange, formatTime, formatWeekday } from "@/lib/format";
-import { useSession } from "@/lib/session";
+import { useLookups } from "@/lib/lookups";
+import { undoToast } from "@/lib/optimistic";
+import { useScope, useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
 import { RouteGate } from "./route-gate";
 
 const NEXT: Partial<Record<JobStatus, { to: JobStatus; label: string; done: string }>> = {
-  SCHEDULED: { to: "IN_PROGRESS", label: "Start job", done: "Job started" },
-  IN_PROGRESS: { to: "DONE", label: "Finish job", done: "Job finished" },
+  SCHEDULED: { to: "IN_PROGRESS", label: "Start cleaning", done: "Job started" },
+  IN_PROGRESS: { to: "DONE", label: "I’m finished", done: "Job finished" },
 };
 
 interface JobCardProps {
@@ -29,6 +32,7 @@ interface JobCardProps {
 }
 
 function JobCard({ job, isNext, onAdvance, pending }: JobCardProps) {
+  const lk = useLookups();
   const next = NEXT[job.status];
   const finished = job.status === "DONE" || job.status === "PAID";
   return (
@@ -41,34 +45,48 @@ function JobCard({ job, isNext, onAdvance, pending }: JobCardProps) {
     >
       <div className="flex items-start justify-between gap-3">
         <div className="grid gap-0.5">
-          <span className="text-2xl font-normal tracking-tight tabular-nums">
+          <span className="text-2xl font-normal tracking-[-0.02em] nums">
             {formatTime(job.startsAt)} to {formatTime(job.endsAt)}
           </span>
-          <span className="text-sm text-muted-foreground">
-            <ServiceName id={job.serviceId} />
-          </span>
+          <span className="text-sm text-muted-foreground">{lk.service(job.serviceId)}</span>
         </div>
-        <JobStatusBadge status={job.status} />
+        <JobStatusLabel status={job.status} />
       </div>
       <div className="grid gap-0.5">
         <span className="font-medium">{job.customerName}</span>
-        <span className="inline-flex items-center gap-1 text-sm text-muted-foreground">
-          <MapPin className="size-3.5 shrink-0" aria-hidden />
+        <a
+          href={`https://www.openstreetmap.org/search?query=${encodeURIComponent(job.address)}`}
+          target="_blank"
+          rel="noreferrer"
+          className="inline-flex items-center gap-1.5 self-start rounded-sm text-sm text-muted-foreground underline-offset-4 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50 [&_svg]:size-4"
+        >
+          <MapPin className="shrink-0" aria-hidden />
           {job.address}
-        </span>
+        </a>
       </div>
-      {next ? (
+      {job.status === "IN_PROGRESS" ? (
+        <>
+          <Checklist job={job} />
+          <PhotoTile job={job} />
+        </>
+      ) : null}
+      {next?.to === "DONE" ? (
+        <HoldButton disabled={pending} onConfirm={() => onAdvance(job)} doneLabel="Finished">
+          Hold to finish
+        </HoldButton>
+      ) : next ? (
         <Button
           size="lg"
           variant={isNext ? "default" : "secondary"}
-          className="h-12 w-full rounded-full text-base"
+          className="h-14 w-full rounded-full text-base active:scale-[0.98]"
           disabled={pending}
           onClick={() => onAdvance(job)}
         >
-          {next.to === "DONE" ? <CheckCircle2 aria-hidden /> : <Play aria-hidden />}
+          <Play aria-hidden />
           {next.label}
         </Button>
       ) : null}
+      {isNext && job.status === "SCHEDULED" ? <RunningLate job={job} /> : null}
     </li>
   );
 }
@@ -76,10 +94,11 @@ function JobCard({ job, isNext, onAdvance, pending }: JobCardProps) {
 /** Phone-first home for staff and subcontractors: today's jobs, in order. */
 function TodayScreen() {
   const { persona } = useSession();
+  const scope = useScope();
   const queryClient = useQueryClient();
   const [today] = useState(() => new Date());
   const range = dayRange(today);
-  const options = queries.jobs(persona.id, range);
+  const options = queries.jobs(scope, range);
   const query = useQuery(options);
 
   // Optimistic: the card changes on tap; on failure it rolls back and says why.
@@ -95,7 +114,13 @@ function TodayScreen() {
       if (context?.previous) queryClient.setQueryData(options.queryKey, context.previous);
       toast.error(error.message);
     },
-    onSuccess: (_updated, { done }) => toast.success(done),
+    onSuccess: (_updated, { job, done }) =>
+      undoToast(done, () =>
+        void api.jobs.setStatus(job.id, job.status).then(
+          () => queryClient.invalidateQueries({ queryKey: [persona.id, "jobs"] }),
+          (e: Error) => toast.error(e.message),
+        ),
+      ),
     onSettled: () => queryClient.invalidateQueries({ queryKey: [persona.id, "jobs"] }),
   });
 
@@ -110,9 +135,9 @@ function TodayScreen() {
 
   return (
     <>
-      <header className="flex flex-col gap-1">
+      <header className="flex max-w-xl flex-col gap-1">
         <p className="text-sm text-muted-foreground">{formatWeekday(today)}</p>
-        <h1 className="text-h1 font-medium tracking-tight">
+        <h1 className="text-[1.75rem] leading-tight font-normal tracking-[-0.02em] sm:text-[2rem]">
           {query.data ? (upcoming.length === 0 ? "You’re all done for today" : `${upcoming.length} ${upcoming.length === 1 ? "job" : "jobs"} to go`) : "Today"}
         </h1>
       </header>
@@ -125,7 +150,7 @@ function TodayScreen() {
           <EmptyState
             icon={Sun}
             title="No jobs today"
-            description="When your manager books you onto a job, it appears here with the address and a start button."
+            description="When your manager books you for a cleaning, it shows up here with the address and a Start button."
             action={
               <Button asChild variant="secondary" className="h-10 rounded-full px-4">
                 <Link to="/jobs">See all my jobs</Link>
@@ -135,7 +160,7 @@ function TodayScreen() {
         }
       >
         {(jobs) => (
-          <ol className="flex flex-col gap-3" aria-label="Today’s jobs">
+          <ol className="flex max-w-xl flex-col gap-3" aria-label="Today’s jobs">
             {jobs.map((job) => (
               <JobCard
                 key={job.id}

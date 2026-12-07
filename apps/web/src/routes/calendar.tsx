@@ -4,97 +4,149 @@ import { useState } from "react";
 import { useSearchParams } from "react-router";
 import { queries } from "@/api/queries";
 import type { Job } from "@/api/types";
-import { PersonName, ServiceName } from "@/components/ref-names";
+import { type CalendarPerson, DayTimeline } from "@/components/calendar/day-timeline";
+import { TONE } from "@/components/calendar/geometry";
+import { WeekGrid } from "@/components/calendar/week-grid";
+import { iconButtonClass } from "@/components/common/icon-button";
+import { SegmentTabs } from "@/components/data-table/toolbar";
 import { EmptyState, QueryView } from "@/components/states/states";
-import { JobStatusBadge } from "@/components/status-badge";
+import { JOB_STATUS } from "@/components/status";
 import { Button } from "@/components/ui/button";
-import { dayRange, formatTime, formatWeekday } from "@/lib/format";
-import { useSession } from "@/lib/session";
+import { Skeleton } from "@/components/ui/skeleton";
+import { dayRange, formatWeekday } from "@/lib/format";
+import { useScope, useSession } from "@/lib/session";
+import { cn } from "@/lib/utils";
 import { RouteGate, ScreenHeader } from "./route-gate";
 
-function groupByAssignee(jobs: Job[]): Array<[string, Job[]]> {
-  const groups = new Map<string, Job[]>();
-  for (const job of jobs) groups.set(job.assigneeId, [...(groups.get(job.assigneeId) ?? []), job]);
-  return [...groups.entries()];
+type View = "day" | "week";
+const weekLabel = new Intl.DateTimeFormat("en-PH", { day: "numeric", month: "short" });
+/** Monday of the week `d` falls in. */
+const mondayOf = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7));
+
+const LEGEND: Job["status"][] = ["SCHEDULED", "IN_PROGRESS", "DONE", "CANCELLED"];
+
+/** Day/week switcher row: the same 36px controls as the list toolbars, with the legend on the right. */
+function CalendarToolbar({ view, setView, day, today, offset, setOffset }: { view: View; setView: (v: View) => void; day: Date; today: Date; offset: number; setOffset: (n: number) => void }) {
+  const control = iconButtonClass("sm", "size-9 rounded-lg border border-border bg-card hover:bg-muted [&_svg]:size-4");
+  const step = view === "week" ? 7 : 1;
+  const monday = mondayOf(day);
+  const sunday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 6);
+  const thisWeek = mondayOf(today).toDateString() === monday.toDateString();
+  const near = offset === 0 ? "Today, " : offset === 1 ? "Tomorrow, " : offset === -1 ? "Yesterday, " : "";
+  const label = view === "week" ? `${thisWeek ? "This week, " : ""}${weekLabel.format(monday)} – ${weekLabel.format(sunday)}` : `${near}${formatWeekday(day)}`;
+  const atHome = view === "week" ? thisWeek : offset === 0;
+  return (
+    <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+      <div className="flex flex-wrap items-center gap-2" role="group" aria-label={view === "week" ? "Choose a week" : "Choose a day"}>
+        <SegmentTabs
+          label="Show"
+          value={view}
+          onChange={(v) => setView(v as View)}
+          segments={[
+            { value: "day", label: "Day" },
+            { value: "week", label: "Week" },
+          ]}
+        />
+        <button type="button" className={control} aria-label={view === "week" ? "Week before" : "Day before"} onClick={() => setOffset(offset - step)}>
+          <ChevronLeft aria-hidden />
+        </button>
+        <span className="inline-flex h-9 min-w-56 items-center justify-center rounded-lg bg-card px-3 text-sm font-medium whitespace-nowrap" aria-live="polite">
+          {label}
+        </span>
+        <button type="button" className={control} aria-label={view === "week" ? "Week after" : "Day after"} onClick={() => setOffset(offset + step)}>
+          <ChevronRight aria-hidden />
+        </button>
+        {atHome ? null : (
+          <Button variant="outline" size="sm" onClick={() => setOffset(0)}>
+            {view === "week" ? "Back to this week" : "Back to today"}
+          </Button>
+        )}
+      </div>
+      <ul className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground" aria-label="What the colours mean">
+        {LEGEND.map((st) => {
+          const Icon = JOB_STATUS[st].icon;
+          return (
+            <li key={st} className="flex items-center gap-1.5">
+              <span aria-hidden className={cn("grid size-5 place-items-center rounded-md [&_svg]:size-3", TONE[st])}>
+                <Icon />
+              </span>
+              {JOB_STATUS[st].label}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
 }
 
-/** Provisional: a per-crew day list. The drag-and-drop resource calendar is Phase 3. */
+function CalendarSkeleton() {
+  return (
+    <div role="status" className="surface-card grid gap-2 p-3">
+      <span className="sr-only">Loading the day’s jobs…</span>
+      <Skeleton className="h-11 rounded-lg" />
+      {Array.from({ length: 6 }, (_, i) => (
+        <Skeleton key={i} className="h-16 rounded-lg" style={{ opacity: 1 - i * 0.1 }} />
+      ))}
+    </div>
+  );
+}
+
 function CalendarScreen() {
+  const scope = useScope();
   const { persona } = useSession();
+  const canEdit = persona.role === "ADMIN" || persona.role === "CITY_MANAGER";
   const [today] = useState(() => new Date());
-  // The day offset lives in the URL (?day=1) so a shared link opens the same day.
+  // View and day offset live in the URL (?view=week&day=7) so a shared link opens the same thing.
   const [params, setParams] = useSearchParams();
   const offset = Number.parseInt(params.get("day") ?? "0", 10) || 0;
-  const setOffset = (next: number | ((o: number) => number)) => {
-    const value = typeof next === "function" ? next(offset) : next;
-    setParams(value === 0 ? {} : { day: String(value) }, { replace: true });
+  const view: View = params.get("view") === "week" ? "week" : "day";
+  const write = (nextView: View, nextOffset: number) => {
+    const p: Record<string, string> = {};
+    if (nextView === "week") p.view = "week";
+    if (nextOffset !== 0) p.day = String(nextOffset);
+    setParams(p, { replace: true });
   };
   const day = new Date(today.getFullYear(), today.getMonth(), today.getDate() + offset);
-  const query = useQuery(queries.jobs(persona.id, dayRange(day)));
+  const monday = mondayOf(day);
+  const range = view === "week" ? { from: monday.toISOString(), to: new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 7).toISOString() } : dayRange(day);
+  const query = useQuery(queries.jobs(scope, range));
+  // Everyone who can take a job, so you can drop or book onto someone with a free day.
+  const staff = useQuery({ ...queries.staff(scope), enabled: canEdit });
+  const people: CalendarPerson[] = (staff.data ?? []).filter((m) => m.active && m.kind !== "CITY_MANAGER").map(({ id, name, cityId }) => ({ id, name, cityId }));
+  const openDay = (d: Date) => write("day", Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() - new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime()) / 86_400_000));
 
   return (
     <>
-      <ScreenHeader
-        routeId="calendar"
-        actions={
-          <div className="flex items-center gap-1" role="group" aria-label="Choose day">
-            <Button variant="outline" size="icon" className="size-10 rounded-full" aria-label="Previous day" onClick={() => setOffset((o) => o - 1)}>
-              <ChevronLeft aria-hidden />
-            </Button>
-            <Button variant="outline" className="h-10 rounded-full px-4" disabled={offset === 0} onClick={() => setOffset(0)}>
-              Today
-            </Button>
-            <Button variant="outline" size="icon" className="size-10 rounded-full" aria-label="Next day" onClick={() => setOffset((o) => o + 1)}>
-              <ChevronRight aria-hidden />
-            </Button>
-          </div>
-        }
-      />
-      <h2 className="text-sm font-medium" aria-live="polite">
-        {formatWeekday(day)}
-      </h2>
+      <ScreenHeader routeId="calendar" />
+      <CalendarToolbar view={view} setView={(v) => write(v, offset)} day={day} today={today} offset={offset} setOffset={(n) => write(view, n)} />
+      {canEdit && view === "day" ? (
+        <p className="-mt-2 text-xs text-muted-foreground">Drag a job to move it, drag its edge to change the length, or click an empty spot to book one. Every change can be undone.</p>
+      ) : null}
       <QueryView
         query={query}
         what="the calendar"
-        isEmpty={(d) => d.length === 0}
+        isEmpty={(d) => d.length === 0 && people.length === 0}
+        loading={<CalendarSkeleton />}
         empty={
           <EmptyState
             icon={CalendarDays}
-            title="Nothing booked this day"
-            description="Bookings appear here by crew member once a quote is accepted and scheduled."
+            title={view === "week" ? "No jobs booked this week" : "No jobs booked this day"}
+            description="When a job is booked, it shows up here next to the cleaner doing it."
             action={
-              <Button variant="secondary" className="h-10 rounded-full px-4" onClick={() => setOffset((o) => o + 1)}>
-                Check the next day
+              <Button variant="secondary" onClick={() => write(view, offset + (view === "week" ? 7 : 1))}>
+                {view === "week" ? "Look at the next week" : "Look at the next day"}
               </Button>
             }
           />
         }
       >
-        {(jobs) => (
-          <ul className="flex flex-col gap-3">
-            {groupByAssignee(jobs).map(([assigneeId, list]) => (
-              <li key={assigneeId} className="surface-card">
-                <h3 className="px-5 pt-4 text-sm font-medium">
-                  <PersonName id={assigneeId} />
-                </h3>
-                <ol className="flex flex-wrap gap-2 p-3 pt-2">
-                  {list.map((job) => (
-                    <li key={job.id} className="flex min-w-48 flex-1 flex-col gap-1 rounded-2xl bg-muted px-4 py-3 text-sm sm:max-w-64">
-                      <span className="font-medium tabular-nums">
-                        {formatTime(job.startsAt)} to {formatTime(job.endsAt)}
-                      </span>
-                      <span className="truncate">{job.customerName}</span>
-                      <span className="truncate text-xs text-muted-foreground">
-                        <ServiceName id={job.serviceId} />
-                      </span>
-                      <JobStatusBadge status={job.status} className="self-start" />
-                    </li>
-                  ))}
-                </ol>
-              </li>
-            ))}
-          </ul>
-        )}
+        {(jobs: Job[]) =>
+          view === "week" ? (
+            <WeekGrid jobs={jobs} weekStart={monday} people={people} onOpenDay={openDay} />
+          ) : (
+            <DayTimeline jobs={jobs} day={day} isToday={offset === 0} people={people} canEdit={canEdit} />
+          )
+        }
       </QueryView>
     </>
   );

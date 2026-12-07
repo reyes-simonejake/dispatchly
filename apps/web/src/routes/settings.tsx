@@ -57,7 +57,7 @@ function SettingsForm({ settings, cities }: { settings: CompanySettings; cities:
         <Field data-invalid={Boolean(errors.companyName)}>
           <FieldLabel htmlFor="companyName">Company name</FieldLabel>
           <Input id="companyName" autoComplete="organization" aria-invalid={Boolean(errors.companyName)} {...form.register("companyName")} />
-          <FieldDescription>Shown on quotes, invoices and customer messages.</FieldDescription>
+          <FieldDescription>Customers see this on prices, bills and messages.</FieldDescription>
           <FieldError errors={[errors.companyName]} />
         </Field>
 
@@ -81,12 +81,12 @@ function SettingsForm({ settings, cities }: { settings: CompanySettings; cities:
               </Select>
             )}
           />
-          <FieldDescription>Used when a lead arrives without a recognisable city.</FieldDescription>
+          <FieldDescription>Used when we can’t tell which city an inquiry is from.</FieldDescription>
           <FieldError errors={[errors.defaultCityId]} />
         </Field>
 
         <Field data-invalid={Boolean(errors.leadSlaMinutes)}>
-          <FieldLabel htmlFor="leadSlaMinutes">First-reply time (minutes)</FieldLabel>
+          <FieldLabel htmlFor="leadSlaMinutes">Reply-time goal (minutes)</FieldLabel>
           <Input
             id="leadSlaMinutes"
             type="number"
@@ -97,7 +97,7 @@ function SettingsForm({ settings, cities }: { settings: CompanySettings; cities:
             aria-invalid={Boolean(errors.leadSlaMinutes)}
             {...form.register("leadSlaMinutes")}
           />
-          <FieldDescription>If the owner of a new lead has not replied in this time, it moves to the next available person.</FieldDescription>
+          <FieldDescription>If nobody replies to a new inquiry in this time, it goes to the next free person.</FieldDescription>
           <FieldError errors={[errors.leadSlaMinutes]} />
         </Field>
 
@@ -125,14 +125,14 @@ function SettingsScreen() {
       <ScreenHeader routeId="settings" />
       <QueryView
         query={settings}
-        what="settings"
+        what="your settings"
         loading={<LoadingState rows={3} label="Loading settings" />}
         // Settings always exist once a company does; empty is the "no cities" case below.
         empty={null}
       >
         {(data) =>
           reference.data && reference.data.cities.length === 0 ? (
-            <EmptyState icon={Settings} title="Add a city first" description="Settings need at least one city to route leads to." />
+            <EmptyState icon={Settings} title="Add a city first" description="You need at least one city so inquiries have somewhere to go." />
           ) : reference.data ? (
             <SettingsForm settings={data} cities={reference.data.cities} />
           ) : (

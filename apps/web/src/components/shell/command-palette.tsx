@@ -1,4 +1,6 @@
-import { FlaskConical, UserRound } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { BookUser, CalendarPlus, Compass, FlaskConical, Inbox, Keyboard, Plus, UserRound, UserRoundPlus } from "lucide-react";
+import { queries } from "@/api/queries";
 import { useEffect } from "react";
 import { useNavigate } from "react-router";
 import {
@@ -13,18 +15,26 @@ import {
   CommandShortcut,
 } from "@/components/ui/command";
 import { homePath, labelFor, navFor, ROLE_LABEL } from "@/lib/nav";
-import { useSession } from "@/lib/session";
+import { useScope, useSession } from "@/lib/session";
 import { useTheme } from "@/lib/theme";
 import { SCENARIOS, THEMES } from "./options";
 
 interface CommandPaletteProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onShortcuts: () => void;
+  onTour: () => void;
 }
 
 /** ⌘K / Ctrl+K. Lists only what the current role can reach. */
-export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
+export function CommandPalette({ open, onOpenChange, onShortcuts, onTour }: CommandPaletteProps) {
   const { persona, personas, setPersonaId, setScenario } = useSession();
+  const scope = useScope();
+  const isManager = persona.role === "ADMIN" || persona.role === "CITY_MANAGER";
+  // Only fetched while the palette is open; usually already cached by the lists.
+  const customers = useQuery({ ...queries.customers(scope), enabled: open && isManager });
+  const leads = useQuery({ ...queries.leads(scope), enabled: open && isManager });
+  const waiting = (leads.data ?? []).filter((l) => l.status === "NEW" && l.assigneeId === null).slice(0, 6);
   const { setTheme } = useTheme();
   const navigate = useNavigate();
 
@@ -45,11 +55,33 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
   };
 
   return (
-    <CommandDialog open={open} onOpenChange={onOpenChange} title="Command palette" description="Go to a screen, switch role or change theme.">
+    <CommandDialog open={open} onOpenChange={onOpenChange} title="Search" description="Go to a page, see the app as someone else, or change the look.">
       <Command>
-        <CommandInput placeholder="Go to, switch role, change theme…" />
+        <CommandInput placeholder="Type a page, a customer, “add” or “dark”…" />
         <CommandList>
-          <CommandEmpty>No matching command.</CommandEmpty>
+          <CommandEmpty>Nothing matches. Try another word.</CommandEmpty>
+          {isManager ? (
+            <>
+              <CommandGroup heading="Do something">
+                <CommandItem value="do add an inquiry new lead" onSelect={run(() => navigate("/leads?new=1"))}>
+                  <Plus aria-hidden />
+                  Add an inquiry
+                </CommandItem>
+                <CommandItem value="do book a job new" onSelect={run(() => navigate("/jobs?new=1"))}>
+                  <CalendarPlus aria-hidden />
+                  Book a job
+                </CommandItem>
+                {waiting.map((l) => (
+                  <CommandItem key={l.id} value={`do assign give ${l.customerName}`} onSelect={run(() => navigate(`/leads?open=${l.id}`))}>
+                    <UserRoundPlus aria-hidden />
+                    <span>Assign {l.customerName}</span>
+                    <span className="ml-2 truncate text-xs text-muted-foreground">Nobody is looking after them yet</span>
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+              <CommandSeparator />
+            </>
+          ) : null}
           <CommandGroup heading="Go to">
             {navFor(persona.role).map((item) => (
               <CommandItem key={item.id} value={`go ${labelFor(item, persona.role)}`} onSelect={run(() => navigate(item.path))}>
@@ -60,7 +92,34 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
             ))}
           </CommandGroup>
           <CommandSeparator />
-          <CommandGroup heading="View as">
+          {isManager && customers.data?.length ? (
+            <>
+              <CommandGroup heading="Customers">
+                {customers.data.map((c) => (
+                  <CommandItem key={c.id} value={`customer find ${c.name} ${c.phone}`} onSelect={run(() => navigate(`/customers?open=${c.id}`))}>
+                    <BookUser aria-hidden />
+                    <span>{c.name}</span>
+                    <span className="ml-2 truncate text-xs text-muted-foreground nums">{c.phone}</span>
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+              <CommandSeparator />
+            </>
+          ) : null}
+          {isManager && leads.data?.length ? (
+            <>
+              <CommandGroup heading="Inquiries">
+                {leads.data.slice(0, 40).map((l) => (
+                  <CommandItem key={l.id} value={`inquiry ${l.customerName} ${l.phone}`} onSelect={run(() => navigate(`/leads?open=${l.id}`))}>
+                    <Inbox aria-hidden />
+                    {l.customerName}
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+              <CommandSeparator />
+            </>
+          ) : null}
+          <CommandGroup heading="See the app as">
             {personas
               .filter((p) => p.id !== persona.id)
               .map((p) => (
@@ -79,16 +138,28 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
               ))}
           </CommandGroup>
           <CommandSeparator />
-          <CommandGroup heading="Theme">
+          <CommandGroup heading="Look">
             {THEMES.map(({ value, label, icon: Icon }) => (
-              <CommandItem key={value} value={`theme ${label}`} onSelect={run(() => setTheme(value))}>
+              <CommandItem key={value} value={`theme switch to ${label} mode`} onSelect={run(() => setTheme(value))}>
                 <Icon aria-hidden />
-                {label} theme
+                {value === "system" ? "Match my device’s look" : `Switch to ${label.toLowerCase()} mode`}
               </CommandItem>
             ))}
           </CommandGroup>
           <CommandSeparator />
-          <CommandGroup heading="Mock scenario">
+          <CommandGroup heading="Help">
+            <CommandItem value="help keyboard shortcuts" onSelect={run(onShortcuts)}>
+              <Keyboard aria-hidden />
+              Keyboard shortcuts
+              <CommandShortcut>?</CommandShortcut>
+            </CommandItem>
+            <CommandItem value="help tour show me around" onSelect={run(onTour)}>
+              <Compass aria-hidden />
+              Show me around
+            </CommandItem>
+          </CommandGroup>
+          <CommandSeparator />
+          <CommandGroup heading="Practice views">
             {SCENARIOS.map((s) => (
               <CommandItem key={s.value} value={`scenario ${s.label}`} onSelect={run(() => setScenario(s.value))}>
                 <FlaskConical aria-hidden />

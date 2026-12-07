@@ -32,7 +32,7 @@ export function Providers({ children }: { children: ReactNode }) {
       <QueryClientProvider client={queryClient}>
         <TooltipProvider delayDuration={300}>
           <SessionProvider fallback={(state, retry) => <BootFallback state={state} retry={retry} />}>{children}</SessionProvider>
-          <Toaster position="bottom-right" />
+          <Toaster />
         </TooltipProvider>
       </QueryClientProvider>
     </ThemeProvider>
