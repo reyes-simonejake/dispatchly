@@ -113,6 +113,13 @@ enum CommissionKind {
   TIERED
 }
 
+enum LeadEventKind {
+  ASSIGNED
+  REPLIED
+  STATUS
+  NOTE
+}
+
 enum AuditAction {
   CREATE
   UPDATE
@@ -166,6 +173,8 @@ model Company {
   auditLogs       AuditLog[]
   counters        CompanyCounter[]
   refreshTokens   RefreshToken[]
+  leadEvents      LeadEvent[]
+  customerNotes   CustomerNote[]
 
   @@map("companies")
 }
@@ -216,6 +225,8 @@ model City {
   invoiceLines    InvoiceLine[]
   payments        Payment[]
   auditLogs       AuditLog[]
+  leadEvents      LeadEvent[]
+  customerNotes   CustomerNote[]
 
   @@unique([companyId, slug])
   @@unique([id, companyId])
@@ -305,6 +316,8 @@ model User {
   jobAssignments JobAssignment[]
   auditLogs      AuditLog[]
   refreshTokens  RefreshToken[]
+  leadEvents     LeadEvent[]
+  customerNotes  CustomerNote[]
 
   @@unique([companyId, email])
   @@unique([id, companyId])
@@ -372,6 +385,7 @@ model Customer {
   bookings  Booking[]
   jobs      Job[]
   invoices  Invoice[]
+  notesList CustomerNote[]
 
   @@index([companyId, cityId, name])
   @@index([companyId, phoneNorm])
@@ -504,6 +518,7 @@ model Lead {
 
   routing LeadRoutingDecision[]
   quotes  Quote[]
+  events  LeadEvent[]
 
   @@unique([id, companyId])
   // Lead inbox: by city + status, newest first
@@ -851,6 +866,46 @@ model RefreshToken {
   @@index([familyId])
   @@index([expiresAt])
   @@map("refresh_tokens")
+}
+
+/// Lead timeline (assigned / replied / status change / note). City-scoped like leads.
+model LeadEvent {
+  id        String        @id @default(uuid()) @db.Uuid
+  companyId String        @db.Uuid
+  cityId    String        @db.Uuid
+  leadId    String        @db.Uuid
+  kind      LeadEventKind
+  at        DateTime      @default(now()) @db.Timestamptz(3)
+  text      String
+  /// Null = done by the system (routing, SLA sweep).
+  actorId   String?       @db.Uuid
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  city    City    @relation(fields: [cityId], references: [id], onDelete: Restrict)
+  lead    Lead    @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  actor   User?   @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([leadId, at])
+  @@map("lead_events")
+}
+
+/// Free-text notes on a customer. City-scoped like customers.
+model CustomerNote {
+  id         String   @id @default(uuid()) @db.Uuid
+  companyId  String   @db.Uuid
+  cityId     String   @db.Uuid
+  customerId String   @db.Uuid
+  body       String
+  authorId   String?  @db.Uuid
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+
+  company  Company  @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  city     City     @relation(fields: [cityId], references: [id], onDelete: Restrict)
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  author   User?    @relation(fields: [authorId], references: [id], onDelete: SetNull)
+
+  @@index([customerId, createdAt(sort: Desc)])
+  @@map("customer_notes")
 }
 
 // ───────────────────────── Audit ─────────────────────────
