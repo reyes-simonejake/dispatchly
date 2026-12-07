@@ -365,14 +365,16 @@ model Customer {
   cityId       String    @db.Uuid
   name         String
   phone        String
-  /// Normalised (digits and leading +) for duplicate detection.
-  phoneNorm    String
+  /// Normalised by the customers_normalise trigger (digits and leading +, Philippine 09xx -> +639xx); do not supply it.
+  /// With emailNorm it carries the partial UNIQUE indexes customers_company_{phone,email}_live_key (live rows only).
+  phoneNorm    String    @default("")
   email        String?
   /// Lowercased for duplicate detection.
   emailNorm    String?
   notes        String?
   tags         String[]
-  /// Merge target when duplicates are merged into one customer.
+  /// Merge target when duplicates are merged into one customer (set only by app_merge_customers; the row is also
+  /// soft-deleted, one level deep, never un-merged).
   mergedIntoId String?   @db.Uuid
   createdAt    DateTime  @default(now()) @db.Timestamptz(3)
   updatedAt    DateTime  @updatedAt @db.Timestamptz(3)
@@ -394,8 +396,6 @@ model Customer {
   @@unique([id, companyId])
   @@unique([id, companyId, cityId])
   @@index([companyId, cityId, name])
-  @@index([companyId, phoneNorm])
-  @@index([companyId, emailNorm])
   @@map("customers")
 }
 
