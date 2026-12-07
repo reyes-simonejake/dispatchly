@@ -67,8 +67,8 @@ export const EnvSchema = z
       }),
     JWT_ISSUER: z.string().min(1).default("dispatchly-api"),
     JWT_AUDIENCE: z.string().min(1).default("dispatchly-web"),
-    /** Access token lifetime in seconds (default 15 minutes). Used by the Phase 2 login endpoint. */
-    JWT_ACCESS_TTL_SECONDS: z.coerce.number().int().min(60).max(3600).default(900),
+    /** Access token lifetime in seconds (default 10 minutes, at most 15; SEC-10). Used by the Phase 2 login endpoint. */
+    JWT_ACCESS_TTL_SECONDS: z.coerce.number().int().min(60).max(900).default(600),
     /** Serve Swagger UI and the OpenAPI JSON at /docs. Defaults to on ONLY when NODE_ENV=development. */
     OPENAPI_ENABLED: z
       .enum(["true", "false"])

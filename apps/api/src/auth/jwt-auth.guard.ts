@@ -24,8 +24,9 @@ export class JwtAuthGuard implements CanActivate {
     const match = BEARER.exec(req.headers.authorization ?? "");
     if (!match?.[1]) throw unauthorized("missing_token", "Sign in to continue.");
     try {
-      const { principal, expiresAt } = await this.tokens.verify(match[1]);
+      const { principal, issuedAt, expiresAt } = await this.tokens.verify(match[1]);
       req.principal = principal;
+      req.tokenIssuedAt = issuedAt;
       req.tokenExpiresAt = expiresAt;
       return true;
     } catch (err) {
