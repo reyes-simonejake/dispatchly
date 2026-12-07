@@ -113,6 +113,13 @@ enum CommissionKind {
   TIERED
 }
 
+enum LeadEventKind {
+  ASSIGNED
+  REPLIED
+  STATUS
+  NOTE
+}
+
 enum AuditAction {
   CREATE
   UPDATE
@@ -124,11 +131,23 @@ enum AuditAction {
 // ───────────────────────── Tenant root ─────────────────────────
 
 model Company {
-  id        String   @id @default(uuid()) @db.Uuid
-  name      String
-  currency  String   @default("GBP") @db.Char(3)
-  createdAt DateTime @default(now()) @db.Timestamptz(3)
-  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  id             String   @id @default(uuid()) @db.Uuid
+  name           String
+  /// URL-safe tenant handle used at login (`LoginInput.companySlug`). Lowercase, hyphen-separated. Resolved
+  /// before a session exists via app_company_by_slug(); see the company_slug_lookup migration.
+  slug           String   @unique
+  /// Opaque public key for the lead widget (e.g. "wk_" + random). NULL = public intake disabled. Not a secret.
+  /// Resolved via app_company_by_widget_key().
+  widgetKey      String?  @unique
+  currency       String   @default("PHP") @db.Char(3)
+  /// First-contact SLA in minutes (CHECK 1..240).
+  leadSlaMinutes Int      @default(15)
+  /// Company default city. Composite FK (defaultCityId, id) -> cities (id, companyId) keeps it inside the company.
+  defaultCityId  String?  @db.Uuid
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @db.Timestamptz(3)
+
+  defaultCity City? @relation("CompanyDefaultCity", fields: [defaultCityId, id], references: [id, companyId], onDelete: Restrict, onUpdate: Restrict)
 
   cities          City[]
   services        Service[]
@@ -152,8 +171,25 @@ model Company {
   payments        Payment[]
   commissionRules CommissionRule[]
   auditLogs       AuditLog[]
+  counters        CompanyCounter[]
+  refreshTokens   RefreshToken[]
+  leadEvents      LeadEvent[]
+  customerNotes   CustomerNote[]
 
   @@map("companies")
+}
+
+/// Per-company counters (e.g. job references). Written ONLY by SECURITY DEFINER trigger functions: RLS is
+/// enabled with no policy and dispatchly_app has no grant, so the API never touches this table.
+model CompanyCounter {
+  companyId String @db.Uuid
+  key       String
+  last      Int    @default(0)
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+
+  @@id([companyId, key])
+  @@map("company_counters")
 }
 
 model City {
@@ -161,7 +197,7 @@ model City {
   companyId        String   @db.Uuid
   name             String
   slug             String
-  timezone         String   @default("Europe/London")
+  timezone         String   @default("Asia/Manila")
   /// Outward postcode prefixes (or similar) covered; used for service-area conflict checks.
   serviceAreaCodes String[]
   active           Boolean  @default(true)
@@ -169,6 +205,8 @@ model City {
   updatedAt        DateTime @updatedAt @db.Timestamptz(3)
 
   company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+
+  defaultForCompany Company[] @relation("CompanyDefaultCity")
 
   userCities      UserCity[]
   priceItems      PriceItem[]
@@ -187,6 +225,8 @@ model City {
   invoiceLines    InvoiceLine[]
   payments        Payment[]
   auditLogs       AuditLog[]
+  leadEvents      LeadEvent[]
+  customerNotes   CustomerNote[]
 
   @@unique([companyId, slug])
   @@unique([id, companyId])
@@ -275,6 +315,9 @@ model User {
   routingActors  LeadRoutingDecision[] @relation("RoutingActor")
   jobAssignments JobAssignment[]
   auditLogs      AuditLog[]
+  refreshTokens  RefreshToken[]
+  leadEvents     LeadEvent[]
+  customerNotes  CustomerNote[]
 
   @@unique([companyId, email])
   @@unique([id, companyId])
@@ -342,6 +385,7 @@ model Customer {
   bookings  Booking[]
   jobs      Job[]
   invoices  Invoice[]
+  notesList CustomerNote[]
 
   @@index([companyId, cityId, name])
   @@index([companyId, phoneNorm])
@@ -474,6 +518,7 @@ model Lead {
 
   routing LeadRoutingDecision[]
   quotes  Quote[]
+  events  LeadEvent[]
 
   @@unique([id, companyId])
   // Lead inbox: by city + status, newest first
@@ -526,7 +571,7 @@ model Quote {
   leadId        String?     @db.Uuid
   customerId    String      @db.Uuid
   status        QuoteStatus @default(DRAFT)
-  currency      String      @default("GBP") @db.Char(3)
+  currency      String      @default("PHP") @db.Char(3)
   /// Line snapshot: [{ priceItemId, description, qty, unitPriceMinor, totalMinor }]
   lines         Json
   subtotalMinor Int
@@ -593,6 +638,9 @@ model Job {
   id                  String    @id @default(uuid()) @db.Uuid
   companyId           String    @db.Uuid
   cityId              String    @db.Uuid
+  /// Human-facing reference, unique per company, e.g. "JOB-000123". Assigned by a BEFORE INSERT trigger from
+  /// company_counters: do NOT supply it (the default "" is replaced; any other value raises). Immutable.
+  reference           String    @default("")
   serviceId           String    @db.Uuid
   customerId          String    @db.Uuid
   addressId           String    @db.Uuid
@@ -621,6 +669,7 @@ model Job {
   invoices    Invoice[]
 
   @@unique([id, companyId])
+  @@unique([companyId, reference])
   // Kanban / calendar by city
   @@index([companyId, cityId, status, scheduledStart])
   @@index([companyId, scheduledStart])
@@ -675,28 +724,30 @@ model ChecklistItem {
 // ───────────────────────── Money ─────────────────────────
 
 model Invoice {
-  id            String        @id @default(uuid()) @db.Uuid
-  companyId     String        @db.Uuid
-  cityId        String        @db.Uuid
-  jobId         String?       @db.Uuid
-  customerId    String        @db.Uuid
+  id             String        @id @default(uuid()) @db.Uuid
+  companyId      String        @db.Uuid
+  cityId         String        @db.Uuid
+  jobId          String?       @db.Uuid
+  customerId     String        @db.Uuid
   /// Human-facing number, unique per company, e.g. "INV-000123".
-  number        String
-  status        InvoiceStatus @default(DRAFT)
-  currency      String        @default("GBP") @db.Char(3)
-  subtotalMinor Int
-  discountMinor Int           @default(0)
-  taxMinor      Int           @default(0)
+  number         String
+  status         InvoiceStatus @default(DRAFT)
+  currency       String        @default("PHP") @db.Char(3)
+  subtotalMinor  Int
+  discountMinor  Int           @default(0)
+  taxMinor       Int           @default(0)
   /// = subtotal + tax - discount (CHECK constraint; one pure function in the app computes it).
-  totalMinor    Int
+  totalMinor     Int
   /// Denormalised sum of SUCCEEDED payments less refunds; maintained by the app in the payment transaction.
-  paidMinor     Int           @default(0)
-  issuedAt      DateTime?     @db.Timestamptz(3)
-  dueAt         DateTime?     @db.Timestamptz(3)
-  paidAt        DateTime?     @db.Timestamptz(3)
-  createdAt     DateTime      @default(now()) @db.Timestamptz(3)
-  updatedAt     DateTime      @updatedAt @db.Timestamptz(3)
-  deletedAt     DateTime?     @db.Timestamptz(3)
+  paidMinor      Int           @default(0)
+  issuedAt       DateTime?     @db.Timestamptz(3)
+  dueAt          DateTime?     @db.Timestamptz(3)
+  paidAt         DateTime?     @db.Timestamptz(3)
+  /// When the last payment reminder was sent; null = never.
+  lastReminderAt DateTime?     @db.Timestamptz(3)
+  createdAt      DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime      @updatedAt @db.Timestamptz(3)
+  deletedAt      DateTime?     @db.Timestamptz(3)
 
   company  Company  @relation(fields: [companyId], references: [id], onDelete: Restrict)
   city     City     @relation(fields: [cityId], references: [id], onDelete: Restrict)
@@ -785,6 +836,76 @@ model CommissionRule {
 
   @@index([companyId, serviceId, role, effectiveFrom(sort: Desc)])
   @@map("commission_rules")
+}
+
+// ───────────────────────── Auth and timeline ─────────────────────────
+
+/// Rotating refresh token. Only the SHA-256 of the opaque token is stored. SYSTEM-only RLS: the login / refresh
+/// path runs as SYSTEM for the company; no user role can read or write it. To find the company from a presented
+/// token (before a session exists) use app_refresh_token_lookup(tokenHash).
+model RefreshToken {
+  id           String    @id @default(uuid()) @db.Uuid
+  companyId    String    @db.Uuid
+  userId       String    @db.Uuid
+  /// All tokens descended from one login share a family; reuse of a revoked token revokes the whole family.
+  familyId     String    @db.Uuid
+  tokenHash    String    @unique
+  expiresAt    DateTime  @db.Timestamptz(3)
+  revokedAt    DateTime? @db.Timestamptz(3)
+  /// The token that replaced this one on rotation.
+  replacedById String?   @db.Uuid
+  userAgent    String?
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+
+  company    Company        @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  user       User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  replacedBy RefreshToken?  @relation("RefreshRotation", fields: [replacedById], references: [id], onDelete: SetNull)
+  replaced   RefreshToken[] @relation("RefreshRotation")
+
+  @@index([userId])
+  @@index([familyId])
+  @@index([expiresAt])
+  @@map("refresh_tokens")
+}
+
+/// Lead timeline (assigned / replied / status change / note). City-scoped like leads.
+model LeadEvent {
+  id        String        @id @default(uuid()) @db.Uuid
+  companyId String        @db.Uuid
+  cityId    String        @db.Uuid
+  leadId    String        @db.Uuid
+  kind      LeadEventKind
+  at        DateTime      @default(now()) @db.Timestamptz(3)
+  text      String
+  /// Null = done by the system (routing, SLA sweep).
+  actorId   String?       @db.Uuid
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  city    City    @relation(fields: [cityId], references: [id], onDelete: Restrict)
+  lead    Lead    @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  actor   User?   @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([leadId, at])
+  @@map("lead_events")
+}
+
+/// Free-text notes on a customer. City-scoped like customers.
+model CustomerNote {
+  id         String   @id @default(uuid()) @db.Uuid
+  companyId  String   @db.Uuid
+  cityId     String   @db.Uuid
+  customerId String   @db.Uuid
+  body       String
+  authorId   String?  @db.Uuid
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+
+  company  Company  @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  city     City     @relation(fields: [cityId], references: [id], onDelete: Restrict)
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  author   User?    @relation(fields: [authorId], references: [id], onDelete: SetNull)
+
+  @@index([customerId, createdAt(sort: Desc)])
+  @@map("customer_notes")
 }
 
 // ───────────────────────── Audit ─────────────────────────

@@ -53,7 +53,7 @@ async function cleanup() {
 
 beforeAll(async () => {
   await cleanup();
-  await owner.company.createMany({ data: [{ id: ids.company, name: "Fixture Co" }, { id: ids.otherCompany, name: "Other Fixture Co" }] });
+  await owner.company.createMany({ data: [{ id: ids.company, name: "Fixture Co", slug: "rls-fixture-co" }, { id: ids.otherCompany, name: "Other Fixture Co", slug: "rls-other-fixture-co" }] });
   await owner.city.createMany({
     data: [
       { id: ids.cityA, companyId: ids.company, name: "Fixture A", slug: "fixture-a", serviceAreaCodes: [] },
