@@ -534,12 +534,16 @@ model Lead {
   landingPage String?
   referrer    String?
 
-  status         LeadStatus @default(NEW)
-  assigneeId     String?    @db.Uuid
+  status            LeadStatus @default(NEW)
+  assigneeId        String?    @db.Uuid
   /// First-contact deadline. Required whenever status is not NEW (CHECK in invariants migration).
-  slaDueAt       DateTime?  @db.Timestamptz(3)
-  firstContactAt DateTime?  @db.Timestamptz(3)
-  lostReason     String?
+  slaDueAt          DateTime?  @db.Timestamptz(3)
+  firstContactAt    DateTime?  @db.Timestamptz(3)
+  lostReason        String?
+  /// Stamped by the SLA sweeper when it reassigns or escalates (the latest breach); NULL = never breached.
+  slaBreachedAt     DateTime?  @db.Timestamptz(3)
+  /// Public intake only: hex HMAC of (ip, user-agent) made by the API. Never a raw IP.
+  intakeFingerprint String?
 
   createdAt DateTime  @default(now()) @db.Timestamptz(3)
   updatedAt DateTime  @updatedAt @db.Timestamptz(3)
