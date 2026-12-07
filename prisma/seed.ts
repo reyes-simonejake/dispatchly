@@ -11,11 +11,11 @@
  *
  *   pnpm --filter @dispatchly/db seed
  */
-import { createHash } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { PrismaClient, Prisma } from "@prisma/client";
 import { computeTotals, CURRENCY, VAT_RATE_BPS } from "@dispatchly/shared";
-import { resetDatabase } from "./db-reset.ts";
+import { isLocalTarget, resetDatabase } from "./db-reset.ts";
 
 // ───────── determinism helpers ─────────
 function mulberry32(seed: number) {
@@ -89,9 +89,29 @@ const pesos = (n: number) => n * 100; // pesos -> centavos
 
 const CHECKLIST = ["Arrive and walk-through", "Kitchen surfaces and sink", "Bathroom and toilet", "Floors vacuumed and mopped", "Final photo and customer sign-off"];
 
-// Fictional demo password "demo-password" (argon2id, fixed salt so the seed stays deterministic).
+// DEMO ONLY. Every seeded user shares the fictional password "demo-password" (argon2id, fixed salt so the seed stays
+// deterministic) and nobody has 2FA enrolled. That is acceptable for a local database full of invented people and
+// nothing else: never load this seed into a database that holds real data, and never expose it on the internet with
+// real admin powers. Guard: on a NON-local database (only reachable with ALLOW_REMOTE_RESET=1, a dev or throwaway
+// branch) the ADMIN account gets an unusable hash, so it cannot sign in at all, unless SEED_DEMO_ADMIN_LOGIN=1 is set
+// on purpose. Managers, staff and subcontractors keep the demo password (their reach is limited by role and city).
 const DEMO_PASSWORD_HASH =
   "$argon2id$v=19$m=19456,t=2,p=1$ZGlzcGF0Y2hseS1kZW1vLXNhbHQ$Qsc70KeVcXlc+oh1mapatrwJotcqQX16Vby5s0qgXew";
+/** Not an argon2 string: password verification against it fails for every input. */
+const UNUSABLE_PASSWORD_HASH = "!seed-admin-login-disabled-on-non-local-database";
+const passwordHashFor = (role: string): string =>
+  role === "ADMIN" && !isLocalTarget() && process.env.SEED_DEMO_ADMIN_LOGIN !== "1" ? UNUSABLE_PASSWORD_HASH : DEMO_PASSWORD_HASH;
+
+// Quote public tokens are capabilities (they open a customer's quote page), so they must not be computable from
+// anything public. They are an HMAC of the quote number under SEED_TOKEN_SECRET (>= 16 chars): the same secret gives
+// the same tokens, so a reseed with the secret set is repeatable. Without it the secret is random per run, so the
+// tokens are unguessable but differ between runs. (A secret committed to this public repo would protect nothing.)
+const SEED_TOKEN_SECRET = process.env.SEED_TOKEN_SECRET ?? randomBytes(32).toString("hex");
+if (process.env.SEED_TOKEN_SECRET !== undefined && process.env.SEED_TOKEN_SECRET.length < 16) {
+  throw new Error("SEED_TOKEN_SECRET must be at least 16 characters");
+}
+const quoteToken = (n: number | string): string =>
+  createHmac("sha256", SEED_TOKEN_SECRET).update(`quote-token:${n}`).digest("base64url");
 
 const SLA_MINUTES = 15; // = companies.leadSlaMinutes below
 const COMPANY_SLUG = "lumbayan-demo";
@@ -162,7 +182,7 @@ export async function seed(prisma: PrismaClient): Promise<void> {
     people.push({ id, role, cityIdx, serviceIdx, weight: int(1, 3), name });
     userRows.push({
       id, companyId, email: `${first}.${last}.${pn}@example.test`, name,
-      phone: `+63 900 001 ${String(pn).padStart(4, "0")}`, passwordHash: DEMO_PASSWORD_HASH, role,
+      phone: `+63 900 001 ${String(pn).padStart(4, "0")}`, passwordHash: passwordHashFor(role), role,
       payType: role === "SUBCONTRACTOR" ? "PER_JOB" : role === "STAFF" ? "HOURLY" : "SALARY",
       rateMinor: role === "STAFF" ? int(pesos(80), pesos(150)) : role === "SUBCONTRACTOR" ? int(pesos(150), pesos(250)) : null,
       leadCapacity: role === "STAFF" || role === "CITY_MANAGER" ? int(6, 14) : 0,
@@ -365,7 +385,7 @@ export async function seed(prisma: PrismaClient): Promise<void> {
     L.quotes.push({
       id: quoteId, companyId, cityId: city.id, leadId, customerId: customer.id, currency: CURRENCY,
       status: status === "BOOKED" ? "ACCEPTED" : "SENT", lines, subtotalMinor: subtotal, discountMinor: discount, taxMinor: tax, totalMinor: total,
-      publicToken: uid("quote-token", n), validUntil: at(quoteAt + 14 * DAY), sentAt: at(quoteAt),
+      publicToken: quoteToken(n), validUntil: at(quoteAt + 14 * DAY), sentAt: at(quoteAt),
       acceptedAt: status === "BOOKED" ? at(quoteAt + int(1, 48) * HOUR) : null, createdAt: at(quoteAt), updatedAt: at(quoteAt),
     });
     if (finalOwner) {
@@ -496,6 +516,9 @@ export async function seed(prisma: PrismaClient): Promise<void> {
     ],
   });
 
+  if (process.env.SEED_TOKEN_SECRET === undefined) {
+    console.log("note: SEED_TOKEN_SECRET is not set; quote public tokens are random for this run (set it for repeatable tokens)");
+  }
   console.log(
     `seeded: 1 company, ${cities.length} cities, ${services.length} services, ${people.length} users, ${camp.length} campaigns, ` +
       `${spend.length} spend rows, ${L.customers.length} customers, ${L.leads.length} leads, ${L.quotes.length} quotes, ` +
