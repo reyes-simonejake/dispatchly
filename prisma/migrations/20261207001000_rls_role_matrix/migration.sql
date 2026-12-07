@@ -186,7 +186,13 @@ CREATE POLICY jobs_subcontractor_progress ON "jobs" FOR UPDATE
   WITH CHECK ("companyId" = app_company_id() AND app_is_crew_external());
 DROP POLICY payments_admin_write ON "payments"; DROP POLICY payments_read ON "payments";
 DROP POLICY invoice_lines_manager ON "invoice_lines"; DROP POLICY invoices_manager ON "invoices";
--- then, for t in invoices, invoice_lines, payments:
---   CREATE POLICY <t>_tenant_city ON <t> FOR ALL USING ("companyId" = app_company_id() AND NOT app_is_crew_external() AND app_city_ok("cityId"))
---     WITH CHECK (same);
+CREATE POLICY invoices_tenant_city ON "invoices" FOR ALL
+  USING ("companyId" = app_company_id() AND NOT app_is_crew_external() AND app_city_ok("cityId"))
+  WITH CHECK ("companyId" = app_company_id() AND NOT app_is_crew_external() AND app_city_ok("cityId"));
+CREATE POLICY invoice_lines_tenant_city ON "invoice_lines" FOR ALL
+  USING ("companyId" = app_company_id() AND NOT app_is_crew_external() AND app_city_ok("cityId"))
+  WITH CHECK ("companyId" = app_company_id() AND NOT app_is_crew_external() AND app_city_ok("cityId"));
+CREATE POLICY payments_tenant_city ON "payments" FOR ALL
+  USING ("companyId" = app_company_id() AND NOT app_is_crew_external() AND app_city_ok("cityId"))
+  WITH CHECK ("companyId" = app_company_id() AND NOT app_is_crew_external() AND app_city_ok("cityId"));
 DROP FUNCTION app_is_field(); DROP FUNCTION app_is_manager(); */
