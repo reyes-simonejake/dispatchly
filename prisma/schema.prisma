@@ -120,6 +120,15 @@ enum LeadEventKind {
   NOTE
 }
 
+/// Why a routing decision was made. MANUAL needs an actor; SLA_BREACH needs previousAssigneeId (CHECKs).
+enum RoutingDecisionKind {
+  INITIAL
+  SLA_BREACH
+  MANUAL
+  CAPACITY
+  ESCALATED
+}
+
 enum AuditAction {
   CREATE
   UPDATE
@@ -312,16 +321,17 @@ model User {
 
   company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
 
-  cities         UserCity[]
-  services       UserService[]
-  assignedLeads  Lead[]                @relation("LeadAssignee")
-  routingTargets LeadRoutingDecision[] @relation("RoutingTarget")
-  routingActors  LeadRoutingDecision[] @relation("RoutingActor")
-  jobAssignments JobAssignment[]
-  auditLogs      AuditLog[]
-  refreshTokens  RefreshToken[]
-  leadEvents     LeadEvent[]
-  customerNotes  CustomerNote[]
+  cities          UserCity[]
+  services        UserService[]
+  assignedLeads   Lead[]                @relation("LeadAssignee")
+  routingTargets  LeadRoutingDecision[] @relation("RoutingTarget")
+  routingActors   LeadRoutingDecision[] @relation("RoutingActor")
+  routingPrevious LeadRoutingDecision[] @relation("RoutingPrevious")
+  jobAssignments  JobAssignment[]
+  auditLogs       AuditLog[]
+  refreshTokens   RefreshToken[]
+  leadEvents      LeadEvent[]
+  customerNotes   CustomerNote[]
 
   @@unique([companyId, email])
   @@unique([id, companyId])
@@ -564,31 +574,43 @@ model Lead {
 
 /// Append-only explainable routing log: one row per assignment / reassignment / override.
 model LeadRoutingDecision {
-  id          String   @id @default(uuid()) @db.Uuid
-  companyId   String   @db.Uuid
-  cityId      String   @db.Uuid
-  leadId      String   @db.Uuid
+  id                 String              @id @default(uuid()) @db.Uuid
+  companyId          String              @db.Uuid
+  cityId             String              @db.Uuid
+  leadId             String              @db.Uuid
   /// Who got the lead (null = no eligible person, escalated)
-  assigneeId  String?  @db.Uuid
+  assigneeId         String?             @db.Uuid
   /// Human-readable rule chain, e.g. "city+service+capacity+round-robin(w=2)".
-  rule        String
+  rule               String
   /// Structured inputs/candidates considered, for the explanation UI.
-  detail      Json?
+  detail             Json?
   /// Elapsed ms from lead creation to this decision.
-  decidedInMs Int?
+  decidedInMs        Int?
   /// Set for manual overrides and SLA reassignments.
-  actorId     String?  @db.Uuid
-  reason      String?
-  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  actorId            String?             @db.Uuid
+  reason             String?
+  /// INITIAL | SLA_BREACH | MANUAL | CAPACITY | ESCALATED. MANUAL needs actorId; SLA_BREACH needs previousAssigneeId.
+  kind               RoutingDecisionKind @default(INITIAL)
+  /// Version of the routing rules that decided (>= 1), so old decisions stay explainable.
+  ruleVersion        Int                 @default(1)
+  /// One human-readable sentence for the UI.
+  explanation        String?
+  /// Array of everyone considered: [{ userId, name, eligible, selected, reasons[], openLeads, capacity, weight }].
+  candidates         Json?
+  /// Who held the lead before a reassignment.
+  previousAssigneeId String?             @db.Uuid
+  createdAt          DateTime            @default(now()) @db.Timestamptz(3)
 
-  company  Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  city     City    @relation(fields: [cityId, companyId], references: [id, companyId], onDelete: Restrict)
-  lead     Lead    @relation(fields: [leadId, companyId, cityId], references: [id, companyId, cityId], onDelete: Cascade)
-  assignee User?   @relation("RoutingTarget", fields: [assigneeId, companyId], references: [id, companyId], onDelete: SetNull)
-  actor    User?   @relation("RoutingActor", fields: [actorId, companyId], references: [id, companyId], onDelete: SetNull)
+  company          Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  city             City    @relation(fields: [cityId, companyId], references: [id, companyId], onDelete: Restrict)
+  lead             Lead    @relation(fields: [leadId, companyId, cityId], references: [id, companyId, cityId], onDelete: Cascade)
+  previousAssignee User?   @relation("RoutingPrevious", fields: [previousAssigneeId, companyId], references: [id, companyId], onDelete: SetNull)
+  assignee         User?   @relation("RoutingTarget", fields: [assigneeId, companyId], references: [id, companyId], onDelete: SetNull)
+  actor            User?   @relation("RoutingActor", fields: [actorId, companyId], references: [id, companyId], onDelete: SetNull)
 
   @@index([leadId, createdAt])
   @@index([companyId, cityId, createdAt])
+  @@index([previousAssigneeId])
   @@map("lead_routing_decisions")
 }
 
