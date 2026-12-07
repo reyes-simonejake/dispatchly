@@ -201,6 +201,9 @@ export function createSeed(now: Date = new Date()): MockDb {
     const i = jobs.length;
     const start = at(now, dayOffset, hour, pick([0, 0, 15, 30, 45], i));
     const durationMin = Math.round((DURATION_H[serviceId] ?? 2) * 60);
+    // The plan is written in clock hours, so a job planned as in progress may not have started yet
+    // at the time of seeding. Repair that once here; the live layer never reverts a started job.
+    if (status === "IN_PROGRESS" && Date.parse(start) > ms) status = "SCHEDULED";
     const [lo, hi] = PRICE_RANGE[serviceId] ?? [150_000, 300_000];
     jobs.push({
       id: `job-${i + 1}`,
