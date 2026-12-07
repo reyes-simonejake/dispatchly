@@ -10,13 +10,16 @@
     "generate": "prisma generate --schema schema.prisma",
     "migrate:dev": "prisma migrate dev --schema schema.prisma",
     "migrate:deploy": "prisma migrate deploy --schema schema.prisma",
-    "seed": "tsx seed.ts",
+    "build:deps": "pnpm --filter @dispatchly/shared build",
+    "seed": "pnpm build:deps && tsx seed.ts",
     "reset": "tsx reset.ts",
-    "reseed": "tsx reset.ts --seed",
+    "reseed": "pnpm build:deps && tsx reset.ts --seed",
+    "verify": "tsx verify.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "prisma": { "schema": "schema.prisma", "seed": "tsx seed.ts" },
   "dependencies": {
+    "@dispatchly/shared": "workspace:*",
     "@prisma/client": "~6.19.3"
   },
   "devDependencies": {
