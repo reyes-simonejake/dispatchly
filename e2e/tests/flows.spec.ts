@@ -42,9 +42,14 @@ test.describe("mock scenarios on Inquiries", () => {
   test("the scenario can be changed from the account menu", async ({ page }) => {
     await page.goto("/leads");
     await page.getByRole("button", { name: /^Signed in as/ }).click();
-    await page.getByRole("menuitem", { name: /^Practice view:/ }).click();
-    const option = page.getByRole("menuitemradio", { name: /Can’t connect/ });
-    await option.focus();
+    // Keyboard only: hover-opened submenus animate and are flaky to click.
+    await page.getByRole("menuitem", { name: /^Practice view:/ }).focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(page.getByRole("menuitemradio", { name: /Normal day/ })).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(page.getByRole("menuitemradio", { name: /Brand new business/ })).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(page.getByRole("menuitemradio", { name: /Can’t connect/ })).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(page.getByRole("alert").filter({ hasText: "We couldn’t load your inquiries" })).toBeVisible();
   });
@@ -173,8 +178,12 @@ test.describe("Jobs board (owner)", () => {
     // dnd-kit announces each step in a live region; wait for it instead of sleeping between keys.
     await page.keyboard.press("Space");
     await expect(page.getByRole("status").filter({ hasText: / is over Booked\.$/ })).toBeAttached();
-    await page.keyboard.press("ArrowRight");
-    await expect(page.getByText(/ is over Cleaning now\.$/)).toBeAttached();
+    // dnd-kit measures the columns a moment after pickup and ignores arrows until then, so retry the press
+    // until the announcement says the card is over the next column.
+    await expect(async () => {
+      await page.keyboard.press("ArrowRight");
+      await expect(page.getByText(/ is over Cleaning now\.$/)).toBeAttached({ timeout: 1_000 });
+    }).toPass({ timeout: 10_000 });
     await page.keyboard.press("Space");
     await expect(page.getByText(/ dropped in Cleaning now\.$/)).toBeAttached();
     return before;
