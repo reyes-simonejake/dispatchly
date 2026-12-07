@@ -143,9 +143,12 @@ beforeAll(async () => {
       { userId: ids.otherUser, cityId: ids.otherCity, companyId: ids.other },
     ],
   });
-  const cust = (cid: string, companyId: string, cityId: string, n: string) => ({
-    id: cid, companyId, cityId, name: n, phone: "+63 900 000 0001", phoneNorm: "639000000001",
-  });
+  // One live customer per phone in a company (dedupe rule): every fixture customer gets its own number.
+  let phoneSeq = 0;
+  const cust = (cid: string, companyId: string, cityId: string, n: string) => {
+    const tail = String(++phoneSeq).padStart(4, "0");
+    return { id: cid, companyId, cityId, name: n, phone: `+63 900 000 ${tail}`, phoneNorm: `+63900000${tail}` };
+  };
   await owner.customer.createMany({
     data: [cust(ids.custA, ids.co, ids.cityA, "Cust A"), cust(ids.custB, ids.co, ids.cityB, "Cust B"), cust(ids.otherCust, ids.other, ids.otherCity, "Cust Other")],
   });
