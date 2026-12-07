@@ -97,9 +97,7 @@ test.describe("command palette", () => {
 test.describe("Today view for a cleaner", () => {
   test.use({ persona: "staff" });
 
-  // BUG: starting a job before its scheduled time is undone by the very next refetch (mock live.ts reverts
-  // IN_PROGRESS to SCHEDULED when start > now). Handoff: handoffs/2026-12-07-qa-to-frontend-start-job-reverts.md
-  test.fixme("starting a job persists across a reload", async ({ page }) => {
+  test("starting a job persists across a reload", async ({ page }) => {
     await page.goto("/today");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("3 jobs to go");
     const holds = page.getByRole("button", { name: "Hold to finish" });
@@ -197,9 +195,7 @@ test.describe("Jobs board (owner)", () => {
     await expect(page.getByText(/: Cleaning now$/)).toBeVisible();
   });
 
-  // BUG: the move is reverted on the next refetch/reload because the job starts later today (mock live.ts).
-  // Handoff: handoffs/2026-12-07-qa-to-frontend-start-job-reverts.md
-  test.fixme("a job moved to Cleaning now stays there after a reload", async ({ page }) => {
+  test("a job moved to Cleaning now stays there after a reload", async ({ page }) => {
     const before = await moveFirstBookedJobToCleaningNow(page);
     await expect(page.getByText(/: Cleaning now$/)).toBeVisible(); // saved
     await page.reload();
