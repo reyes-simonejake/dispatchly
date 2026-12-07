@@ -359,26 +359,40 @@ model UserService {
 }
 
 model Customer {
-  id           String    @id @default(uuid()) @db.Uuid
-  companyId    String    @db.Uuid
+  id                    String       @id @default(uuid()) @db.Uuid
+  companyId             String       @db.Uuid
   /// Home city. Customers are city-scoped for RLS.
-  cityId       String    @db.Uuid
-  name         String
-  phone        String
+  cityId                String       @db.Uuid
+  name                  String
+  phone                 String
   /// Normalised by the customers_normalise trigger (digits and leading +, Philippine 09xx -> +639xx); do not supply it.
   /// With emailNorm it carries the partial UNIQUE indexes customers_company_{phone,email}_live_key (live rows only).
-  phoneNorm    String    @default("")
-  email        String?
+  phoneNorm             String       @default("")
+  email                 String?
   /// Lowercased for duplicate detection.
-  emailNorm    String?
-  notes        String?
-  tags         String[]
+  emailNorm             String?
+  notes                 String?
+  tags                  String[]
   /// Merge target when duplicates are merged into one customer (set only by app_merge_customers; the row is also
   /// soft-deleted, one level deep, never un-merged).
-  mergedIntoId String?   @db.Uuid
-  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
-  updatedAt    DateTime  @updatedAt @db.Timestamptz(3)
-  deletedAt    DateTime? @db.Timestamptz(3)
+  mergedIntoId          String?      @db.Uuid
+  /// First-touch attribution: copied from the customer's EARLIEST lead by the leads_carry_first_touch trigger.
+  /// Write-once (an earlier touch may replace a later one; see customers_first_touch_guard).
+  firstTouchAt          DateTime?    @db.Timestamptz(3)
+  firstTouchLeadId      String?      @db.Uuid
+  firstTouchChannel     LeadChannel?
+  firstTouchCampaignId  String?      @db.Uuid
+  firstTouchUtmSource   String?
+  firstTouchUtmMedium   String?
+  firstTouchUtmCampaign String?
+  firstTouchLandingPage String?
+  firstTouchReferrer    String?
+  createdAt             DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt             DateTime     @updatedAt @db.Timestamptz(3)
+  deletedAt             DateTime?    @db.Timestamptz(3)
+
+  firstTouchLead     Lead?     @relation("CustomerFirstTouchLead", fields: [firstTouchLeadId, companyId], references: [id, companyId], onDelete: SetNull)
+  firstTouchCampaign Campaign? @relation("CustomerFirstTouchCampaign", fields: [firstTouchCampaignId, companyId], references: [id, companyId], onDelete: SetNull)
 
   company    Company    @relation(fields: [companyId], references: [id], onDelete: Restrict)
   city       City       @relation(fields: [cityId, companyId], references: [id, companyId], onDelete: Restrict)
@@ -396,6 +410,8 @@ model Customer {
   @@unique([id, companyId])
   @@unique([id, companyId, cityId])
   @@index([companyId, cityId, name])
+  @@index([firstTouchLeadId])
+  @@index([firstTouchCampaignId])
   @@map("customers")
 }
 
@@ -450,8 +466,9 @@ model Campaign {
   company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
   city    City?   @relation(fields: [cityId, companyId], references: [id, companyId], onDelete: Restrict)
 
-  spend AdSpend[]
-  leads Lead[]
+  spend               AdSpend[]
+  leads               Lead[]
+  firstTouchCustomers Customer[] @relation("CustomerFirstTouchCampaign")
 
   @@unique([companyId, utmCampaign])
   @@unique([id, companyId])
@@ -525,9 +542,10 @@ model Lead {
   campaign Campaign? @relation(fields: [campaignId, companyId], references: [id, companyId], onDelete: SetNull)
   assignee User?     @relation("LeadAssignee", fields: [assigneeId, companyId], references: [id, companyId], onDelete: SetNull)
 
-  routing LeadRoutingDecision[]
-  quotes  Quote[]
-  events  LeadEvent[]
+  routing             LeadRoutingDecision[]
+  quotes              Quote[]
+  events              LeadEvent[]
+  firstTouchCustomers Customer[]            @relation("CustomerFirstTouchLead")
 
   @@unique([id, companyId])
   // Lead inbox: by city + status, newest first
