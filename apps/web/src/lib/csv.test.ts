@@ -18,7 +18,7 @@ describe("csvCell", () => {
 
   it("leaves ordinary text and numbers alone", () => {
     expect(csvCell("Rosa Quill")).toBe('"Rosa Quill"');
-    expect(csvCell("12 Mill Lane = home")).toBe('"12 Mill Lane = home"');
+    expect(csvCell("12 Rizal Street = home")).toBe('"12 Rizal Street = home"');
     expect(csvCell(1500)).toBe('"1500"');
     expect(csvCell(null)).toBe('""');
     expect(csvCell(undefined)).toBe('""');

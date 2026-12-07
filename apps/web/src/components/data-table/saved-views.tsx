@@ -106,7 +106,7 @@ export function SavedViews({ id, builtIn }: { id: string; builtIn: SavedView[] }
         <form onSubmit={save} className="grid gap-3" noValidate>
           <Field data-invalid={Boolean(form.formState.errors.label)}>
             <FieldLabel htmlFor={`view-name-${id}`}>Name this view</FieldLabel>
-            <Input id={`view-name-${id}`} placeholder="Like “Ashmoor, waiting”" autoFocus {...form.register("label")} />
+            <Input id={`view-name-${id}`} placeholder="Like “Santa Aurelia, waiting”" autoFocus {...form.register("label")} />
             <FieldError errors={[form.formState.errors.label]} />
           </Field>
           <div className="flex justify-end gap-2">
