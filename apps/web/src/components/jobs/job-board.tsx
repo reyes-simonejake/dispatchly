@@ -1,0 +1,213 @@
+import {
+  type Announcements,
+  DndContext,
+  type DragEndEvent,
+  DragOverlay,
+  type DragStartEvent,
+  KeyboardCode,
+  type KeyboardCoordinateGetter,
+  KeyboardSensor,
+  PointerSensor,
+  rectIntersection,
+  useDraggable,
+  useDroppable,
+  useSensor,
+  useSensors,
+} from "@dnd-kit/core";
+import { GripVertical } from "lucide-react";
+import { type KeyboardEvent, useState } from "react";
+import type { JobStatus } from "@dispatchly/shared";
+import type { Job } from "@/api/types";
+import { ConfirmDialog } from "@/components/common/confirm-dialog";
+import { PersonAvatar } from "@/components/common/person-avatar";
+import { JOB_STATUS } from "@/components/status";
+import { formatMoney, formatMoneyWhole, formatWhen } from "@/lib/format";
+import type { Lookups } from "@/lib/lookups";
+import { useNow } from "@/lib/use-now";
+import { cn } from "@/lib/utils";
+import { useJobMutations } from "./use-job-mutations";
+
+/** The four steps a job moves through, left to right. Cancelled jobs stay in the list view. */
+export const BOARD_COLUMNS = ["SCHEDULED", "IN_PROGRESS", "DONE", "PAID"] as const satisfies readonly JobStatus[];
+type Column = (typeof BOARD_COLUMNS)[number];
+const isColumn = (v: unknown): v is Column => BOARD_COLUMNS.includes(v as Column);
+
+const HINT: Record<Column, string> = {
+  SCHEDULED: "Booked and waiting for the day",
+  IN_PROGRESS: "A cleaner is there now",
+  DONE: "Finished, not paid yet",
+  PAID: "Finished and paid",
+};
+
+/**
+ * Keyboard moves: once a card is picked up with Space, Left/Right jump a whole
+ * column (not 25 px at a time), Space drops it, Escape puts it back.
+ */
+const jumpColumns: KeyboardCoordinateGetter = (event, { currentCoordinates, context }) => {
+  const dir = event.code === KeyboardCode.Right ? 1 : event.code === KeyboardCode.Left ? -1 : 0;
+  if (!dir) return undefined;
+  event.preventDefault();
+  const { over, active, collisionRect, droppableRects } = context;
+  const current = (over?.id ?? active?.data.current?.status) as Column | undefined;
+  const index = current ? BOARD_COLUMNS.indexOf(current) : 0;
+  const target = BOARD_COLUMNS[Math.min(BOARD_COLUMNS.length - 1, Math.max(0, index + dir))];
+  const rect = target ? droppableRects.get(target) : undefined;
+  if (!rect || !collisionRect) return currentCoordinates;
+  return { x: currentCoordinates.x + (rect.left + rect.width / 2 - (collisionRect.left + collisionRect.width / 2)), y: currentCoordinates.y };
+};
+
+function JobCard({ job, lk, now, overlay = false }: { job: Job; lk: Lookups; now: number; overlay?: boolean }) {
+  return (
+    <div
+      className={cn(
+        "grid gap-2.5 rounded-xl border border-border bg-(--row-bg) p-3 text-left text-sm transition-[box-shadow,translate,rotate] duration-(--duration-fast)",
+        overlay ? "rotate-1 shadow-(--glass-shadow) ring-2 ring-foreground" : "hover:shadow-(--glass-shadow)",
+      )}
+    >
+      <div className="flex items-start gap-2">
+        <div className="grid min-w-0 flex-1 gap-0.5">
+          <span className="truncate font-medium">{job.customerName}</span>
+          <span className="truncate text-xs text-muted-foreground">
+            {lk.service(job.serviceId)} · {formatWhen(job.startsAt, now)}
+          </span>
+        </div>
+        <GripVertical aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+      </div>
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+          <PersonAvatar name={lk.person(job.assigneeId) ?? "?"} size="xs" />
+          <span className="truncate">{lk.person(job.assigneeId)}</span>
+        </span>
+        {job.priceMinor === undefined ? null : <span className="nums">{formatMoneyWhole(job.priceMinor)}</span>}
+      </div>
+    </div>
+  );
+}
+
+function DraggableCard({ job, lk, now, onOpen }: { job: Job; lk: Lookups; now: number; onOpen: () => void }) {
+  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: job.id, data: { status: job.status } });
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    listeners?.onKeyDown?.(e);
+    if (e.key === "Enter" && !isDragging && !e.defaultPrevented) onOpen();
+  };
+  return (
+    <div
+      ref={setNodeRef}
+      {...attributes}
+      {...listeners}
+      onKeyDown={onKeyDown}
+      onClick={onOpen}
+      aria-roledescription="movable job"
+      aria-label={`${job.customerName}, ${lk.service(job.serviceId)}, ${formatWhen(job.startsAt, now)}. ${JOB_STATUS[job.status].label}.`}
+      className={cn("cursor-grab touch-none rounded-xl outline-none focus-visible:ring-3 focus-visible:ring-ring/50 active:cursor-grabbing", isDragging && "opacity-35")}
+    >
+      <JobCard job={job} lk={lk} now={now} />
+    </div>
+  );
+}
+
+function BoardColumn({ status, jobs, lk, now, showMoney, onOpen }: { status: Column; jobs: Job[]; lk: Lookups; now: number; showMoney: boolean; onOpen: (j: Job) => void }) {
+  const { setNodeRef, isOver } = useDroppable({ id: status });
+  const spec = JOB_STATUS[status];
+  const Icon = spec.icon;
+  const total = jobs.reduce((s, j) => s + (j.priceMinor ?? 0), 0);
+  return (
+    <section
+      ref={setNodeRef}
+      aria-labelledby={`col-${status}`}
+      className={cn(
+        "flex min-h-72 min-w-0 flex-col gap-3 rounded-(--radius-card-size) border border-transparent bg-muted/70 p-3 transition-[background-color,border-color] duration-(--duration-fast)",
+        isOver && "border-foreground/40 bg-accent-soft",
+      )}
+    >
+      <header className="grid gap-0.5 px-1">
+        <h2 id={`col-${status}`} className="flex items-center gap-2 text-sm font-medium">
+          {Icon ? <Icon aria-hidden className="size-4" /> : null}
+          {spec.label}
+          <span className="grid h-5 min-w-5 place-items-center rounded-full bg-card px-1.5 text-[11px] nums">{jobs.length}</span>
+        </h2>
+        <p className="text-xs text-muted-foreground">
+          {HINT[status]}
+          {showMoney && jobs.length ? <span className="nums"> · {formatMoneyWhole(total)}</span> : null}
+        </p>
+      </header>
+      <ul className="-mx-1 grid max-h-[calc(100svh-22rem)] min-h-24 content-start gap-2 overflow-y-auto px-1 pb-1">
+        {jobs.length === 0 ? (
+          <li className="grid h-20 place-items-center rounded-xl border border-dashed border-border text-xs text-muted-foreground">Drop a job here</li>
+        ) : (
+          jobs.map((j) => (
+            <li key={j.id}>
+              <DraggableCard job={j} lk={lk} now={now} onOpen={() => onOpen(j)} />
+            </li>
+          ))
+        )}
+      </ul>
+    </section>
+  );
+}
+
+/**
+ * Jobs as a board: drag a card to the next step, or Tab to it, Space to pick it up,
+ * Left/Right to move, Space to drop. Moving to Paid asks first; every move can be undone.
+ */
+export function JobBoard({ jobs, lk, canEdit, showMoney, onOpen }: { jobs: Job[]; lk: Lookups; canEdit: boolean; showMoney: boolean; onOpen: (j: Job) => void }) {
+  const now = useNow();
+  const { status } = useJobMutations();
+  const [dragging, setDragging] = useState<Job | null>(null);
+  const [pendingPaid, setPendingPaid] = useState<Job | null>(null);
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: jumpColumns, keyboardCodes: { start: [KeyboardCode.Space], cancel: [KeyboardCode.Esc], end: [KeyboardCode.Space, KeyboardCode.Enter] } }),
+  );
+  const byId = (id: unknown) => jobs.find((j) => j.id === id);
+  const label = (id: unknown) => (isColumn(id) ? JOB_STATUS[id].label : "no column");
+  const announcements: Announcements = {
+    onDragStart: ({ active }) => `Picked up ${byId(active.id)?.customerName ?? "job"}. Use left and right arrows to move it, Space to drop, Escape to cancel.`,
+    onDragOver: ({ active, over }) => `${byId(active.id)?.customerName ?? "Job"} is over ${label(over?.id)}.`,
+    onDragEnd: ({ active, over }) => `${byId(active.id)?.customerName ?? "Job"} dropped in ${label(over?.id)}.`,
+    onDragCancel: ({ active }) => `Move cancelled. ${byId(active.id)?.customerName ?? "Job"} stayed where it was.`,
+  };
+
+  const move = (job: Job, to: Column) => {
+    if (job.status === to) return;
+    if (to === "PAID") return setPendingPaid(job);
+    status.mutate({ job, status: to });
+  };
+  const onDragStart = (e: DragStartEvent) => setDragging(byId(e.active.id) ?? null);
+  const onDragEnd = (e: DragEndEvent) => {
+    setDragging(null);
+    const job = byId(e.active.id);
+    if (job && isColumn(e.over?.id)) move(job, e.over.id);
+  };
+
+  const columns = BOARD_COLUMNS.map((c) => ({ status: c, jobs: jobs.filter((j) => j.status === c) }));
+  const grid = <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">{columns.map((c) => <BoardColumn key={c.status} {...c} lk={lk} now={now} showMoney={showMoney} onOpen={onOpen} />)}</div>;
+
+  if (!canEdit) return grid;
+  return (
+    <>
+      <DndContext
+        sensors={sensors}
+        collisionDetection={rectIntersection}
+        onDragStart={onDragStart}
+        onDragEnd={onDragEnd}
+        onDragCancel={() => setDragging(null)}
+        accessibility={{ announcements, screenReaderInstructions: { draggable: "To move a job, press Space to pick it up, then the left and right arrow keys to choose a column, and Space to drop it. Press Escape to cancel. Press Enter to open it." } }}
+      >
+        {grid}
+        <DragOverlay dropAnimation={{ duration: 180, easing: "cubic-bezier(0.2,0,0,1)" }}>{dragging ? <JobCard job={dragging} lk={lk} now={now} overlay /> : null}</DragOverlay>
+      </DndContext>
+      <ConfirmDialog
+        open={pendingPaid !== null}
+        title="Mark this job as paid?"
+        description={pendingPaid ? `Only do this once ${pendingPaid.customerName} has paid${pendingPaid.priceMinor === undefined ? "" : ` ${formatMoney(pendingPaid.priceMinor)}`}. You can undo it for a few seconds after.` : ""}
+        confirmLabel="Yes, it’s paid"
+        onCancel={() => setPendingPaid(null)}
+        onConfirm={() => {
+          if (pendingPaid) status.mutate({ job: pendingPaid, status: "PAID" });
+          setPendingPaid(null);
+        }}
+      />
+    </>
+  );
+}

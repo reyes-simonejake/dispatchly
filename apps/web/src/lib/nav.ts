@@ -1,0 +1,58 @@
+import type { Role } from "@dispatchly/shared";
+import {
+  BookUser,
+  CalendarDays,
+  ClipboardList,
+  Inbox,
+  LayoutDashboard,
+  type LucideIcon,
+  ReceiptText,
+  HardHat,
+  Settings,
+  Sun,
+} from "lucide-react";
+
+export type RouteId = "dashboard" | "today" | "leads" | "calendar" | "jobs" | "customers" | "invoices" | "staff" | "settings";
+
+export interface NavItem {
+  id: RouteId;
+  path: `/${string}`;
+  icon: LucideIcon;
+  /** Label per role; a role missing here has no access to the route. */
+  labels: Partial<Record<Role, string>>;
+  /** Rail placement: utility items (settings) sit in the bottom group. */
+  group?: "main" | "utility";
+  /** One line on what the screen is for; shown in the palette and page header. */
+  description: string;
+}
+
+/**
+ * Which roles see which screens. This drives navigation and the permission-denied
+ * state only: the API enforces the same rules (and RLS backs it).
+ */
+export const NAV: readonly NavItem[] = [
+  { id: "dashboard", path: "/dashboard", icon: LayoutDashboard, labels: { ADMIN: "Dashboard", CITY_MANAGER: "Dashboard" }, description: "How the business is doing today, and what needs you." },
+  { id: "today", path: "/today", icon: Sun, labels: { STAFF: "Today", SUBCONTRACTOR: "Today" }, description: "Your cleanings for today, in order." },
+  { id: "leads", path: "/leads", icon: Inbox, labels: { ADMIN: "Inquiries", CITY_MANAGER: "Inquiries" }, description: "People asking about a cleaning. Reply fast: quick replies book more jobs." },
+  { id: "calendar", path: "/calendar", icon: CalendarDays, labels: { ADMIN: "Calendar", CITY_MANAGER: "Calendar", STAFF: "My schedule" }, description: "Who is cleaning where, and when, for one day at a time." },
+  { id: "jobs", path: "/jobs", icon: ClipboardList, labels: { ADMIN: "Jobs", CITY_MANAGER: "Jobs", STAFF: "My jobs", SUBCONTRACTOR: "My jobs" }, description: "Every cleaning job: booked, happening now, finished or paid." },
+  { id: "customers", path: "/customers", icon: BookUser, labels: { ADMIN: "Customers", CITY_MANAGER: "Customers" }, description: "Everyone who has booked with you, and what they’ve spent." },
+  { id: "invoices", path: "/invoices", icon: ReceiptText, labels: { ADMIN: "Invoices", CITY_MANAGER: "Invoices", SUBCONTRACTOR: "My invoices" }, description: "Bills you’ve sent, who has paid and who is late." },
+  { id: "staff", path: "/staff", icon: HardHat, labels: { ADMIN: "Team", CITY_MANAGER: "Team" }, description: "Your cleaners and partner teams, and the cleanings each one does." },
+  { id: "settings", path: "/settings", icon: Settings, group: "utility", labels: { ADMIN: "Settings" }, description: "Your business details, cities and reply-time goal." },
+];
+
+export const navFor = (role: Role) => NAV.filter((item) => item.labels[role]);
+export const canAccess = (role: Role, id: RouteId) => Boolean(NAV.find((item) => item.id === id)?.labels[role]);
+export const navItem = (id: RouteId) => NAV.find((item) => item.id === id) as NavItem;
+export const labelFor = (item: NavItem, role: Role) => item.labels[role] ?? item.labels.ADMIN ?? item.id;
+
+/** Crew roles land on a phone-first "today" view; managers on the dashboard. */
+export const homePath = (role: Role) => (role === "STAFF" || role === "SUBCONTRACTOR" ? "/today" : "/dashboard");
+
+export const ROLE_LABEL: Record<Role, string> = {
+  ADMIN: "Owner",
+  CITY_MANAGER: "City manager",
+  STAFF: "Cleaner",
+  SUBCONTRACTOR: "Partner team",
+};
