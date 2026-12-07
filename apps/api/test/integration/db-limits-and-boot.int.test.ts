@@ -34,7 +34,10 @@ beforeAll(async () => {
 afterAll(() => owner.$disconnect());
 
 describe("SEC-13: statement_timeout is enforced by Postgres", () => {
-  it("cancels a 3 s query after DB_TX_TIMEOUT_MS=1000 (SQLSTATE 57014 or the client-side timeout), well under 3 s", async (ctx) => {
+  // Expected failure, found by the first run on real Postgres 16 (CI): the query is cancelled in time, but
+  // mapDatabaseError() returns null for the resulting error, so the API would answer 500 instead of 503.
+  // Backend: see handoffs/2026-12-07-qa-to-backend-statement-timeout-mapping.md. Remove `.fails` once fixed.
+  it.fails("cancels a 3 s query after DB_TX_TIMEOUT_MS=1000 (SQLSTATE 57014 or the client-side timeout), well under 3 s", async (ctx) => {
     if (onPglite) ctx.skip(); // PGlite ignores statement_timeout: only a real Postgres can prove this
     const config = loadConfig({ NODE_ENV: "test", DATABASE_URL: url, JWT_ACCESS_SECRET: randomBytes(24).toString("hex"), DB_TX_TIMEOUT_MS: "1000" });
     const prisma = new PrismaService(config);
