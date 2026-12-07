@@ -1,0 +1,73 @@
+import { z } from "zod";
+
+/**
+ * Enums. Each one mirrors a Postgres enum in prisma/schema.prisma value for value.
+ * enums.test.ts pins the exact lists; if the DB enum changes, that test and this file change together.
+ */
+
+/** Owner: backend. DB enum "Role". The four login roles. SYSTEM is deliberately NOT here (see SessionRole). */
+export const Role = z.enum(["ADMIN", "CITY_MANAGER", "STAFF", "SUBCONTRACTOR"]);
+export type Role = z.infer<typeof Role>;
+
+/**
+ * Owner: backend. Value written to the Postgres session variable `app.role`.
+ * SYSTEM is for trusted server work only (webhooks, queue workers, public lead intake).
+ * Never parse a client value with this schema: client-facing input uses `Role`.
+ */
+export const SessionRole = z.enum([...Role.options, "SYSTEM"]);
+export type SessionRole = z.infer<typeof SessionRole>;
+
+/** Owner: backend. DB enum "LeadStatus". */
+export const LeadStatus = z.enum(["NEW", "ASSIGNED", "CONTACTED", "QUOTED", "BOOKED", "LOST"]);
+export type LeadStatus = z.infer<typeof LeadStatus>;
+
+/** Owner: backend. DB enum "JobStatus". Kanban order: SCHEDULED, IN_PROGRESS, DONE, PAID (plus CANCELLED). */
+export const JobStatus = z.enum(["SCHEDULED", "IN_PROGRESS", "DONE", "PAID", "CANCELLED"]);
+export type JobStatus = z.infer<typeof JobStatus>;
+
+/** Owner: backend. DB enum "LeadChannel" (first-touch marketing channel of a lead or campaign). */
+export const LeadChannel = z.enum(["GOOGLE_ADS", "META_ADS", "ORGANIC", "REFERRAL", "DIRECT"]);
+export type LeadChannel = z.infer<typeof LeadChannel>;
+
+/** Owner: backend. DB enum "QuoteStatus". */
+export const QuoteStatus = z.enum(["DRAFT", "SENT", "ACCEPTED", "DECLINED", "EXPIRED"]);
+export type QuoteStatus = z.infer<typeof QuoteStatus>;
+
+/** Owner: backend. DB enum "BookingStatus". */
+export const BookingStatus = z.enum(["PENDING", "CONFIRMED", "CANCELLED"]);
+export type BookingStatus = z.infer<typeof BookingStatus>;
+
+/** Owner: backend. DB enum "Recurrence". */
+export const Recurrence = z.enum(["NONE", "WEEKLY", "FORTNIGHTLY", "MONTHLY"]);
+export type Recurrence = z.infer<typeof Recurrence>;
+
+/**
+ * Owner: backend. DB enum "InvoiceStatus" (stored state).
+ * "Overdue" is NOT a stored status: it is derived (see `isInvoiceOverdue` in invoice.ts) and sent as `Invoice.isOverdue`.
+ */
+export const InvoiceStatus = z.enum(["DRAFT", "SENT", "PART_PAID", "PAID", "VOID"]);
+export type InvoiceStatus = z.infer<typeof InvoiceStatus>;
+
+/** Owner: backend. DB enum "PaymentStatus". */
+export const PaymentStatus = z.enum(["PENDING", "SUCCEEDED", "FAILED", "REFUNDED"]);
+export type PaymentStatus = z.infer<typeof PaymentStatus>;
+
+/** Owner: backend. DB enum "PaymentMethod". */
+export const PaymentMethod = z.enum(["CARD", "BANK_TRANSFER", "CASH", "OTHER"]);
+export type PaymentMethod = z.infer<typeof PaymentMethod>;
+
+/** Owner: backend. DB enum "PayType" (how a staff member or subcontractor is paid). */
+export const PayType = z.enum(["HOURLY", "SALARY", "PER_JOB"]);
+export type PayType = z.infer<typeof PayType>;
+
+/** Owner: backend. DB enum "PriceItemKind". */
+export const PriceItemKind = z.enum(["BASE", "EXTRA", "ADDON"]);
+export type PriceItemKind = z.infer<typeof PriceItemKind>;
+
+/** Owner: backend. DB enum "CommissionKind". */
+export const CommissionKind = z.enum(["PERCENT", "FLAT", "TIERED"]);
+export type CommissionKind = z.infer<typeof CommissionKind>;
+
+/** Owner: backend. DB enum "AuditAction". */
+export const AuditAction = z.enum(["CREATE", "UPDATE", "DELETE", "LOGIN", "OVERRIDE"]);
+export type AuditAction = z.infer<typeof AuditAction>;
