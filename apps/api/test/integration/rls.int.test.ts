@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { mapDatabaseError } from "../../src/common/db-errors.js";
 import { loadConfig } from "../../src/config/env.js";
 import { AuditService } from "../../src/db/audit.service.js";
+import { DbPrincipalValidator } from "../../src/auth/principal-validator.js";
 import { DbContextService } from "../../src/db/db-context.service.js";
 import { PrismaService } from "../../src/db/prisma.service.js";
 
@@ -29,7 +30,7 @@ const ids = {
 };
 
 const owner = new PrismaClient({ datasources: { db: { url } } });
-const config = loadConfig({ DATABASE_URL: url, JWT_ACCESS_SECRET: randomBytes(24).toString("hex") });
+const config = loadConfig({ NODE_ENV: "test", DATABASE_URL: url, JWT_ACCESS_SECRET: randomBytes(24).toString("hex") });
 const prisma = new PrismaService(config);
 const db = new DbContextService(prisma, config);
 
@@ -145,5 +146,48 @@ describe("RLS through DbContextService", () => {
       SELECT current_setting('app.company_id', true) AS company, current_setting('app.role', true) AS role`;
     expect(settings[0]?.company ?? "").toBe("");
     expect(settings[0]?.role ?? "").toBe("");
+  });
+});
+
+/** SEC-13: Postgres itself bounds every request transaction. */
+describe("transaction timeouts", () => {
+  it("sets statement_timeout and idle_in_transaction_session_timeout transaction-locally", async () => {
+    const rows = await db.run(asManagerA, (tx) =>
+      tx.$queryRaw<Array<{ st: string; idle: string }>>`SELECT current_setting('statement_timeout') AS st,
+        current_setting('idle_in_transaction_session_timeout') AS idle`,
+    );
+    expect(rows[0]).toEqual({ st: "10s", idle: "10s" });
+    const after = await owner.$queryRaw<Array<{ st: string }>>`SELECT current_setting('statement_timeout') AS st`;
+    expect(after[0]!.st).not.toBe("10s");
+  });
+});
+
+/** SEC-10: the per-request re-check reads the caller's own row through RLS, for every login role. */
+describe("DbPrincipalValidator under RLS", () => {
+  const validator = new DbPrincipalValidator(db);
+  const principalA = { userId: ids.managerA, companyId: ids.company, role: "CITY_MANAGER" as const, cityIds: [ids.cityA] };
+  const principalSub = { userId: ids.sub, companyId: ids.company, role: "SUBCONTRACTOR" as const, cityIds: [] };
+  const now = new Date();
+
+  it("accepts a current token (manager and subcontractor can read their own row)", async () => {
+    expect(await db.run(asManagerA, () => validator.staleReason(principalA, now))).toBeNull();
+    expect(await db.run({ ...asSub, cityIds: [] }, () => validator.staleReason(principalSub, now))).toBeNull();
+  });
+
+  it("refuses after a city is removed, a demotion or a deactivation", async () => {
+    await owner.userCity.deleteMany({ where: { userId: ids.managerA } });
+    expect(await db.run(asManagerA, () => validator.staleReason(principalA, now))).toBe("city_removed");
+    await owner.userCity.create({ data: { userId: ids.managerA, cityId: ids.cityA, companyId: ids.company } });
+
+    await owner.user.update({ where: { id: ids.managerA }, data: { role: "STAFF" } });
+    expect(await db.run(asManagerA, () => validator.staleReason(principalA, now))).toBe("role_changed");
+    await owner.user.update({ where: { id: ids.managerA }, data: { role: "CITY_MANAGER", active: false } });
+    expect(await db.run(asManagerA, () => validator.staleReason(principalA, now))).toBe("user_inactive");
+    await owner.user.update({ where: { id: ids.managerA }, data: { active: true } });
+  });
+
+  it("a token naming another company's user finds nothing", async () => {
+    const forged = { ...principalA, companyId: ids.otherCompany };
+    expect(await db.run({ ...asManagerA, companyId: ids.otherCompany }, () => validator.staleReason(forged, now))).toBe("user_missing");
   });
 });

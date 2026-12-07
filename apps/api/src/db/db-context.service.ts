@@ -16,7 +16,9 @@ interface Store {
  * Runs work inside ONE Postgres transaction with the RLS session set. This is the only way feature code
  * should reach the database:
  *   1. SET LOCAL ROLE <DB_APP_ROLE>   (non-owner, no BYPASSRLS, even if DATABASE_URL logs in as a member)
- *   2. set_config('app.*', ..., true) (transaction-local: cannot leak across pooled connections)
+ *   2. set_config('app.*', ..., true) (transaction-local: cannot leak across pooled connections), plus
+ *      statement_timeout and idle_in_transaction_session_timeout = DB_TX_TIMEOUT_MS, so Postgres itself ends a
+ *      runaway or abandoned transaction even if Prisma's client-side timeout does not stop the query (SEC-13)
  *   3. your queries, then COMMIT (or ROLLBACK on any throw)
  * Authenticated requests get this automatically (TenantTransactionInterceptor); use `db.tx` inside handlers.
  */
@@ -33,13 +35,16 @@ export class DbContextService {
     if (this.als.getStore()) throw new Error("Nested DB context: reuse db.tx instead of opening another transaction");
     const s = buildSessionSettings(context);
     const roleSql = setLocalRoleSql(this.config.DB_APP_ROLE);
+    const timeoutMs = String(this.config.DB_TX_TIMEOUT_MS);
     return this.prisma.$transaction(
       async (tx) => {
         await tx.$executeRawUnsafe(roleSql);
         await tx.$executeRaw`SELECT set_config('app.company_id', ${s.companyId}, true),
           set_config('app.user_id', ${s.userId}, true),
           set_config('app.role', ${s.role}, true),
-          set_config('app.city_ids', ${s.cityIds}, true)`;
+          set_config('app.city_ids', ${s.cityIds}, true),
+          set_config('statement_timeout', ${timeoutMs}, true),
+          set_config('idle_in_transaction_session_timeout', ${timeoutMs}, true)`;
         return this.als.run({ tx, context }, () => work(tx));
       },
       { timeout: this.config.DB_TX_TIMEOUT_MS, maxWait: 5_000 },
@@ -65,8 +70,21 @@ export class DbContextService {
     return store.context;
   }
 
-  /** Readiness probe: can we open a transaction and switch to the app role? Touches no tenant table. */
-  async ping(timeoutMs = 3_000): Promise<boolean> {
+  private inflightPing: Promise<boolean> | null = null;
+
+  /**
+   * Readiness probe: can we open a transaction and switch to the app role? Touches no tenant table.
+   * Single-flight (SEC-13): concurrent callers share one probe, so the public /health/ready route can hold at
+   * most ONE pooled connection however often it is hit.
+   */
+  ping(timeoutMs = 3_000): Promise<boolean> {
+    this.inflightPing ??= this.probe(timeoutMs).finally(() => {
+      this.inflightPing = null;
+    });
+    return this.inflightPing;
+  }
+
+  private async probe(timeoutMs: number): Promise<boolean> {
     const roleSql = setLocalRoleSql(this.config.DB_APP_ROLE);
     const probe = this.prisma.$transaction(
       async (tx) => {

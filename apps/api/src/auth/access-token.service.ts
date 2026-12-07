@@ -13,7 +13,7 @@ export class InvalidTokenError extends Error {
 
 /**
  * Signs and verifies short-lived access tokens (HS256, fixed algorithm, issuer + audience checked, exp required).
- * The city list is copied from user_cities at sign-in, so it is at most one token lifetime stale.
+ * The claims are re-checked against the database on every request (PrincipalValidator, SEC-10).
  * Phase 2 adds login, refresh-token rotation and revocation on top of this.
  */
 @Injectable()
@@ -39,7 +39,7 @@ export class AccessTokenService {
     return { token, expiresAt: new Date(exp * 1000) };
   }
 
-  async verify(token: string): Promise<{ principal: Principal; expiresAt: Date }> {
+  async verify(token: string): Promise<{ principal: Principal; issuedAt: Date; expiresAt: Date }> {
     let payload: Record<string, unknown>;
     try {
       ({ payload } = await jwtVerify(token, this.key, {
@@ -57,6 +57,7 @@ export class AccessTokenService {
     const c = claims.data;
     return {
       principal: { userId: c.sub, companyId: c.cid, role: c.role, cityIds: c.cities },
+      issuedAt: new Date(Number(payload.iat) * 1000),
       expiresAt: new Date(Number(payload.exp) * 1000),
     };
   }

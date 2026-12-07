@@ -8,7 +8,7 @@ import { createFakePrisma } from "./fake-prisma.js";
 const COMPANY = "11111111-1111-4111-8111-111111111111";
 const USER = "22222222-2222-4222-8222-222222222222";
 const CITY = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-const config = loadConfig({ DATABASE_URL: "postgresql://x@localhost/x", JWT_ACCESS_SECRET: "unit-test-secret-0123456789abcdef" });
+const config = loadConfig({ NODE_ENV: "test", DATABASE_URL: "postgresql://x@localhost/x", JWT_ACCESS_SECRET: "unit-test-secret-0123456789abcdef" });
 
 function setup() {
   const fake = createFakePrisma();
@@ -27,15 +27,17 @@ describe("DbContextService.run", () => {
     expect(calls.map((c) => c.kind)).toEqual(["unsafe", "raw", "work"]);
     expect(calls[0]!.sql).toBe('SET LOCAL ROLE "dispatchly_app"');
     expect(calls[1]!.sql).toMatch(/set_config\('app\.company_id', \?, true\).*set_config\('app\.user_id', \?, true\).*set_config\('app\.role', \?, true\).*set_config\('app\.city_ids', \?, true\)/s);
+    // SEC-13: Postgres enforces the same bound as Prisma, transaction-locally.
+    expect(calls[1]!.sql).toMatch(/set_config\('statement_timeout', \?, true\).*set_config\('idle_in_transaction_session_timeout', \?, true\)/s);
     // Values are bind parameters, never interpolated into SQL text.
-    expect(calls[1]!.values).toEqual([COMPANY, USER, "CITY_MANAGER", CITY]);
+    expect(calls[1]!.values).toEqual([COMPANY, USER, "CITY_MANAGER", CITY, "10000", "10000"]);
     expect(prisma.$transaction.mock.calls[0]![1]).toMatchObject({ timeout: config.DB_TX_TIMEOUT_MS });
   });
 
   it("runAsSystem sets SYSTEM with no user and no cities", async () => {
     const { db, calls } = setup();
     await db.runAsSystem(COMPANY, async () => undefined);
-    expect(calls[1]!.values).toEqual([COMPANY, "", "SYSTEM", ""]);
+    expect(calls[1]!.values).toEqual([COMPANY, "", "SYSTEM", "", "10000", "10000"]);
   });
 
   it("refuses an invalid context before touching the database", async () => {
@@ -65,6 +67,29 @@ describe("DbContextService.run", () => {
     expect(await db.ping()).toBe(true);
     prisma.$transaction.mockRejectedValueOnce(new Error("ECONNREFUSED"));
     expect(await db.ping()).toBe(false);
+  });
+
+  it("ping is single-flight: concurrent probes share one transaction, then a new one starts (SEC-13)", async () => {
+    const { db, prisma } = setup();
+    let release!: () => void;
+    prisma.$transaction.mockImplementationOnce(async () => new Promise<void>((r) => (release = r)));
+    const probes = Array.from({ length: 20 }, () => db.ping());
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    release();
+    expect(await Promise.all(probes)).toEqual(Array(20).fill(true));
+    await db.ping();
+    expect(prisma.$transaction).toHaveBeenCalledTimes(2);
+  });
+
+  it("passes the transaction timeout to Prisma and it cannot be configured off (SEC-13)", async () => {
+    const { db, prisma } = setup();
+    await db.runAsSystem(COMPANY, async () => undefined);
+    expect(prisma.$transaction.mock.calls[0]![1]).toEqual({ timeout: 10_000, maxWait: 5_000 });
+    const env = { NODE_ENV: "test", DATABASE_URL: "postgresql://x@localhost/x", JWT_ACCESS_SECRET: "unit-test-secret-0123456789abcdef" };
+    for (const v of ["0", "-1", "999", "30001", "abc"]) {
+      expect(() => loadConfig({ ...env, DB_TX_TIMEOUT_MS: v }), v).toThrow(/DB_TX_TIMEOUT_MS/);
+    }
+    expect(loadConfig({ ...env, DB_TX_TIMEOUT_MS: "30000" }).DB_TX_TIMEOUT_MS).toBe(30_000);
   });
 });
 

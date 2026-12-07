@@ -12,8 +12,8 @@ export const DOCS_PATH = "docs";
 export function configureApp(app: INestApplication, config: AppConfig): void {
   const express = app.getHttpAdapter().getInstance() as { disable(name: string): void; set(k: string, v: unknown): void };
   express.disable("x-powered-by");
-  // Behind one proxy hop (Render/Fly) so req.ip is the client, for rate limiting in Phase 2.
-  express.set("trust proxy", 1);
+  // Which X-Forwarded-For hops to believe for req.ip (Phase 2 rate limit). Config, default none (SEC-15).
+  express.set("trust proxy", config.TRUST_PROXY);
 
   const strict = helmet();
   // Swagger UI needs inline scripts/styles; relax CSP for /docs only.

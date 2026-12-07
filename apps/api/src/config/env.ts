@@ -1,7 +1,43 @@
 import { z } from "zod";
 
-/** Placeholder secrets from .env.example. Booting production with one of these is refused. */
-const PLACEHOLDER_SECRETS = new Set(["change-me", "change-me-too", "changeme", "secret"]);
+/** Minimum length of an HMAC secret, in characters (HS256 wants at least 256 bits of key). */
+export const MIN_SECRET_LENGTH = 32;
+
+/** Substrings of the published placeholders and other well-known non-secrets. Compared case-insensitively. */
+const PLACEHOLDER_MARKERS = ["change-me", "changeme", "change_me", "replace-me", "placeholder", "your-secret", "example"];
+
+/**
+ * Pure. Why a secret is unacceptable, or null when it is acceptable. Applies in EVERY environment (SEC-06): a
+ * forgotten NODE_ENV must never relax it. The returned text never contains the secret.
+ */
+export function weakSecretReason(secret: string): string | null {
+  const generate = "generate one with: openssl rand -base64 48";
+  if (secret.length < MIN_SECRET_LENGTH) return `must be at least ${MIN_SECRET_LENGTH} random characters (${generate})`;
+  const lower = secret.toLowerCase();
+  if (PLACEHOLDER_MARKERS.some((m) => lower.includes(m))) return `is a placeholder value (${generate})`;
+  if (new Set(secret).size < 10) return `has too little variety to be random (${generate})`;
+  return null;
+}
+
+/** Express's named subnets for `trust proxy`. */
+const PROXY_SUBNETS = new Set(["loopback", "linklocal", "uniquelocal"]);
+const IpOrCidr = z.union([z.ipv4(), z.ipv6(), z.cidrv4(), z.cidrv6()]);
+
+/**
+ * Pure. Parses TRUST_PROXY into an Express `trust proxy` value (SEC-15): a hop count 0-5, or a comma-separated
+ * list of proxy addresses/CIDRs/subnet names. `true` (trust every hop, so X-Forwarded-For is client-controlled)
+ * is refused. Returns null when invalid.
+ */
+export function parseTrustProxy(raw: string): number | string[] | null {
+  const v = raw.trim();
+  if (/^\d+$/.test(v)) {
+    const hops = Number(v);
+    return hops <= 5 ? hops : null;
+  }
+  const entries = v.split(",").map((s) => s.trim()).filter(Boolean);
+  if (entries.length === 0 || entries.length > 20) return null;
+  return entries.every((e) => PROXY_SUBNETS.has(e) || IpOrCidr.safeParse(e).success) ? entries : null;
+}
 
 /** A Postgres role identifier we are willing to interpolate into `SET LOCAL ROLE` (no quoting tricks possible). */
 const PG_ROLE_NAME = /^[a-z_][a-z0-9_]{0,62}$/;
@@ -12,7 +48,11 @@ const PG_ROLE_NAME = /^[a-z_][a-z0-9_]{0,62}$/;
  */
 export const EnvSchema = z
   .object({
-    NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+    /**
+     * Required, no default (SEC-06): a host that forgets it must not boot in a relaxed mode. Only `development`
+     * turns on developer conveniences (/docs by default); `test` and `production` get the strict defaults.
+     */
+    NODE_ENV: z.enum(["development", "test", "production"], { error: "must be set to development, test or production" }),
     PORT: z.coerce.number().int().min(1).max(65535).default(3000),
     /** Runtime connection. Should log in as `dispatchly_app`; see DB_APP_ROLE for the fallback. */
     DATABASE_URL: z
@@ -24,8 +64,11 @@ export const EnvSchema = z
      * Makes RLS apply even when DATABASE_URL logs in as a member of it (e.g. the local superuser).
      */
     DB_APP_ROLE: z.string().regex(PG_ROLE_NAME, "must be a plain lowercase Postgres role name").default("dispatchly_app"),
-    /** Upper bound for one request transaction, in ms. */
-    DB_TX_TIMEOUT_MS: z.coerce.number().int().min(1000).max(60_000).default(10_000),
+    /**
+     * Upper bound for one request transaction, in ms: Prisma's interactive-transaction timeout AND Postgres
+     * statement_timeout / idle_in_transaction_session_timeout. Cannot be 0 (which would disable it; SEC-13).
+     */
+    DB_TX_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30_000).default(10_000),
     /** Comma-separated browser origins allowed by CORS. Empty = no cross-origin browser access. */
     CORS_ORIGINS: z
       .string()
@@ -37,29 +80,41 @@ export const EnvSchema = z
           .filter(Boolean),
       )
       .pipe(z.array(z.url()).max(20)),
-    /** HMAC key for access tokens (HS256). */
-    JWT_ACCESS_SECRET: z.string().min(8),
+    /** HMAC key for access tokens (HS256). Checked by weakSecretReason() in every environment. */
+    JWT_ACCESS_SECRET: z
+      .string({ error: "is required" })
+      .max(512)
+      .superRefine((secret, ctx) => {
+        const reason = weakSecretReason(secret);
+        if (reason) ctx.addIssue({ code: "custom", message: reason });
+      }),
     JWT_ISSUER: z.string().min(1).default("dispatchly-api"),
     JWT_AUDIENCE: z.string().min(1).default("dispatchly-web"),
-    /** Access token lifetime in seconds (default 15 minutes). Used by the Phase 2 login endpoint. */
-    JWT_ACCESS_TTL_SECONDS: z.coerce.number().int().min(60).max(3600).default(900),
-    /** Serve Swagger UI and the OpenAPI JSON at /docs. Defaults to on outside production. */
+    /** Access token lifetime in seconds (default 10 minutes, at most 15; SEC-10). Used by the Phase 2 login endpoint. */
+    JWT_ACCESS_TTL_SECONDS: z.coerce.number().int().min(60).max(900).default(600),
+    /**
+     * Express `trust proxy` (SEC-15): how req.ip is derived for logging and the Phase 2 IP rate limit. Default 0 =
+     * no proxy, req.ip is the socket address and X-Forwarded-For is ignored. Behind exactly one platform proxy
+     * (Render/Fly) set 1. Never `true`.
+     */
+    TRUST_PROXY: z
+      .string()
+      .default("0")
+      .transform((v, ctx) => {
+        const parsed = parseTrustProxy(v);
+        if (parsed === null) {
+          ctx.addIssue({ code: "custom", message: "must be a hop count 0-5 or a comma-separated list of proxy IPs/CIDRs (loopback, linklocal, uniquelocal allowed); never true" });
+          return z.NEVER;
+        }
+        return parsed;
+      }),
+    /** Serve Swagger UI and the OpenAPI JSON at /docs. Defaults to on ONLY when NODE_ENV=development. */
     OPENAPI_ENABLED: z
       .enum(["true", "false"])
       .optional()
       .transform((v) => (v === undefined ? undefined : v === "true")),
   })
-  .superRefine((env, ctx) => {
-    if (env.NODE_ENV !== "production") return;
-    if (env.JWT_ACCESS_SECRET.length < 32 || PLACEHOLDER_SECRETS.has(env.JWT_ACCESS_SECRET)) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["JWT_ACCESS_SECRET"],
-        message: "must be a random value of at least 32 characters in production",
-      });
-    }
-  })
-  .transform((env) => ({ ...env, OPENAPI_ENABLED: env.OPENAPI_ENABLED ?? env.NODE_ENV !== "production" }));
+  .transform((env) => ({ ...env, OPENAPI_ENABLED: env.OPENAPI_ENABLED ?? env.NODE_ENV === "development" }));
 
 export type AppConfig = z.infer<typeof EnvSchema>;
 
@@ -68,7 +123,9 @@ export type AppConfig = z.infer<typeof EnvSchema>;
  * (they are secrets or connection strings).
  */
 export function loadConfig(source: Record<string, string | undefined>): AppConfig {
-  const result = EnvSchema.safeParse(source);
+  // An empty value (`FOO=` in a .env file) means "not set": it gets the default, or fails if required.
+  const present = Object.fromEntries(Object.entries(source).filter(([, v]) => v !== undefined && v.trim() !== ""));
+  const result = EnvSchema.safeParse(present);
   if (result.success) return result.data;
   const lines = result.error.issues.map((i) => `  - ${i.path.join(".") || "(root)"}: ${i.message}`);
   throw new Error(`Invalid environment configuration:\n${lines.join("\n")}`);

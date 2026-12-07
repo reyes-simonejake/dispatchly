@@ -1,11 +1,12 @@
-import { Body, Controller, Get, type INestApplication, Module, Param, Post } from "@nestjs/common";
+import { Body, Controller, Get, type INestApplication, Module, Param, Post, Req } from "@nestjs/common";
+import type { Request } from "express";
 import { Test } from "@nestjs/testing";
 import { CreateLeadInput, Uuid } from "@dispatchly/shared";
 import request from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { AppModule } from "../../src/app.module.js";
 import { AccessTokenService } from "../../src/auth/access-token.service.js";
-import { CityScoped, Roles } from "../../src/auth/decorators.js";
+import { CityScoped, Public, Roles } from "../../src/auth/decorators.js";
 import type { Principal } from "../../src/auth/principal.js";
 import { APP_CONFIG, type AppConfig } from "../../src/config/config.module.js";
 import { DbContextService } from "../../src/db/db-context.service.js";
@@ -28,6 +29,12 @@ class ProbeController {
     return { name: body.name, channel: body.source.channel };
   }
 
+  @Get("ip")
+  @Public()
+  ip(@Req() req: Request) {
+    return { ip: req.ip };
+  }
+
   @Get("cities/:cityId")
   @Roles("ADMIN", "CITY_MANAGER")
   @CityScoped({ from: "param", key: "cityId" })
@@ -42,12 +49,22 @@ describe("HTTP pipeline (no database)", () => {
   let app: INestApplication;
   let tokens: AccessTokenService;
   const fake = createFakePrisma();
-  const bearer = async (p: Partial<Principal> = {}) =>
-    `Bearer ${(await tokens.sign({ userId: USER, companyId: COMPANY, role: "CITY_MANAGER", cityIds: [CITY_A], ...p })).token}`;
+  /** The users row the database returns for the caller. bearer() makes it match the token it signs. */
+  let dbUser: Record<string, unknown> | null = null;
+  const bearer = async (p: Partial<Principal> = {}) => {
+    const principal: Principal = { userId: USER, companyId: COMPANY, role: "CITY_MANAGER", cityIds: [CITY_A], ...p };
+    dbUser = {
+      id: principal.userId, companyId: principal.companyId, name: "Mara Demo", email: "mara@demo.test", role: principal.role, active: true,
+      cities: principal.cityIds.map((cityId) => ({ cityId })),
+    };
+    return `Bearer ${(await tokens.sign(principal)).token}`;
+  };
 
   beforeAll(async () => {
     process.env.DATABASE_URL = "postgresql://unit@localhost:1/none";
+    process.env.NODE_ENV = "test";
     process.env.JWT_ACCESS_SECRET = "http-test-secret-0123456789abcdef";
+    process.env.OPENAPI_ENABLED = "true";
     process.env.CORS_ORIGINS = "http://localhost:5173";
     const moduleRef = await Test.createTestingModule({ imports: [AppModule, ProbeModule] })
       .overrideProvider(PrismaService)
@@ -62,6 +79,9 @@ describe("HTTP pipeline (no database)", () => {
   beforeEach(() => {
     fake.calls.length = 0;
     fake.prisma.$transaction.mockClear();
+    dbUser = null;
+    fake.tx.user.findFirst.mockReset();
+    fake.tx.user.findFirst.mockImplementation((async () => dbUser) as never);
   });
 
   describe("health", () => {
@@ -94,20 +114,48 @@ describe("HTTP pipeline (no database)", () => {
     });
 
     it("GET /me runs in an RLS transaction built from the token", async () => {
-      fake.tx.user.findFirst.mockResolvedValueOnce({
-        id: USER, companyId: COMPANY, name: "Mara Demo", email: "mara@demo.test", role: "CITY_MANAGER", active: true,
-        cities: [{ cityId: CITY_A }],
-      } as never);
       const res = await request(app.getHttpServer()).get("/me").set("Authorization", await bearer()).expect(200);
       expect(res.body.user).toEqual({ id: USER, companyId: COMPANY, name: "Mara Demo", email: "mara@demo.test", role: "CITY_MANAGER", cityIds: [CITY_A] });
       expect(res.body.allCities).toBe(false);
       expect(fake.calls[0]).toEqual({ kind: "unsafe", sql: 'SET LOCAL ROLE "dispatchly_app"' });
-      expect(fake.calls[1]!.values).toEqual([COMPANY, USER, "CITY_MANAGER", CITY_A]);
+      expect(fake.calls[1]!.values).toEqual([COMPANY, USER, "CITY_MANAGER", CITY_A, "10000", "10000"]);
     });
 
     it("GET /me is 401 when the user is gone or inactive", async () => {
-      fake.tx.user.findFirst.mockResolvedValueOnce(null as never);
-      expect((await request(app.getHttpServer()).get("/me").set("Authorization", await bearer()).expect(401)).body.code).toBe("inactive_user");
+      const token = await bearer();
+      dbUser = null;
+      expect((await request(app.getHttpServer()).get("/me").set("Authorization", token).expect(401)).body.code).toBe("session_stale");
+    });
+  });
+
+  /** SEC-10: a token whose role, cities or active state no longer match the database is refused on EVERY route. */
+  describe("stale token re-validation", () => {
+    const probe = () => request(app.getHttpServer()).get(`/probe/cities/${CITY_A}`);
+
+    it("re-reads the caller inside the request transaction, after the RLS context is set", async () => {
+      await probe().set("Authorization", await bearer()).expect(200);
+      expect(fake.tx.user.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: USER, companyId: COMPANY, deletedAt: null } }),
+      );
+      expect(fake.calls.map((c) => c.kind)).toEqual(["unsafe", "raw"]);
+    });
+
+    it.each([
+      ["deactivated", (u: Record<string, unknown>) => ({ ...u, active: false })],
+      ["demoted", (u: Record<string, unknown>) => ({ ...u, role: "STAFF" })],
+      ["removed from the city", (u: Record<string, unknown>) => ({ ...u, cities: [] })],
+      ["deleted", () => null],
+    ])("401 session_stale when the user was %s after the token was issued", async (_label, change) => {
+      const token = await bearer();
+      dbUser = change(dbUser!);
+      const res = await probe().set("Authorization", token).expect(401);
+      expect(res.body).toMatchObject({ status: 401, code: "session_stale", detail: "Sign in to continue." });
+    });
+
+    it("still allows a token that is narrower than the user's current cities", async () => {
+      const token = await bearer();
+      dbUser = { ...dbUser!, cities: [{ cityId: CITY_A }, { cityId: CITY_B }] };
+      await probe().set("Authorization", token).expect(200);
     });
   });
 
@@ -179,6 +227,12 @@ describe("HTTP pipeline (no database)", () => {
       expect(res.body.components.schemas.ProblemDetails).toBeDefined();
       const body = res.body.paths["/probe/leads"].post.requestBody.content["application/json"].schema;
       expect(JSON.stringify(body)).toContain("GOOGLE_ADS");
+    });
+
+    it("ignores X-Forwarded-For by default (TRUST_PROXY=0, SEC-15)", async () => {
+      const res = await request(app.getHttpServer()).get("/probe/ip").set("X-Forwarded-For", "203.0.113.9").expect(200);
+      expect(res.body.ip).not.toBe("203.0.113.9");
+      expect(app.getHttpAdapter().getInstance().get("trust proxy")).toBe(0);
     });
 
     it("CORS allows only configured origins", async () => {
