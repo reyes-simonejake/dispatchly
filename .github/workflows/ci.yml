@@ -126,6 +126,13 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
+      # The API refuses to boot without a real secret. Generate one per run (never a literal in this file:
+      # gitleaks scans it) and mask it in the logs. NODE_ENV=test is set in env above.
+      - name: Generate JWT_ACCESS_SECRET
+        run: |
+          secret="$(openssl rand -base64 48)"
+          echo "::add-mask::$secret"
+          echo "JWT_ACCESS_SECRET=$secret" >> "$GITHUB_ENV"
       # Migrations are an explicit step, same as in deploy (no-op until @dispatchly/db defines db:migrate:deploy).
       - run: pnpm db:migrate:deploy
       - run: pnpm test:integration
