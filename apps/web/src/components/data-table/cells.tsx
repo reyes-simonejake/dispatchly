@@ -40,7 +40,7 @@ export function Truncate({ children, className }: { children: string; className?
 }
 
 export function IdCell({ children }: { children: string }) {
-  return <span className="text-[13px] whitespace-nowrap text-muted-foreground nums">{children}</span>;
+  return <Truncate className="text-[13px] text-muted-foreground nums">{children}</Truncate>;
 }
 
 /** `strong` is for the row's identifying column only; other text columns stay regular. */
@@ -50,7 +50,7 @@ export function TextCell({ primary, secondary, leading, strong = false }: { prim
       {leading}
       <div className="grid min-w-0 gap-0.5">
         <Truncate className={cn("text-sm", strong && "font-medium")}>{primary}</Truncate>
-        {secondary ? <span className="truncate text-xs text-muted-foreground">{secondary}</span> : null}
+        {secondary ? <span title={typeof secondary === "string" ? secondary : undefined} className="line-clamp-2 text-xs break-words text-muted-foreground">{secondary}</span> : null}
       </div>
     </div>
   );
