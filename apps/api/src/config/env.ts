@@ -19,6 +19,26 @@ export function weakSecretReason(secret: string): string | null {
   return null;
 }
 
+/** Express's named subnets for `trust proxy`. */
+const PROXY_SUBNETS = new Set(["loopback", "linklocal", "uniquelocal"]);
+const IpOrCidr = z.union([z.ipv4(), z.ipv6(), z.cidrv4(), z.cidrv6()]);
+
+/**
+ * Pure. Parses TRUST_PROXY into an Express `trust proxy` value (SEC-15): a hop count 0-5, or a comma-separated
+ * list of proxy addresses/CIDRs/subnet names. `true` (trust every hop, so X-Forwarded-For is client-controlled)
+ * is refused. Returns null when invalid.
+ */
+export function parseTrustProxy(raw: string): number | string[] | null {
+  const v = raw.trim();
+  if (/^\d+$/.test(v)) {
+    const hops = Number(v);
+    return hops <= 5 ? hops : null;
+  }
+  const entries = v.split(",").map((s) => s.trim()).filter(Boolean);
+  if (entries.length === 0 || entries.length > 20) return null;
+  return entries.every((e) => PROXY_SUBNETS.has(e) || IpOrCidr.safeParse(e).success) ? entries : null;
+}
+
 /** A Postgres role identifier we are willing to interpolate into `SET LOCAL ROLE` (no quoting tricks possible). */
 const PG_ROLE_NAME = /^[a-z_][a-z0-9_]{0,62}$/;
 
@@ -72,6 +92,22 @@ export const EnvSchema = z
     JWT_AUDIENCE: z.string().min(1).default("dispatchly-web"),
     /** Access token lifetime in seconds (default 10 minutes, at most 15; SEC-10). Used by the Phase 2 login endpoint. */
     JWT_ACCESS_TTL_SECONDS: z.coerce.number().int().min(60).max(900).default(600),
+    /**
+     * Express `trust proxy` (SEC-15): how req.ip is derived for logging and the Phase 2 IP rate limit. Default 0 =
+     * no proxy, req.ip is the socket address and X-Forwarded-For is ignored. Behind exactly one platform proxy
+     * (Render/Fly) set 1. Never `true`.
+     */
+    TRUST_PROXY: z
+      .string()
+      .default("0")
+      .transform((v, ctx) => {
+        const parsed = parseTrustProxy(v);
+        if (parsed === null) {
+          ctx.addIssue({ code: "custom", message: "must be a hop count 0-5 or a comma-separated list of proxy IPs/CIDRs (loopback, linklocal, uniquelocal allowed); never true" });
+          return z.NEVER;
+        }
+        return parsed;
+      }),
     /** Serve Swagger UI and the OpenAPI JSON at /docs. Defaults to on ONLY when NODE_ENV=development. */
     OPENAPI_ENABLED: z
       .enum(["true", "false"])

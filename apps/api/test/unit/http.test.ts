@@ -1,11 +1,12 @@
-import { Body, Controller, Get, type INestApplication, Module, Param, Post } from "@nestjs/common";
+import { Body, Controller, Get, type INestApplication, Module, Param, Post, Req } from "@nestjs/common";
+import type { Request } from "express";
 import { Test } from "@nestjs/testing";
 import { CreateLeadInput, Uuid } from "@dispatchly/shared";
 import request from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { AppModule } from "../../src/app.module.js";
 import { AccessTokenService } from "../../src/auth/access-token.service.js";
-import { CityScoped, Roles } from "../../src/auth/decorators.js";
+import { CityScoped, Public, Roles } from "../../src/auth/decorators.js";
 import type { Principal } from "../../src/auth/principal.js";
 import { APP_CONFIG, type AppConfig } from "../../src/config/config.module.js";
 import { DbContextService } from "../../src/db/db-context.service.js";
@@ -26,6 +27,12 @@ class ProbeController {
   @Post("leads")
   create(@Body({ schema: CreateLeadInput }) body: CreateLeadInput) {
     return { name: body.name, channel: body.source.channel };
+  }
+
+  @Get("ip")
+  @Public()
+  ip(@Req() req: Request) {
+    return { ip: req.ip };
   }
 
   @Get("cities/:cityId")
@@ -220,6 +227,12 @@ describe("HTTP pipeline (no database)", () => {
       expect(res.body.components.schemas.ProblemDetails).toBeDefined();
       const body = res.body.paths["/probe/leads"].post.requestBody.content["application/json"].schema;
       expect(JSON.stringify(body)).toContain("GOOGLE_ADS");
+    });
+
+    it("ignores X-Forwarded-For by default (TRUST_PROXY=0, SEC-15)", async () => {
+      const res = await request(app.getHttpServer()).get("/probe/ip").set("X-Forwarded-For", "203.0.113.9").expect(200);
+      expect(res.body.ip).not.toBe("203.0.113.9");
+      expect(app.getHttpAdapter().getInstance().get("trust proxy")).toBe(0);
     });
 
     it("CORS allows only configured origins", async () => {

@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { loadConfig, weakSecretReason } from "../../src/config/env.js";
+import { loadConfig, parseTrustProxy, weakSecretReason } from "../../src/config/env.js";
 
 const SECRET = "local-dev-secret-0123456789abcdefXYZ";
 const base = {
@@ -100,5 +100,23 @@ describe("weakSecretReason", () => {
     expect(weakSecretReason("tiny")).not.toContain("tiny");
     expect(weakSecretReason("change-me".padEnd(40, "0123456789"))).toMatch(/placeholder/);
     expect(weakSecretReason("ab".repeat(20))).toMatch(/variety/);
+  });
+});
+
+describe("TRUST_PROXY (SEC-15)", () => {
+  it("defaults to 0: no proxy, X-Forwarded-For ignored", () => {
+    expect(loadConfig(base).TRUST_PROXY).toBe(0);
+    expect(loadConfig({ ...base, TRUST_PROXY: "" }).TRUST_PROXY).toBe(0);
+  });
+
+  it("accepts a hop count or a list of proxy addresses", () => {
+    expect(loadConfig({ ...base, TRUST_PROXY: "1" }).TRUST_PROXY).toBe(1);
+    expect(parseTrustProxy("loopback, 10.0.0.0/8, 203.0.113.7, ::1, fd00::/8")).toEqual(["loopback", "10.0.0.0/8", "203.0.113.7", "::1", "fd00::/8"]);
+  });
+
+  it("refuses true, large hop counts and junk", () => {
+    for (const v of ["true", "TRUE", "6", "-1", "1.5", "everyone", "10.0.0.0/33", "loopback,,evil"]) {
+      expect(() => loadConfig({ ...base, TRUST_PROXY: v }), v).toThrow(/TRUST_PROXY/);
+    }
   });
 });
