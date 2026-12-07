@@ -1,0 +1,92 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { Inject, Injectable } from "@nestjs/common";
+import type { Prisma } from "@prisma/client";
+import { APP_CONFIG, type AppConfig } from "../config/config.module.js";
+import { PrismaService } from "./prisma.service.js";
+import { buildSessionSettings, type DbSessionContext, setLocalRoleSql, systemContext } from "./session-context.js";
+
+export type Tx = Prisma.TransactionClient;
+
+interface Store {
+  tx: Tx;
+  context: DbSessionContext;
+}
+
+/**
+ * Runs work inside ONE Postgres transaction with the RLS session set. This is the only way feature code
+ * should reach the database:
+ *   1. SET LOCAL ROLE <DB_APP_ROLE>   (non-owner, no BYPASSRLS, even if DATABASE_URL logs in as a member)
+ *   2. set_config('app.*', ..., true) (transaction-local: cannot leak across pooled connections)
+ *   3. your queries, then COMMIT (or ROLLBACK on any throw)
+ * Authenticated requests get this automatically (TenantTransactionInterceptor); use `db.tx` inside handlers.
+ */
+@Injectable()
+export class DbContextService {
+  private readonly als = new AsyncLocalStorage<Store>();
+
+  constructor(
+    private readonly prisma: PrismaService,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
+  ) {}
+
+  async run<T>(context: DbSessionContext, work: (tx: Tx) => Promise<T>): Promise<T> {
+    if (this.als.getStore()) throw new Error("Nested DB context: reuse db.tx instead of opening another transaction");
+    const s = buildSessionSettings(context);
+    const roleSql = setLocalRoleSql(this.config.DB_APP_ROLE);
+    return this.prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRawUnsafe(roleSql);
+        await tx.$executeRaw`SELECT set_config('app.company_id', ${s.companyId}, true),
+          set_config('app.user_id', ${s.userId}, true),
+          set_config('app.role', ${s.role}, true),
+          set_config('app.city_ids', ${s.cityIds}, true)`;
+        return this.als.run({ tx, context }, () => work(tx));
+      },
+      { timeout: this.config.DB_TX_TIMEOUT_MS, maxWait: 5_000 },
+    );
+  }
+
+  /** Trusted server work for one company (webhooks, workers, public intake). Never call with a client-chosen company. */
+  runAsSystem<T>(companyId: string, work: (tx: Tx) => Promise<T>): Promise<T> {
+    return this.run(systemContext(companyId), work);
+  }
+
+  /** The current request transaction. Throws outside run(): there is no un-scoped database access. */
+  get tx(): Tx {
+    const store = this.als.getStore();
+    if (!store) throw new Error("No DB context: the route must be authenticated or wrap work in runAsSystem()");
+    return store.tx;
+  }
+
+  /** The session context of the current transaction (who the database thinks is calling). */
+  get context(): DbSessionContext {
+    const store = this.als.getStore();
+    if (!store) throw new Error("No DB context");
+    return store.context;
+  }
+
+  /** Readiness probe: can we open a transaction and switch to the app role? Touches no tenant table. */
+  async ping(timeoutMs = 3_000): Promise<boolean> {
+    const roleSql = setLocalRoleSql(this.config.DB_APP_ROLE);
+    const probe = this.prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRawUnsafe(roleSql);
+        await tx.$queryRaw`SELECT 1`;
+      },
+      { timeout: timeoutMs, maxWait: timeoutMs },
+    );
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("readiness probe timed out")), timeoutMs);
+    });
+    try {
+      await Promise.race([probe, timeout]);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      clearTimeout(timer);
+      probe.catch(() => undefined);
+    }
+  }
+}
