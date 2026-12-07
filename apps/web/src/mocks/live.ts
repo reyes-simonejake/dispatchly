@@ -56,11 +56,13 @@ export function advanceLive(db: MockDb, now = Date.now()): boolean {
     const owners = db.staff.filter((s) => s.active && s.kind !== "CITY_MANAGER" && s.cityId === city.id && s.serviceIds.includes(service.id));
     const name = `${pick(FIRST, n * 13 + 5)} ${pick(LAST, n * 11 + 3)}`;
     const createdAt = new Date(now).toISOString();
+    // Next number after the highest existing one (LD-<n> in the UI), so it never collides, even after a reload.
+    const nextNo = db.leads.reduce((max, l) => Math.max(max, Number(/^lead-(\d+)$/.exec(l.id)?.[1] ?? 0)), 0) + 1;
     db.leads.unshift({
-      id: `lead-live-${now}`,
+      id: `lead-${nextNo}`,
       customerName: name,
-      phone: `07700 9${String((n * 7919) % 100000).padStart(5, "0")}`,
-      email: n % 4 === 0 ? null : `${name.toLowerCase().replace(/[^a-z]+/g, ".")}@example.test`,
+      phone: `+63 9${String(10 + ((n * 37) % 80))} ${String((n * 7919) % 1000).padStart(3, "0")} ${String((n * 104729) % 10000).padStart(4, "0")}`,
+      email: n % 4 === 0 ? null : `${name.toLowerCase().replace(/[^a-z]+/g, ".")}@example.ph`,
       cityId: city.id,
       serviceId: service.id,
       status: owners.length ? "ASSIGNED" : "NEW",
