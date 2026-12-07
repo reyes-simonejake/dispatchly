@@ -17,6 +17,10 @@ Owner: **db**. Schema, migrations (incl. RLS), deterministic seed.
 | `migrations/20261207000700_refresh_tokens` | `refresh_tokens` (SYSTEM-only RLS), `app_refresh_token_lookup()`. |
 | `migrations/20261207000800_timeline_and_notes` | `lead_events` (append-only), `customer_notes`; city-scoped RLS. |
 | `migrations/20261207000900_working_hours_shape` | CHECK on the `users.workingHours` JSON shape. |
+| `migrations/20261207001000_rls_role_matrix` | SEC-01/03/04: money tables manager-only (payments ADMIN/SYSTEM write), STAFF and SUBCONTRACTOR limited to assigned jobs, own assignment row, progress-only job updates, tick-only checklist. |
+| `migrations/20261207001100_users_secret_columns` | SEC-02: column privileges hide `passwordHash`, `totpSecretEnc`, `rateMinor`; `app_user_rates()`, `app_set_*` setters; user listings limited to shared cities. |
+| `migrations/20261207001200_tenant_scoped_fks` | SEC-05: composite `(x, companyId[, cityId])` foreign keys on every tenant link; PAID guard filters by company. |
+| `migrations/20261207001300_append_only_audit` | SEC-07: audit actor must be the caller (SYSTEM: NULL); routing decisions cannot be deleted. |
 | `seed.ts` / `reset.ts` / `db-reset.ts` | Deterministic fictional seed (Philippines, PHP, 12% VAT); guarded reset. |
 | `verify.ts` | RLS / constraint / trigger / seed-arithmetic checks; every mutation is rolled back. |
 
@@ -32,7 +36,11 @@ pnpm --filter @dispatchly/db verify             # needs a migrated + seeded LOCA
 `seed` and `reseed` first build `@dispatchly/shared` (`build:deps`): the seed computes quote/invoice totals with
 `computeTotals` from that package, so seeded rows equal what the API computes (12% VAT, half away from zero).
 `reset` refuses non-local hosts unless `ALLOW_REMOTE_RESET=1` (use only for a dev/throwaway branch).
-Seed login password for every seeded user: `demo-password`.
+Seed login password for every seeded user: `demo-password`. **DEMO ONLY**: the seeded people are invented, share this one password and have no
+2FA, so never load the seed into a database with real data or expose it with real admin powers. On a non-local database (only reachable
+with `ALLOW_REMOTE_RESET=1`) the ADMIN account gets an unusable hash and cannot sign in, unless `SEED_DEMO_ADMIN_LOGIN=1` is set on purpose.
+Quote `publicToken`s are an HMAC under `SEED_TOKEN_SECRET` (>= 16 chars): set it for repeatable tokens, leave it unset for random ones
+(a secret committed to a public repo would protect nothing). Everything else in the seed is byte-for-byte repeatable.
 
 ## How the app uses RLS
 The API connects as `dispatchly_app` (not the owner, no BYPASSRLS). In **every request transaction**, before any query:
@@ -95,3 +103,36 @@ granted to `dispatchly_app` only, return **only the uuid**) resolve the tenant f
   likewise (`authorId`); only the author or ADMIN/SYSTEM edit or delete. Subcontractors have no access to either.
 - **`refresh_tokens`:** SYSTEM only. Store the SHA-256 (hex) of the opaque token, never the token.
 - **Currency:** only `PHP` (CHECK on `companies`, `quotes`, `invoices`); amounts are centavos; VAT 12% is applied by `computeTotals`.
+
+## Who can touch what (RLS role matrix, after the security review)
+Helpers: `app_is_manager()` = ADMIN, SYSTEM, CITY_MANAGER; `app_is_field()` = STAFF, SUBCONTRACTOR; `app_is_admin()` = ADMIN, SYSTEM.
+| Table | Manager | STAFF | SUBCONTRACTOR |
+|---|---|---|---|
+| `invoices`, `invoice_lines` | read + write, own cities | none | none |
+| `payments` | read, own cities; write = ADMIN/SYSTEM only | none | none |
+| `jobs` | read + write, own cities | read + progress update on assigned jobs | same as STAFF |
+| `job_assignments` (payout) | read + write, own cities | own row only | own row only |
+| `checklist_items` | read, edit; add/remove only while the job is `SCHEDULED` | read + tick on assigned jobs (not after DONE) | same as STAFF |
+| `customers`, `leads`, `quotes`, `bookings`, `addresses` | city-scoped | city-scoped (coordinator access kept) | none (addresses of assigned jobs only) |
+| `users`, `user_cities`, `user_services` | ADMIN/SYSTEM all; CITY_MANAGER self + users sharing a city | same as manager | self only |
+A field role may change a job only in `status, startedAt, completedAt, onSiteMinutes, notes, customerConfirmedAt, updatedAt`, and only
+`SCHEDULED/IN_PROGRESS -> IN_PROGRESS/DONE`; it may tick checklist items as itself and change nothing else. The triggers read `app.role`, so
+the owner (migrations, seed) is not restricted.
+
+## Users: secret columns (SEC-02)
+`dispatchly_app` has column-level SELECT/UPDATE on `users` **without** `passwordHash`, `totpSecretEnc` and `rateMinor` (INSERT is table-wide,
+so a create can write them, never read them back). Consequences for application code:
+- Never read `users` with an implicit column list. Prisma selects every column unless told otherwise, so use `select`, or a client-level
+  `omit: { user: { passwordHash: true, totpSecretEnc: true, rateMinor: true } }`. A new `users` column is unreadable until granted (fail closed;
+  `verify.ts` fails if a column other than those three is unreadable).
+- Credentials: read only through `app_login_lookup(companyId, email)`; change through `app_set_password_hash(userId, hash)` and
+  `app_set_totp_secret(userId, enc)` (caller is the user, or ADMIN/SYSTEM; scoped to the session company).
+- Pay rate: read through `SELECT id, "rateMinor" FROM app_user_rates()` (ADMIN/SYSTEM all, a user their own, CITY_MANAGER users sharing a city);
+  change through `app_set_user_rate(userId, rate)` (ADMIN/SYSTEM).
+- Call them with a tagged `$queryRaw` / `$executeRaw` (parameterised); for the void setters use `$executeRaw`.
+
+## Foreign keys are tenant-scoped (SEC-05)
+Every link between tenant tables is `FOREIGN KEY (x, "companyId") REFERENCES parent(id, "companyId")`; ten city-scoped links add `"cityId"`.
+A new tenant table must follow the same pattern (`verify.ts` fails on a foreign key between two `companyId` tables that omits `companyId`).
+Nullable links use `ON DELETE SET NULL ("x")` (PostgreSQL 15+) so the NOT NULL `companyId` survives; Prisma's diff treats it as `SetNull`.
+In `schema.prisma` the relations carry `fields: [x, companyId]`; the SetNull warnings from `prisma validate` are expected.

@@ -6,6 +6,11 @@ import type { PrismaClient } from "@prisma/client";
 
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]", "postgres", "db"]);
 
+/** True when the database host is one of the local hosts (compose, localhost). */
+export function isLocalTarget(url = process.env.DATABASE_URL): boolean {
+  return !!url && LOCAL_HOSTS.has(new URL(url).hostname);
+}
+
 export function assertSafeTarget(url = process.env.DATABASE_URL): void {
   if (!url) throw new Error("DATABASE_URL is not set");
   if (process.env.NODE_ENV === "production") throw new Error("Refusing to reset: NODE_ENV=production");

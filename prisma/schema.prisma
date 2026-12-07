@@ -252,6 +252,7 @@ model Service {
   commissionRules CommissionRule[]
 
   @@unique([companyId, slug])
+  @@unique([id, companyId])
   @@map("services")
 }
 
@@ -270,8 +271,8 @@ model PriceItem {
   updatedAt      DateTime      @updatedAt @db.Timestamptz(3)
 
   company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  service Service @relation(fields: [serviceId], references: [id], onDelete: Restrict)
-  city    City?   @relation(fields: [cityId], references: [id], onDelete: Restrict)
+  service Service @relation(fields: [serviceId, companyId], references: [id, companyId], onDelete: Restrict)
+  city    City?   @relation(fields: [cityId, companyId], references: [id, companyId], onDelete: Restrict)
 
   @@index([companyId, serviceId, cityId])
   @@map("price_items")
@@ -331,8 +332,8 @@ model UserCity {
   cityId    String @db.Uuid
   companyId String @db.Uuid
 
-  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
-  city    City    @relation(fields: [cityId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId, companyId], references: [id, companyId], onDelete: Cascade)
+  city    City    @relation(fields: [cityId, companyId], references: [id, companyId], onDelete: Cascade)
   company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
 
   @@id([userId, cityId])
@@ -345,8 +346,8 @@ model UserService {
   serviceId String @db.Uuid
   companyId String @db.Uuid
 
-  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
-  service Service @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId, companyId], references: [id, companyId], onDelete: Cascade)
+  service Service @relation(fields: [serviceId, companyId], references: [id, companyId], onDelete: Cascade)
   company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
 
   @@id([userId, serviceId])
@@ -375,8 +376,8 @@ model Customer {
   deletedAt    DateTime? @db.Timestamptz(3)
 
   company    Company    @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  city       City       @relation(fields: [cityId], references: [id], onDelete: Restrict)
-  mergedInto Customer?  @relation("CustomerMerge", fields: [mergedIntoId], references: [id], onDelete: SetNull)
+  city       City       @relation(fields: [cityId, companyId], references: [id, companyId], onDelete: Restrict)
+  mergedInto Customer?  @relation("CustomerMerge", fields: [mergedIntoId, companyId], references: [id, companyId], onDelete: SetNull)
   mergedFrom Customer[] @relation("CustomerMerge")
 
   addresses Address[]
@@ -387,6 +388,8 @@ model Customer {
   invoices  Invoice[]
   notesList CustomerNote[]
 
+  @@unique([id, companyId])
+  @@unique([id, companyId, cityId])
   @@index([companyId, cityId, name])
   @@index([companyId, phoneNorm])
   @@index([companyId, emailNorm])
@@ -410,12 +413,14 @@ model Address {
   deletedAt   DateTime? @db.Timestamptz(3)
 
   company  Company  @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  city     City     @relation(fields: [cityId], references: [id], onDelete: Restrict)
-  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  city     City     @relation(fields: [cityId, companyId], references: [id, companyId], onDelete: Restrict)
+  customer Customer @relation(fields: [customerId, companyId], references: [id, companyId], onDelete: Cascade)
 
   bookings Booking[]
   jobs     Job[]
 
+  @@unique([id, companyId])
+  @@unique([id, companyId, cityId])
   @@index([customerId])
   @@index([companyId, cityId])
   @@map("addresses")
@@ -440,12 +445,13 @@ model Campaign {
   updatedAt   DateTime    @updatedAt @db.Timestamptz(3)
 
   company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  city    City?   @relation(fields: [cityId], references: [id], onDelete: Restrict)
+  city    City?   @relation(fields: [cityId, companyId], references: [id, companyId], onDelete: Restrict)
 
   spend AdSpend[]
   leads Lead[]
 
   @@unique([companyId, utmCampaign])
+  @@unique([id, companyId])
   @@index([companyId, channel])
   @@map("campaigns")
 }
@@ -462,8 +468,8 @@ model AdSpend {
   createdAt   DateTime @default(now()) @db.Timestamptz(3)
 
   company  Company  @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  city     City?    @relation(fields: [cityId], references: [id], onDelete: Restrict)
-  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  city     City?    @relation(fields: [cityId, companyId], references: [id, companyId], onDelete: Restrict)
+  campaign Campaign @relation(fields: [campaignId, companyId], references: [id, companyId], onDelete: Cascade)
 
   @@unique([campaignId, day])
   @@index([companyId, day])
@@ -510,11 +516,11 @@ model Lead {
   deletedAt DateTime? @db.Timestamptz(3)
 
   company  Company   @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  city     City      @relation(fields: [cityId], references: [id], onDelete: Restrict)
-  service  Service   @relation(fields: [serviceId], references: [id], onDelete: Restrict)
-  customer Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
-  campaign Campaign? @relation(fields: [campaignId], references: [id], onDelete: SetNull)
-  assignee User?     @relation("LeadAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+  city     City      @relation(fields: [cityId, companyId], references: [id, companyId], onDelete: Restrict)
+  service  Service   @relation(fields: [serviceId, companyId], references: [id, companyId], onDelete: Restrict)
+  customer Customer? @relation(fields: [customerId, companyId], references: [id, companyId], onDelete: SetNull)
+  campaign Campaign? @relation(fields: [campaignId, companyId], references: [id, companyId], onDelete: SetNull)
+  assignee User?     @relation("LeadAssignee", fields: [assigneeId, companyId], references: [id, companyId], onDelete: SetNull)
 
   routing LeadRoutingDecision[]
   quotes  Quote[]
@@ -522,6 +528,7 @@ model Lead {
 
   @@unique([id, companyId])
   // Lead inbox: by city + status, newest first
+  @@unique([id, companyId, cityId])
   @@index([companyId, cityId, status, createdAt(sort: Desc)])
   // "My leads" and SLA sweeps
   @@index([assigneeId, status, slaDueAt])
@@ -554,10 +561,10 @@ model LeadRoutingDecision {
   createdAt   DateTime @default(now()) @db.Timestamptz(3)
 
   company  Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  city     City    @relation(fields: [cityId], references: [id], onDelete: Restrict)
-  lead     Lead    @relation(fields: [leadId], references: [id], onDelete: Cascade)
-  assignee User?   @relation("RoutingTarget", fields: [assigneeId], references: [id], onDelete: SetNull)
-  actor    User?   @relation("RoutingActor", fields: [actorId], references: [id], onDelete: SetNull)
+  city     City    @relation(fields: [cityId, companyId], references: [id, companyId], onDelete: Restrict)
+  lead     Lead    @relation(fields: [leadId, companyId, cityId], references: [id, companyId, cityId], onDelete: Cascade)
+  assignee User?   @relation("RoutingTarget", fields: [assigneeId, companyId], references: [id, companyId], onDelete: SetNull)
+  actor    User?   @relation("RoutingActor", fields: [actorId, companyId], references: [id, companyId], onDelete: SetNull)
 
   @@index([leadId, createdAt])
   @@index([companyId, cityId, createdAt])
@@ -588,12 +595,13 @@ model Quote {
   deletedAt     DateTime?   @db.Timestamptz(3)
 
   company  Company  @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  city     City     @relation(fields: [cityId], references: [id], onDelete: Restrict)
-  lead     Lead?    @relation(fields: [leadId], references: [id], onDelete: SetNull)
-  customer Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  city     City     @relation(fields: [cityId, companyId], references: [id, companyId], onDelete: Restrict)
+  lead     Lead?    @relation(fields: [leadId, companyId, cityId], references: [id, companyId, cityId], onDelete: SetNull)
+  customer Customer @relation(fields: [customerId, companyId], references: [id, companyId], onDelete: Restrict)
 
   booking Booking?
 
+  @@unique([id, companyId])
   @@index([companyId, cityId, status])
   @@index([leadId])
   @@index([customerId])
@@ -618,13 +626,15 @@ model Booking {
   deletedAt  DateTime?     @db.Timestamptz(3)
 
   company  Company  @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  city     City     @relation(fields: [cityId], references: [id], onDelete: Restrict)
-  quote    Quote?   @relation(fields: [quoteId], references: [id], onDelete: SetNull)
-  customer Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
-  address  Address  @relation(fields: [addressId], references: [id], onDelete: Restrict)
+  city     City     @relation(fields: [cityId, companyId], references: [id, companyId], onDelete: Restrict)
+  quote    Quote?   @relation(fields: [quoteId, companyId], references: [id, companyId], onDelete: SetNull)
+  customer Customer @relation(fields: [customerId, companyId], references: [id, companyId], onDelete: Restrict)
+  address  Address  @relation(fields: [addressId, companyId], references: [id, companyId], onDelete: Restrict)
 
   job Job?
 
+  @@unique([id, companyId])
+  @@unique([quoteId, companyId])
   @@index([companyId, cityId, startsAt])
   @@index([customerId])
   @@map("bookings")
@@ -658,11 +668,11 @@ model Job {
   deletedAt           DateTime? @db.Timestamptz(3)
 
   company  Company  @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  city     City     @relation(fields: [cityId], references: [id], onDelete: Restrict)
-  service  Service  @relation(fields: [serviceId], references: [id], onDelete: Restrict)
-  customer Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
-  address  Address  @relation(fields: [addressId], references: [id], onDelete: Restrict)
-  booking  Booking? @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+  city     City     @relation(fields: [cityId, companyId], references: [id, companyId], onDelete: Restrict)
+  service  Service  @relation(fields: [serviceId, companyId], references: [id, companyId], onDelete: Restrict)
+  customer Customer @relation(fields: [customerId, companyId], references: [id, companyId], onDelete: Restrict)
+  address  Address  @relation(fields: [addressId, companyId, cityId], references: [id, companyId, cityId], onDelete: Restrict)
+  booking  Booking? @relation(fields: [bookingId, companyId], references: [id, companyId], onDelete: SetNull)
 
   assignments JobAssignment[]
   checklist   ChecklistItem[]
@@ -671,6 +681,8 @@ model Job {
   @@unique([id, companyId])
   @@unique([companyId, reference])
   // Kanban / calendar by city
+  @@unique([id, companyId, cityId])
+  @@unique([bookingId, companyId])
   @@index([companyId, cityId, status, scheduledStart])
   @@index([companyId, scheduledStart])
   @@index([customerId])
@@ -691,9 +703,9 @@ model JobAssignment {
   createdAt   DateTime @default(now()) @db.Timestamptz(3)
 
   company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  city    City    @relation(fields: [cityId], references: [id], onDelete: Restrict)
-  job     Job     @relation(fields: [jobId], references: [id], onDelete: Cascade)
-  user    User    @relation(fields: [userId], references: [id], onDelete: Restrict)
+  city    City    @relation(fields: [cityId, companyId], references: [id, companyId], onDelete: Restrict)
+  job     Job     @relation(fields: [jobId, companyId, cityId], references: [id, companyId, cityId], onDelete: Cascade)
+  user    User    @relation(fields: [userId, companyId], references: [id, companyId], onDelete: Restrict)
 
   @@unique([jobId, userId])
   // Jobs by staff (join to jobs.scheduledStart for the date window)
@@ -714,8 +726,8 @@ model ChecklistItem {
   doneById  String?   @db.Uuid
 
   company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  city    City    @relation(fields: [cityId], references: [id], onDelete: Restrict)
-  job     Job     @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  city    City    @relation(fields: [cityId, companyId], references: [id, companyId], onDelete: Restrict)
+  job     Job     @relation(fields: [jobId, companyId, cityId], references: [id, companyId, cityId], onDelete: Cascade)
 
   @@index([jobId, sort])
   @@map("checklist_items")
@@ -750,15 +762,16 @@ model Invoice {
   deletedAt      DateTime?     @db.Timestamptz(3)
 
   company  Company  @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  city     City     @relation(fields: [cityId], references: [id], onDelete: Restrict)
-  job      Job?     @relation(fields: [jobId], references: [id], onDelete: SetNull)
-  customer Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  city     City     @relation(fields: [cityId, companyId], references: [id, companyId], onDelete: Restrict)
+  job      Job?     @relation(fields: [jobId, companyId, cityId], references: [id, companyId, cityId], onDelete: SetNull)
+  customer Customer @relation(fields: [customerId, companyId], references: [id, companyId], onDelete: Restrict)
 
   lines    InvoiceLine[]
   payments Payment[]
 
   @@unique([companyId, number])
   // Invoices by status (ageing / outstanding)
+  @@unique([id, companyId, cityId])
   @@index([companyId, status, dueAt])
   @@index([companyId, cityId, status])
   @@index([jobId])
@@ -779,8 +792,8 @@ model InvoiceLine {
   sort           Int    @default(0)
 
   company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  city    City    @relation(fields: [cityId], references: [id], onDelete: Restrict)
-  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  city    City    @relation(fields: [cityId, companyId], references: [id, companyId], onDelete: Restrict)
+  invoice Invoice @relation(fields: [invoiceId, companyId, cityId], references: [id, companyId, cityId], onDelete: Cascade)
 
   @@index([invoiceId, sort])
   @@map("invoice_lines")
@@ -804,8 +817,8 @@ model Payment {
   updatedAt       DateTime      @updatedAt @db.Timestamptz(3)
 
   company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  city    City    @relation(fields: [cityId], references: [id], onDelete: Restrict)
-  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  city    City    @relation(fields: [cityId, companyId], references: [id, companyId], onDelete: Restrict)
+  invoice Invoice @relation(fields: [invoiceId, companyId, cityId], references: [id, companyId, cityId], onDelete: Restrict)
 
   @@unique([companyId, providerRef])
   @@index([invoiceId, status])
@@ -832,7 +845,7 @@ model CommissionRule {
   createdAt     DateTime       @default(now()) @db.Timestamptz(3)
 
   company Company  @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  service Service? @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+  service Service? @relation(fields: [serviceId, companyId], references: [id, companyId], onDelete: Restrict)
 
   @@index([companyId, serviceId, role, effectiveFrom(sort: Desc)])
   @@map("commission_rules")
@@ -858,10 +871,11 @@ model RefreshToken {
   createdAt    DateTime  @default(now()) @db.Timestamptz(3)
 
   company    Company        @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  user       User           @relation(fields: [userId], references: [id], onDelete: Cascade)
-  replacedBy RefreshToken?  @relation("RefreshRotation", fields: [replacedById], references: [id], onDelete: SetNull)
+  user       User           @relation(fields: [userId, companyId], references: [id, companyId], onDelete: Cascade)
+  replacedBy RefreshToken?  @relation("RefreshRotation", fields: [replacedById, companyId], references: [id, companyId], onDelete: SetNull)
   replaced   RefreshToken[] @relation("RefreshRotation")
 
+  @@unique([id, companyId])
   @@index([userId])
   @@index([familyId])
   @@index([expiresAt])
@@ -881,9 +895,9 @@ model LeadEvent {
   actorId   String?       @db.Uuid
 
   company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  city    City    @relation(fields: [cityId], references: [id], onDelete: Restrict)
-  lead    Lead    @relation(fields: [leadId], references: [id], onDelete: Cascade)
-  actor   User?   @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  city    City    @relation(fields: [cityId, companyId], references: [id, companyId], onDelete: Restrict)
+  lead    Lead    @relation(fields: [leadId, companyId, cityId], references: [id, companyId, cityId], onDelete: Cascade)
+  actor   User?   @relation(fields: [actorId, companyId], references: [id, companyId], onDelete: SetNull)
 
   @@index([leadId, at])
   @@map("lead_events")
@@ -900,9 +914,9 @@ model CustomerNote {
   createdAt  DateTime @default(now()) @db.Timestamptz(3)
 
   company  Company  @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  city     City     @relation(fields: [cityId], references: [id], onDelete: Restrict)
-  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
-  author   User?    @relation(fields: [authorId], references: [id], onDelete: SetNull)
+  city     City     @relation(fields: [cityId, companyId], references: [id, companyId], onDelete: Restrict)
+  customer Customer @relation(fields: [customerId, companyId, cityId], references: [id, companyId, cityId], onDelete: Cascade)
+  author   User?    @relation(fields: [authorId, companyId], references: [id, companyId], onDelete: SetNull)
 
   @@index([customerId, createdAt(sort: Desc)])
   @@map("customer_notes")
@@ -926,8 +940,8 @@ model AuditLog {
   createdAt DateTime    @default(now()) @db.Timestamptz(3)
 
   company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  city    City?   @relation(fields: [cityId], references: [id], onDelete: SetNull)
-  actor   User?   @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  city    City?   @relation(fields: [cityId, companyId], references: [id, companyId], onDelete: SetNull)
+  actor   User?   @relation(fields: [actorId, companyId], references: [id, companyId], onDelete: SetNull)
 
   @@index([companyId, entity, entityId, createdAt(sort: Desc)])
   @@index([companyId, createdAt(sort: Desc)])
