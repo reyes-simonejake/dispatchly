@@ -1,5 +1,10 @@
 # Dispatchly: design direction
 
+> **Round 2 overrides (user decision, 2026-12-07).** Where this document conflicts, these win:
+> - **Accent is lime `#C8F031`** (dark `#D4F55C`), not orange. Lime is a fill only, always with ink `#111` text or icons on it; never text on a light surface. Emphasis text is ink plus a lime dot or chip.
+> - **Frosted glass is in** (CRM reference): a cool blue-grey canvas wash, white glass cards and chrome, smoked ink glass for the Invoices list panel. Tokens and fallbacks live in `apps/web/src/index.css`.
+> - The three-colour rule still holds: ink, paper/glass, lime.
+
 Source: the 8 reference shots in `roles/frontend/inspo/`. This turns them into rules. **Take the qualities, never copy a shot.** One reference uses a real company's brand (the invoices shot); nothing of its branding may appear in Dispatchly.
 
 ## What the references have in common (why they feel premium)

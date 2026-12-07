@@ -1,6 +1,6 @@
 import { createSeed, type MockDb } from "./fixtures";
 
-const STORAGE_KEY = "dispatchly.mock-db.v2";
+const STORAGE_KEY = "dispatchly.mock-db.v4-php";
 
 function today(): string {
   return new Date().toISOString().slice(0, 10);

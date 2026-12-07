@@ -10,7 +10,7 @@ function subscribe(listener: () => void) {
     timer = setInterval(() => {
       now = Date.now();
       listeners.forEach((l) => l());
-    }, 30_000);
+    }, 15_000);
   }
   return () => {
     listeners.delete(listener);
@@ -21,7 +21,7 @@ function subscribe(listener: () => void) {
   };
 }
 
-/** A shared clock that ticks every 30 s; keeps render pure and countdowns live. */
+/** A shared clock that ticks every 15 s; keeps render pure and countdowns live. */
 export function useNow(): number {
   return useSyncExternalStore(subscribe, () => now);
 }

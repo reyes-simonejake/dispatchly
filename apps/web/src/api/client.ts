@@ -57,11 +57,11 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
   try {
     response = await fetch(`${BASE_URL}${path}`, { ...init, headers });
   } catch {
-    throw new ApiError(0, "Could not reach the server. Check your connection and try again.");
+    throw new ApiError(0, "We couldn’t connect. Check your internet connection and try again.");
   }
 
   if (!response.ok) {
-    let message = `Request failed with status ${response.status}.`;
+    let message = response.status >= 500 ? "Something went wrong on our side." : "That didn’t work.";
     try {
       const body = (await response.json()) as { title?: unknown };
       if (typeof body.title === "string") message = body.title;

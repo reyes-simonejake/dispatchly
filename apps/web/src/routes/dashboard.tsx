@@ -1,39 +1,330 @@
 import { useQuery } from "@tanstack/react-query";
-import { AlertCircle, CheckCircle2, LayoutDashboard } from "lucide-react";
-import type { ReactNode } from "react";
+import { ArrowDownRight, ArrowUpRight, Banknote, BriefcaseBusiness, CalendarCheck2, Inbox, LayoutDashboard, Timer } from "lucide-react";
+import type { ComponentType, ReactNode } from "react";
+import { Link, useSearchParams } from "react-router";
 import { queries } from "@/api/queries";
-import type { DashboardSummary } from "@/api/types";
-import { EmptyState, LoadingState, QueryView } from "@/components/states/states";
-import { formatMoneyKpi } from "@/lib/format";
-import { useSession } from "@/lib/session";
-import { useNow } from "@/lib/use-now";
+import type { DashboardSummary, Lead, PeriodValue } from "@/api/types";
+import { Card } from "@/components/dashboard/card";
+import { RANGE_OPTIONS, useDashboardRange } from "@/components/dashboard/range";
+import { RevenueChartCard } from "@/components/dashboard/revenue-chart";
+import { AnimatedNumber } from "@/components/common/animated-number";
+import { InfoTip } from "@/components/common/info-tip";
+import { LiveIndicator } from "@/components/common/live-indicator";
+import { PersonAvatar } from "@/components/common/person-avatar";
+import { SwitchPanel } from "@/components/common/switch-panel";
+import { SegmentTabs } from "@/components/data-table/toolbar";
 import { LinkButton } from "@/components/link-button";
+import { PageHeader } from "@/components/page-header";
+import { EmptyState, QueryView } from "@/components/states/states";
+import { Status } from "@/components/status";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { formatMoneyWhole, formatPercent } from "@/lib/format";
+import { type Lookups, useLookups } from "@/lib/lookups";
+import { useScope, useSession } from "@/lib/session";
+import { useNow } from "@/lib/use-now";
+import { cn } from "@/lib/utils";
+import { LeadSourcesTable, NeedsAttentionTable } from "./needs-attention";
 import { RouteGate } from "./route-gate";
 
-/** Big, light number; the unit is small and muted (DESIGN-DIRECTION §4). */
-function Kpi({ label, value, unit, unitBefore, note }: { label: string; value: string; unit?: string; unitBefore?: boolean; note?: ReactNode }) {
-  const u = unit ? <span className="text-[0.6em] text-muted-foreground">{unit}</span> : null;
+const TARGET_MIN = 15;
+
+/** "₱" small and muted, then the figure: the reference's money style. Counts up on change. */
+function BigMoney({ minor, className }: { minor: number; className?: string }) {
   return (
-    <div className="surface-card flex flex-col gap-3 p-5 sm:p-6">
-      <dt className="text-sm text-muted-foreground">{label}</dt>
-      <dd className="text-kpi font-normal tracking-tight tabular-nums">
-        {unitBefore ? u : null}
-        {value}
-        {unitBefore ? null : u ? <> {u}</> : null}
+    <AnimatedNumber
+      value={minor}
+      className={className}
+      format={(n) => {
+        const text = formatMoneyWhole(Math.round(n));
+        return (
+          <>
+            <span className="mr-0.5 align-[0.3em] text-[0.55em] opacity-60">{text.slice(0, 1)}</span>
+            {text.slice(1)}
+          </>
+        );
+      }}
+      label={formatMoneyWhole(minor)}
+    />
+  );
+}
+
+/**
+ * Change vs the previous period, said as better or worse, not just up or down:
+ * a revenue drop and a reply-time rise are both "worse". Better = ink on grey,
+ * worse = accent text on accent wash; arrow + words, never colour alone.
+ */
+function Delta({ value, lowerIsBetter = false, previousLabel }: { value: PeriodValue | { current: number | null; previous: number | null }; lowerIsBetter?: boolean; previousLabel: string }) {
+  const { current, previous } = value;
+  if (current === null || previous === null || previous === 0) return <span className="text-xs text-muted-foreground">No earlier numbers to compare yet</span>;
+  const change = (current - previous) / Math.abs(previous);
+  if (Math.abs(change) < 0.005) return <span className="text-xs text-muted-foreground">Same as {previousLabel}</span>;
+  const up = change > 0;
+  const better = lowerIsBetter ? !up : up;
+  const Icon = up ? ArrowUpRight : ArrowDownRight;
+  return (
+    <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+      <span
+        className={cn(
+          "inline-flex h-6 shrink-0 items-center gap-1 rounded-full pr-2.5 pl-1.5 font-medium nums [&_svg]:size-3.5",
+          better ? "bg-secondary text-foreground" : "bg-accent-soft text-foreground",
+        )}
+      >
+        <Icon aria-hidden />
+        <span className="sr-only">{up ? "Up" : "Down"} </span>
+        {formatPercent(Math.abs(change))} {better ? "better" : "worse"}
+      </span>
+      <span className="text-muted-foreground">than {previousLabel}</span>
+    </span>
+  );
+}
+
+/** Label (+ ⓘ) → number → one line of context → change. No empty band between them. */
+/**
+ * A KPI tile is also the way into the list behind it: the whole tile is one link
+ * (a stretched ::after), the ⓘ sits above it, and the tile lifts slightly on hover/focus (no arrow).
+ */
+function KpiTile({ label, info, icon: Icon, value, context, delta, highlight = false, to, linkLabel }: { label: string; info: ReactNode; icon: ComponentType<{ className?: string }>; value: ReactNode; context: ReactNode; delta: ReactNode; highlight?: boolean; to: string; linkLabel: string }) {
+  return (
+    <div className="group/kpi @container surface-card relative flex min-w-0 flex-col justify-between gap-4 p-5 transition-[translate,box-shadow] duration-(--duration-base) ease-(--ease-out-soft) has-[a:hover]:-translate-y-0.5 has-[a:focus-visible]:ring-3 has-[a:focus-visible]:ring-ring/50 motion-reduce:transition-none motion-reduce:has-[a:hover]:translate-y-0">
+      <Link to={to} className="absolute inset-0 z-0 rounded-[inherit] outline-none" aria-label={`${label}: ${linkLabel}`} />
+      <div className="pointer-events-none flex items-center gap-2.5 [&_button]:pointer-events-auto [&_button]:relative [&_button]:z-10">
+        <span aria-hidden className={cn("hidden size-8 shrink-0 place-items-center rounded-full @[12rem]:grid [&_svg]:block [&_svg]:size-4", highlight ? "bg-primary text-primary-foreground" : "bg-muted")}>
+          <Icon />
+        </span>
+        <dt className="min-w-0 flex-1 truncate text-sm text-muted-foreground">{label}</dt>
+        <InfoTip label={label}>{info}</InfoTip>
+      </div>
+      <dd className="pointer-events-none grid gap-2">
+        <span className="text-[2rem] leading-none tracking-[-0.02em] whitespace-nowrap">{value}</span>
+        <span className="truncate text-xs text-muted-foreground">{context}</span>
+        <span className="mt-1.5">{delta}</span>
       </dd>
-      {note ? <dd className="text-xs">{note}</dd> : null}
     </div>
   );
 }
 
-function splitMoney(minor: number): { symbol: string; amount: string } {
-  const formatted = formatMoneyKpi(minor);
-  const match = /^([^\d-]*)(.*)$/.exec(formatted);
-  return { symbol: match?.[1] ?? "", amount: match?.[2] ?? formatted };
+/** The lead inbox at a glance: how many wait, how many are late, which city, one action. */
+function OpenLeadsCard({ summary, lk }: { summary: DashboardSummary; lk: Lookups }) {
+  const scope = useScope();
+  const now = useNow();
+  const leads = useQuery(queries.leads(scope));
+  const open = (leads.data ?? []).filter((l: Lead) => l.status === "NEW" || l.status === "ASSIGNED");
+  const late = summary.leadsBreachingSla;
+  const cities = lk.cities
+    .map((c) => {
+      const mine = open.filter((l) => l.cityId === c.id);
+      return { id: c.id, name: c.name, open: mine.length, late: mine.filter((l) => Date.parse(l.slaDueAt) < now).length };
+    })
+    .filter((c) => c.open > 0)
+    .sort((a, b) => b.late - a.late || b.open - a.open);
+  return (
+    <Card
+      labelledBy="open-leads"
+      className="h-full"
+      title="People waiting for a reply"
+      info={`People who asked about a cleaning and haven’t heard back yet. Try to reply within ${TARGET_MIN} minutes: the faster you reply, the more of them book.`}
+    >
+      <div className="grid gap-2">
+        <p className="flex items-baseline gap-2">
+          <AnimatedNumber value={summary.openLeads} format={(n) => String(Math.round(n))} className="text-[2.75rem] leading-none tracking-[-0.02em]" />
+          <span className="text-sm text-muted-foreground">{summary.openLeads === 1 ? "person" : "people"} waiting</span>
+        </p>
+        {late > 0 ? (
+          <Status tone="actNow" label={`${late} waited more than ${TARGET_MIN} min`} className="justify-self-start" />
+        ) : (
+          <Status tone="done" label={`Everyone heard back within ${TARGET_MIN} min`} />
+        )}
+      </div>
+      <Button asChild variant="ink" className="justify-self-start">
+        <Link to={late > 0 ? "/leads?seg=overdue" : "/leads"}>
+          <Inbox aria-hidden />
+          {late > 0 ? `Reply to the ${late} waiting longest` : "See all inquiries"}
+        </Link>
+      </Button>
+      <div className="grid gap-2">
+        <p className="text-xs text-muted-foreground">In each city</p>
+        {leads.isPending ? (
+          <Skeleton className="h-28 rounded-xl" />
+        ) : cities.length === 0 ? (
+          <p className="rounded-xl bg-muted p-3 text-sm text-muted-foreground">Nobody is waiting in any city.</p>
+        ) : (
+          <ul className="grid gap-1">
+            {cities.slice(0, 5).map((c) => (
+              <li key={c.id}>
+                <Link
+                  to={`/leads?q=${encodeURIComponent(c.name)}`}
+                  className="flex h-10 items-center gap-3 rounded-lg px-3 text-sm outline-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
+                >
+                  <span className="min-w-0 flex-1 truncate">{c.name}</span>
+                  <span className="text-muted-foreground nums">{c.open} waiting</span>
+                  <span className={cn("inline-flex w-16 items-center justify-end gap-1.5 nums", c.late ? "font-medium" : "text-muted-foreground")}>
+                    {c.late ? <span aria-hidden className="dot-accent size-2 rounded-full" /> : null}
+                    {c.late ? `${c.late} late` : "on time"}
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </Card>
+  );
 }
 
-const isEmpty = (s: DashboardSummary) =>
-  s.revenueMinor === 0 && s.jobsCompleted === 0 && s.openLeads === 0 && s.medianFirstResponseMinutes === null;
+function CrewCard({ summary, lk }: { summary: DashboardSummary; lk: Lookups }) {
+  const rows = summary.crewUtilisation
+    .map((c) => ({ ...c, name: lk.person(c.personId) ?? "Unknown", ratio: c.availableHours ? c.bookedHours / c.availableHours : 0 }))
+    .sort((a, b) => b.ratio - a.ratio)
+    .slice(0, 6);
+  return (
+    <Card
+      labelledBy="crew"
+      title="How busy your team is this week"
+      info="Hours of cleaning booked for each person this week, out of the hours they work. Over 100% means too much work: move a job to someone else."
+      description="Busiest first."
+      className="h-full"
+      action={
+        <Button asChild variant="outline" size="sm" className="shrink-0">
+          <Link to="/staff">See your team</Link>
+        </Button>
+      }
+    >
+      {rows.length === 0 ? (
+        <p className="text-sm text-muted-foreground">No team members in this city yet.</p>
+      ) : (
+        <ul className="crew-list grid gap-x-8 gap-y-4">
+          {rows.map((r) => (
+            <li key={r.personId} className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5">
+              <PersonAvatar name={r.name} size="md" className="row-span-2" />
+              <span className="min-w-0 truncate text-sm">
+                {r.name} <span className="text-muted-foreground nums">· {r.bookedHours} of {r.availableHours} h booked</span>
+              </span>
+              {r.ratio > 1 ? (
+                <span className="inline-flex h-5 items-center rounded-full bg-primary px-2 text-xs font-medium text-primary-foreground nums">Too busy · {formatPercent(r.ratio)}</span>
+              ) : (
+                <span className="text-xs text-muted-foreground nums">{formatPercent(r.ratio)}</span>
+              )}
+              <span role="img" aria-label={`${r.bookedHours} of ${r.availableHours} hours booked`} className="col-span-2 h-1.5 overflow-hidden rounded-full bg-muted">
+                <span className="block h-full origin-left rounded-full bg-foreground transition-transform duration-500 ease-(--ease-out-soft)" style={{ transform: `scaleX(${Math.min(1, r.ratio)})` }} />
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  );
+}
+
+function BottomCard({ summary }: { summary: DashboardSummary }) {
+  const [params, setParams] = useSearchParams();
+  const tab = params.get("table") === "sources" ? "sources" : "attention";
+  const setTab = (v: "attention" | "sources") => setParams((p) => (v === "attention" ? p.delete("table") : p.set("table", v), p), { replace: true });
+  return (
+    <Card
+      labelledBy="bottom-card"
+      title={tab === "attention" ? "Needs you now" : "Where customers found us"}
+      info={tab === "attention" ? "Your to-do list: people still waiting for a reply, inquiries nobody is looking after yet, and customers who are late paying." : "How people found you: each ad or other way in, how many asked, how many booked, and what the ads cost. The less you pay per booking, the better."}
+      description={tab === "attention" ? "Most urgent at the top. Click one to deal with it." : `${summary.periodLabel[0]?.toUpperCase()}${summary.periodLabel.slice(1)}. The less an ad costs per booking, the better.`}
+      className="h-full"
+      action={
+        <SegmentTabs
+          label="Show list"
+          value={tab}
+          onChange={(v) => setTab(v as "attention" | "sources")}
+          segments={[
+            { value: "attention", label: "Needs you now" },
+            { value: "sources", label: "Where they found us" },
+          ]}
+        />
+      }
+    >
+      <SwitchPanel value={tab} order={["attention", "sources"]}>
+        {tab === "attention" ? <NeedsAttentionTable /> : <LeadSourcesTable rows={summary.leadSources} />}
+      </SwitchPanel>
+    </Card>
+  );
+}
+
+/**
+ * Bento on CSS grid areas, so rows align and nothing is left ragged:
+ *   >= 1440   leads | KPIs (2x2) | chart     then  crew | needs attention (2 cols)
+ *   1024-1439 KPIs (4 across) / leads | chart / needs attention / crew (2-col list)
+ *   < 1024    one column, most urgent first
+ */
+function Bento({ summary, updating = false }: { summary: DashboardSummary; updating?: boolean }) {
+  const lk = useLookups();
+  const prev = summary.previousPeriodLabel;
+  const period = summary.periodLabel.toLowerCase();
+  const m = summary.medianFirstResponseMinutes;
+  return (
+    <div aria-busy={updating} className={cn("bento grid gap-4 transition-opacity duration-(--duration-base)", updating && "opacity-60")}>
+      <div className="min-w-0 [grid-area:leads]">
+        <OpenLeadsCard summary={summary} lk={lk} />
+      </div>
+      <div className="@container min-w-0 [grid-area:kpi]">
+      <dl className="grid h-full grid-cols-1 gap-4 @sm:grid-cols-2 @[50rem]:grid-cols-4">
+        <KpiTile
+          highlight
+          label="Money earned"
+          icon={Banknote}
+          info={`What all finished jobs were worth in the ${period}, paid or not. Higher is better. The chip compares it with ${prev}.`}
+          value={<BigMoney minor={summary.revenueMinor.current} />}
+          context="From finished jobs"
+          to="/jobs?seg=done"
+          linkLabel="see the finished jobs"
+          delta={<Delta value={summary.revenueMinor} previousLabel={prev} />}
+        />
+        <KpiTile
+          label="Jobs finished"
+          icon={BriefcaseBusiness}
+          info={`How many cleanings your team finished in the ${period}. Higher is better. The chip compares it with ${prev}.`}
+          value={<AnimatedNumber value={summary.jobsCompleted.current} format={(n) => String(Math.round(n))} />}
+          context={`In the ${period}`}
+          to="/jobs?seg=done"
+          linkLabel="see the finished jobs"
+          delta={<Delta value={summary.jobsCompleted} previousLabel={prev} />}
+        />
+        <KpiTile
+          label="People who booked"
+          icon={CalendarCheck2}
+          info={`Out of everyone who asked about a cleaning, how many went on to book. Higher is better. The chip compares it with ${prev}.`}
+          value={<AnimatedNumber value={summary.leadToBooking.current * 100} format={(n) => `${Math.round(n)}%`} />}
+          context="Asked, then booked a job"
+          to="/leads?seg=closed"
+          linkLabel="see inquiries that were answered"
+          delta={<Delta value={summary.leadToBooking} previousLabel={prev} />}
+        />
+        <KpiTile
+          label="Typical first reply"
+          icon={Timer}
+          info={`How long a new customer usually waits for your first reply. Aim for under ${TARGET_MIN} minutes; shorter is better. The chip compares it with ${prev}.`}
+          value={
+            m.current === null ? (
+              <span className="text-muted-foreground">No replies yet</span>
+            ) : (
+              <AnimatedNumber value={m.current} format={(n) => <>{Math.round(n)}<span className="ml-1 text-[0.5em] text-muted-foreground">min</span></>} label={`${m.current} minutes`} />
+            )
+          }
+          context={m.current !== null && m.current > TARGET_MIN ? `Slower than the ${TARGET_MIN} min goal` : `Goal: under ${TARGET_MIN} min`}
+          to="/leads?seg=overdue"
+          linkLabel="see people waiting too long"
+          delta={<Delta lowerIsBetter value={m} previousLabel={prev} />}
+        />
+      </dl>
+      </div>
+      <div className="min-w-0 [grid-area:chart]">
+        <RevenueChartCard summary={summary} lk={lk} />
+      </div>
+      <div className="min-w-0 [grid-area:table]">
+        <BottomCard summary={summary} />
+      </div>
+      <div className="min-w-0 [grid-area:crew]">
+        <CrewCard summary={summary} lk={lk} />
+      </div>
+    </div>
+  );
+}
 
 function greeting(hour: number) {
   if (hour < 12) return "Good morning";
@@ -41,85 +332,68 @@ function greeting(hour: number) {
   return "Good evening";
 }
 
+const isEmpty = (s: DashboardSummary) => s.revenueMinor.current === 0 && s.jobsCompleted.current === 0 && s.openLeads === 0 && s.medianFirstResponseMinutes.current === null;
+
+function DashboardSkeleton() {
+  const block = "rounded-(--radius-card-size) bg-(--glass-bg-strong)";
+  return (
+    <div role="status" className="bento grid gap-4">
+      <span className="sr-only">Loading dashboard</span>
+      <Skeleton className={cn(block, "h-96 [grid-area:leads]")} />
+      <div className="grid grid-cols-2 gap-4 [grid-area:kpi] lg:grid-cols-4 min-[1440px]:grid-cols-2">
+        {Array.from({ length: 4 }, (_, i) => (
+          <Skeleton key={i} className={cn(block, "h-44")} />
+        ))}
+      </div>
+      <Skeleton className={cn(block, "h-96 [grid-area:chart]")} />
+      <Skeleton className={cn(block, "h-96 [grid-area:table]")} />
+      <Skeleton className={cn(block, "h-72 [grid-area:crew]")} />
+    </div>
+  );
+}
+
 function DashboardScreen() {
   const { persona } = useSession();
+  const scope = useScope();
   const now = useNow();
-  const query = useQuery(queries.dashboard(persona.id));
-  const reference = useQuery(queries.reference(persona.id));
-  const scope = persona.cityId === null ? "All cities" : (reference.data?.cities.find((c) => c.id === persona.cityId)?.name ?? "Your city");
+  const lk = useLookups();
+  const [range, setRange] = useDashboardRange();
+  const query = useQuery(queries.dashboard(scope, range));
   const firstName = persona.name.split(" ")[0];
-
+  const where = scope.cityId ? lk.city(scope.cityId) : "all cities";
   return (
     <>
-      <header className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-h1 font-medium tracking-tight">
-            {greeting(new Date(now).getHours())}, {firstName}
-          </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {query.data
-              ? query.data.leadsBreachingSla > 0
-                ? `${query.data.leadsBreachingSla} ${query.data.leadsBreachingSla === 1 ? "lead is" : "leads are"} waiting past the first-reply time.`
-                : "Every open lead is inside its first-reply time."
-              : "Loading the latest figures."}
-          </p>
-        </div>
-        {/* Filters arrive in Phase 5; these pills show the current scope. */}
-        <div className="flex gap-2" aria-label="Current view">
-          <span className="inline-flex h-10 items-center rounded-full bg-card px-4 text-sm">{scope}</span>
-          <span className="inline-flex h-10 items-center rounded-full bg-card px-4 text-sm">{query.data?.periodLabel ?? "Last 30 days"}</span>
-        </div>
-      </header>
+      <PageHeader
+        title={`${greeting(new Date(now).getHours())}, ${firstName}`}
+        description={
+          query.data
+            ? query.data.leadsBreachingSla > 0
+              ? `${query.data.leadsBreachingSla} ${query.data.leadsBreachingSla === 1 ? "person has" : "people have"} waited more than ${TARGET_MIN} minutes for a reply in ${where}. Start there.`
+              : `Everyone in ${where} has heard back within ${TARGET_MIN} minutes. Numbers below are for the ${query.data.periodLabel}.`
+            : `How things are going in ${where}.`
+        }
+        actions={
+          <>
+            <LiveIndicator className="xl:hidden" />
+            <SegmentTabs label="Show numbers for" value={range} onChange={(v) => setRange(v as typeof range)} segments={RANGE_OPTIONS} />
+          </>
+        }
+      />
       <QueryView
         query={query}
-        what="the dashboard"
+        what="your dashboard"
         isEmpty={isEmpty}
-        loading={<LoadingState rows={2} label="Loading dashboard" />}
+        loading={<DashboardSkeleton />}
         empty={
           <EmptyState
             icon={LayoutDashboard}
-            title="Nothing to report yet"
-            description="Figures appear here once leads come in and jobs are completed in this period."
-            action={<LinkButton to="/leads">Open the lead inbox</LinkButton>}
+            title="Nothing to show yet"
+            description="Numbers show up here once customers start asking and jobs get done."
+            action={<LinkButton to="/leads">Go to inquiries</LinkButton>}
           />
         }
       >
-        {(s) => {
-          const revenue = splitMoney(s.revenueMinor);
-          return (
-            <section aria-label="Summary" className="flex flex-col gap-4">
-              <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                <Kpi label="Revenue" unit={revenue.symbol} unitBefore value={revenue.amount} note={<span className="text-muted-foreground">Completed and paid jobs</span>} />
-                <Kpi label="Jobs completed" value={String(s.jobsCompleted)} unit="jobs" />
-                <Kpi
-                  label="Open leads"
-                  value={String(s.openLeads)}
-                  note={
-                    s.leadsBreachingSla > 0 ? (
-                      <span className="inline-flex h-6 items-center gap-1 rounded-full bg-primary px-2.5 font-medium text-primary-foreground">
-                        <AlertCircle className="size-3.5" aria-hidden />
-                        {s.leadsBreachingSla} past first-reply time
-                      </span>
-                    ) : (
-                      <span className="inline-flex h-6 items-center gap-1 rounded-full bg-secondary px-2.5 font-medium text-muted-foreground">
-                        <CheckCircle2 className="size-3.5" aria-hidden />
-                        All within first-reply time
-                      </span>
-                    )
-                  }
-                />
-                {s.medianFirstResponseMinutes === null ? (
-                  <Kpi label="Median first reply" value="No replies yet" />
-                ) : (
-                  <Kpi label="Median first reply" value={String(s.medianFirstResponseMinutes)} unit="min" />
-                )}
-              </dl>
-              <p className="text-sm text-muted-foreground">
-                Charts by city, service and campaign, and the needs-attention list, arrive with the Phase 5 dashboards.
-              </p>
-            </section>
-          );
-        }}
+        {(s) => <Bento summary={s} updating={query.isPlaceholderData} />}
       </QueryView>
     </>
   );

@@ -36,6 +36,8 @@ export interface Persona {
 export interface Lead {
   id: string;
   customerName: string;
+  phone: string;
+  email: string | null;
   cityId: string;
   serviceId: string;
   status: LeadStatus;
@@ -43,6 +45,21 @@ export interface Lead {
   assigneeId: string | null;
   createdAt: IsoDateTime;
   slaDueAt: IsoDateTime;
+  firstReplyAt: IsoDateTime | null;
+  /** Things that happened to this inquiry, oldest first. Older records may not have any. */
+  events?: LeadEvent[];
+}
+
+export type LeadEventKind = "ASSIGNED" | "REPLIED" | "STATUS" | "NOTE";
+
+export interface LeadEvent {
+  id: string;
+  kind: LeadEventKind;
+  at: IsoDateTime;
+  /** Plain-language line shown in the timeline, e.g. "Sent a message: …". */
+  text: string;
+  /** Who did it; null for the system. */
+  by: string | null;
 }
 
 export interface Customer {
@@ -52,7 +69,20 @@ export interface Customer {
   phone: string;
   cityId: string;
   jobsCount: number;
+  lifetimeValueMinor: Money;
+  lastJobAt: IsoDateTime | null;
   createdAt: IsoDateTime;
+  /** Short labels the team adds, e.g. "Has a dog". */
+  tags?: string[];
+  notes?: CustomerNote[];
+}
+
+export interface CustomerNote {
+  id: string;
+  body: string;
+  at: IsoDateTime;
+  /** Display name of whoever wrote it. */
+  by: string;
 }
 
 export interface Job {
@@ -81,6 +111,11 @@ export interface Invoice {
   totalMinor: Money;
   issuedAt: IsoDateTime;
   dueAt: IsoDateTime;
+  paidAt: IsoDateTime | null;
+  jobReference: string | null;
+  lastReminderAt: IsoDateTime | null;
+  /** Paid so far, for part payments. Missing means nothing paid yet (or all of it, when PAID). */
+  paidMinor?: Money;
 }
 
 export type StaffKind = "STAFF" | "SUBCONTRACTOR" | "CITY_MANAGER";
@@ -92,22 +127,71 @@ export interface StaffMember {
   cityId: string;
   serviceIds: string[];
   active: boolean;
+  phone: string;
+  /** Hours available per week; booked hours come from jobs. */
+  weeklyHours: number;
 }
 
-export interface DashboardSummary {
-  periodLabel: string;
+/** A figure for the current period and the one before it, for delta chips. */
+export interface PeriodValue {
+  current: number;
+  previous: number | null;
+}
+
+export interface LeadSourceRow {
+  channel: Lead["source"]["channel"];
+  campaign: string | null;
+  leads: number;
+  booked: number;
+  /** null for unpaid channels (website, referral, direct). */
+  spendMinor: Money | null;
   revenueMinor: Money;
-  jobsCompleted: number;
+}
+
+export interface CrewUtilisation {
+  personId: string;
+  bookedHours: number;
+  availableHours: number;
+}
+
+/** The period every dashboard figure covers. */
+export type DashboardRange = "7d" | "30d" | "90d" | "month";
+
+export interface DashboardSummary {
+  range?: DashboardRange;
+  periodLabel: string;
+  previousPeriodLabel: string;
+  revenueMinor: PeriodValue;
+  jobsCompleted: PeriodValue;
+  /** Share of leads created in the period that booked, 0 to 1. */
+  leadToBooking: PeriodValue;
+  medianFirstResponseMinutes: { current: number | null; previous: number | null };
   openLeads: number;
   leadsBreachingSla: number;
-  medianFirstResponseMinutes: number | null;
+  revenueByCity: Array<{ cityId: string; revenueMinor: Money }>;
+  /** Completed-job value per week, oldest first: paid vs still to be paid. */
+  revenueByWeek: Array<{ weekStart: IsoDateTime; paidMinor: Money; unpaidMinor: Money }>;
+  leadSources: LeadSourceRow[];
+  crewUtilisation: CrewUtilisation[];
+}
+
+export type NotificationKind = "SLA_BREACH" | "INVOICE_OVERDUE" | "JOB_DONE" | "LEAD_NEW";
+
+export interface AppNotification {
+  id: string;
+  kind: NotificationKind;
+  title: string;
+  body: string;
+  at: IsoDateTime;
+  href: string;
+  read: boolean;
 }
 
 export interface CompanySettings {
   companyName: string;
   defaultCityId: string;
   leadSlaMinutes: number;
-  currency: "GBP";
+  currency: "PHP";
 }
 
 export interface Reference {
