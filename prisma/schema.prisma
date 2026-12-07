@@ -124,17 +124,23 @@ enum AuditAction {
 // ───────────────────────── Tenant root ─────────────────────────
 
 model Company {
-  id        String   @id @default(uuid()) @db.Uuid
-  name      String
+  id             String   @id @default(uuid()) @db.Uuid
+  name           String
   /// URL-safe tenant handle used at login (`LoginInput.companySlug`). Lowercase, hyphen-separated. Resolved
   /// before a session exists via app_company_by_slug(); see the company_slug_lookup migration.
-  slug      String   @unique
+  slug           String   @unique
   /// Opaque public key for the lead widget (e.g. "wk_" + random). NULL = public intake disabled. Not a secret.
   /// Resolved via app_company_by_widget_key().
-  widgetKey String?  @unique
-  currency  String   @default("PHP") @db.Char(3)
-  createdAt DateTime @default(now()) @db.Timestamptz(3)
-  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  widgetKey      String?  @unique
+  currency       String   @default("PHP") @db.Char(3)
+  /// First-contact SLA in minutes (CHECK 1..240).
+  leadSlaMinutes Int      @default(15)
+  /// Company default city. Composite FK (defaultCityId, id) -> cities (id, companyId) keeps it inside the company.
+  defaultCityId  String?  @db.Uuid
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @db.Timestamptz(3)
+
+  defaultCity City? @relation("CompanyDefaultCity", fields: [defaultCityId, id], references: [id, companyId], onDelete: Restrict, onUpdate: Restrict)
 
   cities          City[]
   services        Service[]
@@ -175,6 +181,8 @@ model City {
   updatedAt        DateTime @updatedAt @db.Timestamptz(3)
 
   company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+
+  defaultForCompany Company[] @relation("CompanyDefaultCity")
 
   userCities      UserCity[]
   priceItems      PriceItem[]
