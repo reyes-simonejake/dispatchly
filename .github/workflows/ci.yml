@@ -1,29 +1,150 @@
 name: CI
 
+# Spec: roles/devops/ci-spec.md
+# lint, typecheck and unit run as parallel jobs (separate status checks, fail independently);
+# build and integration only start once those pass. `ci-ok` is the single required check
+# for branch protection, so adding/renaming jobs never needs a settings change.
+
 on:
   pull_request:
     branches: [main]
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # Cancel superseded PR runs; never cancel a run on main.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  TURBO_TELEMETRY_DISABLED: "1"
+  # Turbo only runs tasks that a workspace package defines, so empty or missing
+  # packages are a no-op, not a failure.
 
 jobs:
-  check:
+  lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version-file: .nvmrc
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+          persist-credentials: false
+      - uses: ./.github/actions/setup
       - run: pnpm lint
+
+  typecheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
       - run: pnpm typecheck
+
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
       - run: pnpm test
+
+  build:
+    needs: [lint, typecheck, unit]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: pnpm build
+
+  # Decides whether the integration job (and its service containers) is worth starting.
+  # True as soon as any tracked package.json defines a "test:integration" script.
+  detect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      integration: ${{ steps.scan.outputs.integration }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: scan
+        run: |
+          if git ls-files -z -- '*package.json' ':!:package.json' | xargs -0 grep -l '"test:integration"' ; then
+            echo "integration=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No package defines test:integration; integration job will be skipped."
+            echo "integration=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  integration:
+    needs: [lint, typecheck, unit, detect]
+    if: needs.detect.outputs.integration == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: dispatchly
+          POSTGRES_PASSWORD: dispatchly
+          POSTGRES_DB: dispatchly_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U dispatchly -d dispatchly_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # Throwaway CI-only credentials for an ephemeral container; not a secret.
+      DATABASE_URL: postgresql://dispatchly:dispatchly@localhost:5432/dispatchly_test
+      DIRECT_URL: postgresql://dispatchly:dispatchly@localhost:5432/dispatchly_test
+      REDIS_URL: redis://localhost:6379
+      NODE_ENV: test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      # Migrations are an explicit step, same as in deploy (no-op until @dispatchly/db defines db:migrate:deploy).
+      - run: pnpm db:migrate:deploy
+      - run: pnpm test:integration
+
+  # Single required status check for branch protection.
+  ci-ok:
+    if: always()
+    needs: [lint, typecheck, unit, build, detect, integration]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: All required jobs passed or were skipped
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Job results: $RESULTS"
+          for r in $RESULTS; do
+            case "$r" in
+              success|skipped) ;;
+              *) echo "::error::A required job finished with: $r"; exit 1 ;;
+            esac
+          done

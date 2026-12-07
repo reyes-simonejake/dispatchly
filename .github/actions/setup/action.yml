@@ -1,0 +1,17 @@
+name: Setup workspace
+description: Install pnpm (version from package.json packageManager) and Node (from .nvmrc), restore the pnpm store cache, then install with a frozen lockfile.
+
+runs:
+  using: composite
+  steps:
+    # pnpm version comes from "packageManager" in the root package.json; do not set `version:` here.
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version-file: .nvmrc
+        cache: pnpm
+
+    - name: Install dependencies
+      shell: bash
+      run: pnpm install --frozen-lockfile

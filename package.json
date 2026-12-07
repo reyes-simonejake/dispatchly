@@ -11,7 +11,12 @@
     "lint": "turbo run lint",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
-    "e2e": "turbo run e2e"
+    "test:integration": "turbo run test:integration",
+    "e2e": "turbo run e2e",
+    "db:migrate:deploy": "turbo run db:migrate:deploy",
+    "services:up": "docker compose up -d --wait",
+    "services:down": "docker compose down",
+    "services:reset": "docker compose down -v && docker compose up -d --wait"
   },
   "devDependencies": {
     "turbo": "^2.5.0",
