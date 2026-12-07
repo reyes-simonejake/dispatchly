@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 
-export type PersonaKey = "admin" | "ashmoor" | "wrenfield" | "staff" | "sub";
+export type PersonaKey = "admin" | "aurelia" | "marisol" | "staff" | "sub";
 
 /** Demo personas from apps/web/src/mocks/fixtures.ts and the nav access map in apps/web/src/lib/nav.ts. */
 export interface PersonaSpec {
@@ -18,48 +18,48 @@ export interface PersonaSpec {
 export const PERSONAS: Record<PersonaKey, PersonaSpec> = {
   admin: {
     id: "usr-morgan",
-    name: "Morgan Ashby",
-    firstName: "Morgan",
+    name: "Ramil Bautista",
+    firstName: "Ramil",
     home: "/dashboard",
     nav: ["Dashboard", "Inquiries", "Calendar", "Jobs", "Customers", "Invoices", "Team", "Settings"],
     denied: [],
     cityName: null,
   },
-  ashmoor: {
+  aurelia: {
     id: "usr-dana",
-    name: "Dana Whitlock",
-    firstName: "Dana",
+    name: "Liza Mendoza",
+    firstName: "Liza",
     home: "/dashboard",
     nav: ["Dashboard", "Inquiries", "Calendar", "Jobs", "Customers", "Invoices", "Team"],
     denied: ["/settings", "/today"],
-    cityName: "Ashmoor",
+    cityName: "Santa Aurelia",
   },
-  wrenfield: {
+  marisol: {
     id: "usr-theo",
-    name: "Theo Marchetti",
-    firstName: "Theo",
+    name: "Joel Aquino",
+    firstName: "Joel",
     home: "/dashboard",
     nav: ["Dashboard", "Inquiries", "Calendar", "Jobs", "Customers", "Invoices", "Team"],
     denied: ["/settings", "/today"],
-    cityName: "Wrenfield",
+    cityName: "Port Marisol",
   },
   staff: {
     id: "usr-rosa",
-    name: "Rosa Quill",
-    firstName: "Rosa",
+    name: "Bea Santillan",
+    firstName: "Bea",
     home: "/today",
     nav: ["Today", "My schedule", "My jobs"],
     denied: ["/dashboard", "/leads", "/customers", "/invoices", "/staff", "/settings"],
-    cityName: "Ashmoor",
+    cityName: "Santa Aurelia",
   },
   sub: {
     id: "usr-fernhollow",
-    name: "Fernhollow Crew",
-    firstName: "Fernhollow",
+    name: "Silangan Crew",
+    firstName: "Silangan",
     home: "/today",
     nav: ["Today", "My jobs", "My invoices"],
     denied: ["/dashboard", "/leads", "/calendar", "/customers", "/staff", "/settings"],
-    cityName: "Ashmoor",
+    cityName: "Santa Aurelia",
   },
 };
 

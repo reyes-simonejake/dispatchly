@@ -21,8 +21,8 @@ const DENIED: Array<[PersonaKey, string, string]> = [
   ["sub", "/leads", "Inquiries"],
   ["sub", "/customers", "Customers"],
   ["sub", "/dashboard", "Dashboard"],
-  ["ashmoor", "/settings", "Settings"],
-  ["wrenfield", "/settings", "Settings"],
+  ["aurelia", "/settings", "Settings"],
+  ["marisol", "/settings", "Settings"],
   ["staff", "/invoices", "Invoices"],
   ["staff", "/leads", "Inquiries"],
 ];
@@ -43,7 +43,7 @@ test.describe("deep links show the permission-denied state", () => {
   }
 
   test.describe("every route a role may not use, per the access map", () => {
-    for (const key of ["ashmoor", "staff", "sub"] as const) {
+    for (const key of ["aurelia", "staff", "sub"] as const) {
       test.describe(PERSONAS[key].name, () => {
         test.use({ persona: key });
         for (const path of PERSONAS[key].denied) {
@@ -70,7 +70,7 @@ test.describe("partner team never sees internal pricing", () => {
     await page.goto("/jobs");
     await expect(page.getByRole("heading", { level: 1, name: "My jobs" })).toBeVisible();
     // Wait for real content, not the skeleton: at least one job row or card is rendered.
-    await expect(page.getByRole("main").getByText(/Fernhollow|clean|Clean|tenancy|Carpet/).first()).toBeVisible();
+    await expect(page.getByRole("main").getByText(/Silangan|clean|Clean|tenancy|Carpet/).first()).toBeVisible();
     await expect(page.getByRole("status")).toHaveCount(0);
     await expect(page.getByRole("main")).not.toContainText("₱");
     await expect(page.getByRole("columnheader", { name: "Price" })).toHaveCount(0);
@@ -114,48 +114,48 @@ test.describe("city scoping: a manager sees only their own city", () => {
     return rows.evaluateAll((els) => els.slice(1).map((el) => (el.textContent ?? "").trim()).filter(Boolean));
   }
 
-  test.describe("Ashmoor manager", () => {
-    test.use({ persona: "ashmoor" });
-    test("sees a city pill locked to Ashmoor and only Ashmoor customers", async ({ page }) => {
+  test.describe("Santa Aurelia manager", () => {
+    test.use({ persona: "aurelia" });
+    test("sees a city pill locked to Santa Aurelia and only Santa Aurelia customers", async ({ page }) => {
       const names = await customerNames(page);
       expect(names.length).toBeGreaterThan(0);
-      await expect(page.getByLabel("City: Ashmoor. You can only see this city.")).toBeVisible();
+      await expect(page.getByLabel("City: Santa Aurelia. You can only see this city.")).toBeVisible();
       // Customers list is not contaminated by the other city's rows.
-      const wren = await api<Array<{ name: string }>>(page, "/api/customers", PERSONAS.wrenfield.id);
+      const wren = await api<Array<{ name: string }>>(page, "/api/customers", PERSONAS.marisol.id);
       for (const c of wren.body) expect(names.join("\n")).not.toContain(c.name);
     });
   });
 
-  test.describe("Wrenfield manager", () => {
-    test.use({ persona: "wrenfield" });
-    test("sees a city pill locked to Wrenfield and none of Ashmoor's customers", async ({ page }) => {
+  test.describe("Port Marisol manager", () => {
+    test.use({ persona: "marisol" });
+    test("sees a city pill locked to Port Marisol and none of Santa Aurelia's customers", async ({ page }) => {
       const names = await customerNames(page);
       expect(names.length).toBeGreaterThan(0);
-      await expect(page.getByLabel("City: Wrenfield. You can only see this city.")).toBeVisible();
-      const ash = await api<Array<{ name: string }>>(page, "/api/customers", PERSONAS.ashmoor.id);
+      await expect(page.getByLabel("City: Port Marisol. You can only see this city.")).toBeVisible();
+      const ash = await api<Array<{ name: string }>>(page, "/api/customers", PERSONAS.aurelia.id);
       for (const c of ash.body) expect(names.join("\n")).not.toContain(c.name);
     });
   });
 
   test.describe("API contract (runs against the mock now; point at the real API later)", () => {
-    test.use({ persona: "ashmoor" });
+    test.use({ persona: "aurelia" });
     for (const entity of ["customers", "leads", "jobs", "invoices", "staff"] as const) {
       test(`${entity}: a manager asking for another city still gets only their own`, async ({ page }) => {
         await page.goto("/dashboard");
-        const own = await api<Array<{ cityId: string }>>(page, `/api/${entity}`, PERSONAS.ashmoor.id);
-        const forged = await api<Array<{ cityId: string }>>(page, `/api/${entity}?cityId=city-wrenfield`, PERSONAS.ashmoor.id);
+        const own = await api<Array<{ cityId: string }>>(page, `/api/${entity}`, PERSONAS.aurelia.id);
+        const forged = await api<Array<{ cityId: string }>>(page, `/api/${entity}?cityId=city-port-marisol`, PERSONAS.aurelia.id);
         expect(own.status).toBe(200);
         expect(forged.status).toBe(200);
         expect(own.body.length).toBeGreaterThan(0);
         expect(forged.body).toHaveLength(own.body.length);
-        expect(new Set(forged.body.map((r) => r.cityId))).toEqual(new Set(["city-ashmoor"]));
+        expect(new Set(forged.body.map((r) => r.cityId))).toEqual(new Set(["city-santa-aurelia"]));
       });
     }
 
     test("the two managers' lead lists share no ids", async ({ page }) => {
       await page.goto("/dashboard");
-      const a = await api<Array<{ id: string }>>(page, "/api/leads", PERSONAS.ashmoor.id);
-      const w = await api<Array<{ id: string }>>(page, "/api/leads", PERSONAS.wrenfield.id);
+      const a = await api<Array<{ id: string }>>(page, "/api/leads", PERSONAS.aurelia.id);
+      const w = await api<Array<{ id: string }>>(page, "/api/leads", PERSONAS.marisol.id);
       expect(w.body.length).toBeGreaterThan(0);
       const ids = new Set(a.body.map((l) => l.id));
       expect(w.body.some((l) => ids.has(l.id))).toBe(false);
@@ -163,10 +163,10 @@ test.describe("city scoping: a manager sees only their own city", () => {
 
     test("an owner can narrow to one city; a manager can't see settings via the API", async ({ page }) => {
       await page.goto("/dashboard");
-      const settings = await api(page, "/api/settings", PERSONAS.ashmoor.id);
+      const settings = await api(page, "/api/settings", PERSONAS.aurelia.id);
       expect(settings.status).toBe(403);
-      const owner = await api<Array<{ cityId: string }>>(page, "/api/leads?cityId=city-wrenfield", PERSONAS.admin.id);
-      expect(new Set(owner.body.map((l) => l.cityId))).toEqual(new Set(["city-wrenfield"]));
+      const owner = await api<Array<{ cityId: string }>>(page, "/api/leads?cityId=city-port-marisol", PERSONAS.admin.id);
+      expect(new Set(owner.body.map((l) => l.cityId))).toEqual(new Set(["city-port-marisol"]));
     });
   });
 
@@ -176,8 +176,8 @@ test.describe("city scoping: a manager sees only their own city", () => {
       const pill = page.getByRole("button", { name: /^City: All cities/ });
       await expect(pill).toBeVisible();
       await pill.click();
-      await page.getByRole("menuitemradio", { name: "Wrenfield" }).click();
-      await expect(page.getByRole("button", { name: /^City: Wrenfield/ })).toBeVisible();
+      await page.getByRole("menuitemradio", { name: "Port Marisol" }).click();
+      await expect(page.getByRole("button", { name: /^City: Port Marisol/ })).toBeVisible();
     });
   });
 });

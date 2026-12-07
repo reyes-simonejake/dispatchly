@@ -10,9 +10,9 @@ async function railLinks(page: Page): Promise<string[]> {
 }
 
 const HEADING: Record<PersonaKey, RegExp> = {
-  admin: /^Good (morning|afternoon|evening), Morgan$/,
-  ashmoor: /^Good (morning|afternoon|evening), Dana$/,
-  wrenfield: /^Good (morning|afternoon|evening), Theo$/,
+  admin: /^Good (morning|afternoon|evening), Ramil$/,
+  aurelia: /^Good (morning|afternoon|evening), Liza$/,
+  marisol: /^Good (morning|afternoon|evening), Joel$/,
   staff: /^(\d+ jobs? to go|You’re all done for today)$/,
   sub: /^(\d+ jobs? to go|You’re all done for today)$/,
 };
@@ -47,23 +47,23 @@ test.describe("role switcher", () => {
     await page.goto("/");
     await expect(page).toHaveURL(/\/dashboard$/);
 
-    await page.getByRole("button", { name: /^Signed in as Morgan Ashby/ }).click();
-    await page.getByRole("menuitemradio", { name: /Rosa Quill/ }).click();
+    await page.getByRole("button", { name: /^Signed in as Ramil Bautista/ }).click();
+    await page.getByRole("menuitemradio", { name: /Bea Santillan/ }).click();
     await expect(page).toHaveURL(/\/today$/);
     expect(await railLinks(page)).toEqual(PERSONAS.staff.nav);
 
-    await page.getByRole("button", { name: /^Signed in as Rosa Quill/ }).click();
-    await page.getByRole("menuitemradio", { name: /Dana Whitlock/ }).click();
+    await page.getByRole("button", { name: /^Signed in as Bea Santillan/ }).click();
+    await page.getByRole("menuitemradio", { name: /Liza Mendoza/ }).click();
     await expect(page).toHaveURL(/\/dashboard$/);
-    expect(await railLinks(page)).toEqual(PERSONAS.ashmoor.nav);
+    expect(await railLinks(page)).toEqual(PERSONAS.aurelia.nav);
   });
 
   test("the chosen persona survives a reload", async ({ page }) => {
     await page.goto("/");
-    await page.getByRole("button", { name: /^Signed in as Morgan Ashby/ }).click();
-    await page.getByRole("menuitemradio", { name: /Fernhollow Crew/ }).click();
+    await page.getByRole("button", { name: /^Signed in as Ramil Bautista/ }).click();
+    await page.getByRole("menuitemradio", { name: /Silangan Crew/ }).click();
     await expect(page).toHaveURL(/\/today$/);
     await page.reload();
-    await expect(page.getByRole("button", { name: /^Signed in as Fernhollow Crew/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Signed in as Silangan Crew/ })).toBeVisible();
   });
 });

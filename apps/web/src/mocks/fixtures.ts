@@ -42,10 +42,10 @@ export interface MockDb {
 }
 
 const cities: City[] = [
-  { id: "city-ashmoor", name: "Ashmoor" },
-  { id: "city-wrenfield", name: "Wrenfield" },
-  { id: "city-kestrel", name: "Kestrel Bay" },
-  { id: "city-corvale", name: "Corvale" },
+  { id: "city-santa-aurelia", name: "Santa Aurelia" },
+  { id: "city-port-marisol", name: "Port Marisol" },
+  { id: "city-tanaw-bay", name: "Tanaw Bay" },
+  { id: "city-san-isidoro", name: "San Isidoro" },
 ];
 
 const services: Service[] = [
@@ -79,46 +79,47 @@ const DURATION_H: Record<string, number> = {
 };
 
 const staff: StaffMember[] = [
-  { id: "usr-dana", name: "Dana Whitlock", kind: "CITY_MANAGER", cityId: "city-ashmoor", serviceIds: [], active: true, phone: "07700 900114", weeklyHours: 0 },
-  { id: "usr-theo", name: "Theo Marchetti", kind: "CITY_MANAGER", cityId: "city-wrenfield", serviceIds: [], active: true, phone: "07700 900238", weeklyHours: 0 },
-  { id: "usr-saoirse", name: "Saoirse Kettleby", kind: "CITY_MANAGER", cityId: "city-kestrel", serviceIds: [], active: true, phone: "07700 900417", weeklyHours: 0 },
-  { id: "usr-rosa", name: "Rosa Quill", kind: "STAFF", cityId: "city-ashmoor", serviceIds: ["svc-regular", "svc-deep"], active: true, phone: "07700 900162", weeklyHours: 37.5 },
-  { id: "usr-jonah", name: "Jonah Pell", kind: "STAFF", cityId: "city-ashmoor", serviceIds: ["svc-regular", "svc-office"], active: true, phone: "07700 900309", weeklyHours: 30 },
-  { id: "usr-priya", name: "Priya Anand-Lowther", kind: "STAFF", cityId: "city-ashmoor", serviceIds: ["svc-deep", "svc-window"], active: true, phone: "07700 900771", weeklyHours: 22.5 },
-  { id: "usr-ines", name: "Ines Varga", kind: "STAFF", cityId: "city-wrenfield", serviceIds: ["svc-deep", "svc-tenancy"], active: true, phone: "07700 900253", weeklyHours: 37.5 },
-  { id: "usr-tomasz", name: "Tomasz Brej", kind: "STAFF", cityId: "city-wrenfield", serviceIds: ["svc-regular", "svc-carpet"], active: true, phone: "07700 900588", weeklyHours: 37.5 },
-  { id: "usr-kofi", name: "Kofi Ansah", kind: "STAFF", cityId: "city-kestrel", serviceIds: ["svc-regular", "svc-window"], active: true, phone: "07700 900446", weeklyHours: 37.5 },
-  { id: "usr-lena", name: "Lena Oduya", kind: "STAFF", cityId: "city-kestrel", serviceIds: ["svc-deep", "svc-office"], active: true, phone: "07700 900692", weeklyHours: 30 },
-  { id: "usr-mira", name: "Mira Solberg", kind: "STAFF", cityId: "city-corvale", serviceIds: ["svc-office"], active: false, phone: "07700 900735", weeklyHours: 37.5 },
-  { id: "usr-aled", name: "Aled Pryce", kind: "STAFF", cityId: "city-corvale", serviceIds: ["svc-regular", "svc-deep", "svc-window"], active: true, phone: "07700 900820", weeklyHours: 37.5 },
-  { id: "usr-fernhollow", name: "Fernhollow Crew", kind: "SUBCONTRACTOR", cityId: "city-ashmoor", serviceIds: ["svc-tenancy", "svc-carpet"], active: true, phone: "07700 900903", weeklyHours: 30 },
-  { id: "usr-larch", name: "Larch Lane Crew", kind: "SUBCONTRACTOR", cityId: "city-wrenfield", serviceIds: ["svc-carpet", "svc-window", "svc-office"], active: true, phone: "07700 900957", weeklyHours: 30 },
-  { id: "usr-saltmarsh", name: "Saltmarsh & Daughters Cleaning Co-operative", kind: "SUBCONTRACTOR", cityId: "city-corvale", serviceIds: ["svc-tenancy", "svc-office"], active: true, phone: "07700 900981", weeklyHours: 24 },
+  { id: "usr-dana", name: "Liza Mendoza", kind: "CITY_MANAGER", cityId: "city-santa-aurelia", serviceIds: [], active: true, phone: "+63 917 114 0114", weeklyHours: 0 },
+  { id: "usr-theo", name: "Joel Aquino", kind: "CITY_MANAGER", cityId: "city-port-marisol", serviceIds: [], active: true, phone: "+63 917 238 0238", weeklyHours: 0 },
+  { id: "usr-saoirse", name: "Cecilia Ocampo", kind: "CITY_MANAGER", cityId: "city-tanaw-bay", serviceIds: [], active: true, phone: "+63 917 417 0417", weeklyHours: 0 },
+  { id: "usr-rosa", name: "Bea Santillan", kind: "STAFF", cityId: "city-santa-aurelia", serviceIds: ["svc-regular", "svc-deep"], active: true, phone: "+63 917 162 0162", weeklyHours: 37.5 },
+  { id: "usr-jonah", name: "Jomar Dizon", kind: "STAFF", cityId: "city-santa-aurelia", serviceIds: ["svc-regular", "svc-office"], active: true, phone: "+63 917 309 0309", weeklyHours: 30 },
+  { id: "usr-priya", name: "Aira Panganiban", kind: "STAFF", cityId: "city-santa-aurelia", serviceIds: ["svc-deep", "svc-window"], active: true, phone: "+63 917 771 0771", weeklyHours: 22.5 },
+  { id: "usr-ines", name: "Ines Castillo", kind: "STAFF", cityId: "city-port-marisol", serviceIds: ["svc-deep", "svc-tenancy"], active: true, phone: "+63 917 253 0253", weeklyHours: 37.5 },
+  { id: "usr-tomasz", name: "Rey Manalang", kind: "STAFF", cityId: "city-port-marisol", serviceIds: ["svc-regular", "svc-carpet"], active: true, phone: "+63 917 588 0588", weeklyHours: 37.5 },
+  { id: "usr-kofi", name: "Kiko Abad", kind: "STAFF", cityId: "city-tanaw-bay", serviceIds: ["svc-regular", "svc-window"], active: true, phone: "+63 917 446 0446", weeklyHours: 37.5 },
+  { id: "usr-lena", name: "Lyn Tolentino", kind: "STAFF", cityId: "city-tanaw-bay", serviceIds: ["svc-deep", "svc-office"], active: true, phone: "+63 917 692 0692", weeklyHours: 30 },
+  { id: "usr-mira", name: "Mira Evangelista", kind: "STAFF", cityId: "city-san-isidoro", serviceIds: ["svc-office"], active: false, phone: "+63 917 735 0735", weeklyHours: 37.5 },
+  { id: "usr-aled", name: "Arnel Pascual", kind: "STAFF", cityId: "city-san-isidoro", serviceIds: ["svc-regular", "svc-deep", "svc-window"], active: true, phone: "+63 917 820 0820", weeklyHours: 37.5 },
+  { id: "usr-fernhollow", name: "Silangan Crew", kind: "SUBCONTRACTOR", cityId: "city-santa-aurelia", serviceIds: ["svc-tenancy", "svc-carpet"], active: true, phone: "+63 917 903 0903", weeklyHours: 30 },
+  { id: "usr-larch", name: "Mabuhay Cleaners", kind: "SUBCONTRACTOR", cityId: "city-port-marisol", serviceIds: ["svc-carpet", "svc-window", "svc-office"], active: true, phone: "+63 917 957 0957", weeklyHours: 30 },
+  { id: "usr-saltmarsh", name: "Dalisay at Anak Cleaning Co-operative", kind: "SUBCONTRACTOR", cityId: "city-san-isidoro", serviceIds: ["svc-tenancy", "svc-office"], active: true, phone: "+63 917 981 0981", weeklyHours: 24 },
 ];
 
 const personas: Persona[] = [
-  { id: "usr-morgan", name: "Morgan Ashby", role: "ADMIN", cityId: null, title: "Owner, all cities" },
-  { id: "usr-dana", name: "Dana Whitlock", role: "CITY_MANAGER", cityId: "city-ashmoor", title: "City manager, Ashmoor" },
-  { id: "usr-theo", name: "Theo Marchetti", role: "CITY_MANAGER", cityId: "city-wrenfield", title: "City manager, Wrenfield" },
-  { id: "usr-rosa", name: "Rosa Quill", role: "STAFF", cityId: "city-ashmoor", title: "Cleaner, Ashmoor" },
-  { id: "usr-fernhollow", name: "Fernhollow Crew", role: "SUBCONTRACTOR", cityId: "city-ashmoor", title: "Partner team, Ashmoor" },
+  { id: "usr-morgan", name: "Ramil Bautista", role: "ADMIN", cityId: null, title: "Owner, all cities" },
+  { id: "usr-dana", name: "Liza Mendoza", role: "CITY_MANAGER", cityId: "city-santa-aurelia", title: "City manager, Santa Aurelia" },
+  { id: "usr-theo", name: "Joel Aquino", role: "CITY_MANAGER", cityId: "city-port-marisol", title: "City manager, Port Marisol" },
+  { id: "usr-rosa", name: "Bea Santillan", role: "STAFF", cityId: "city-santa-aurelia", title: "Cleaner, Santa Aurelia" },
+  { id: "usr-fernhollow", name: "Silangan Crew", role: "SUBCONTRACTOR", cityId: "city-santa-aurelia", title: "Partner team, Santa Aurelia" },
 ];
 
 export const FIRST = [
-  "Farid", "Marguerite", "Bo", "Celia", "Dev", "Annelise", "Hal", "Isla", "Jude", "Kit", "Elsie", "Greta",
-  "Oluwaseun", "Pip", "Rhiannon", "Tariq", "Wren", "Yusuf", "Zofia", "Ambrose", "Bethan", "Cosmo", "Delphine",
-  "Eamon", "Fen", "Gwendolyn", "Hiro", "Ivo", "Jessamy", "Lior", "Mehmet", "Noor", "Ottilie", "Ruairi", "Sunniva",
+  "Maricel", "Jun", "Cristina", "Paolo", "Angelica", "Rodel", "Marites", "Dennis", "Joanna", "Ramon", "Grace", "Ernesto",
+  "Katrina", "Noel", "Lourdes", "Vincent", "Beth", "Arvin", "Jasmine", "Teresita", "Miguel", "Corazon", "Gerald",
+  "Rhea", "Alfredo", "Mylene", "Carlo", "Jocelyn", "Raymund", "Divina", "Kenneth", "Imelda", "Jericho", "Nenita", "Francis",
 ];
 export const LAST = [
-  "Haddou", "Okonjo-Whitfield", "Lin", "Morrow", "Kalra", "van der Berg-Thomas", "Brennick", "Navarro", "Okafor",
-  "Ramsden", "Fairbanks", "Lund", "Adeyemi", "Thistlewood", "Ap Gwilym", "Qureshi", "Achterberg", "Demir", "Wiśniewska",
-  "Fitzalan", "Probert", "Delacroix-Vane", "Mbatha", "Strand", "Ó Briain", "Coker", "Nakamura", "Petrović", "Stobart",
+  "Dela Cruz", "Santos", "Reyes", "Garcia", "Bautista", "Villareal", "Mercado", "Ramos", "Aquino", "Navarro",
+  "Pangilinan", "Soriano", "Cabrera", "Domingo", "Magsaysay-Lim", "Tan", "Hernandez", "Lacson", "Estrada", "De Guzman",
+  "Concepcion", "Macaraeg", "Valdez", "Agustin", "Pineda", "Salazar", "Ocampo", "Briones", "Cruz-Villanueva",
 ];
 const STREETS = [
-  "Quarry Row", "Linnet Close", "Badger Lane", "Old Mill Yard", "Sorrel Way", "Copper Street", "Heron Walk",
-  "Tannery Court", "Flax Lane", "Chandlers Wharf", "Gorse Rise", "Wicker Mews", "St Brannoc's Terrace", "Ropewalk",
+  "Rizal Street", "Mabini Extension", "Sampaguita Street", "Narra Avenue", "Bonifacio Road", "Kalayaan Street", "Acacia Extension",
+  "Maharlika Street", "P. Burgos Street", "Dahlia Street", "Del Pilar Street", "Ilang-Ilang Street", "Molave Drive", "Luna Street",
 ];
-const COMPANIES = ["Halyard Studios Ltd", "The Juniper Practice", "Northgate Dental Rooms", "Brightwater Co-working"];
+const BARANGAYS = ["Brgy. Poblacion", "Brgy. San Roque", "Brgy. Sta. Cruz", "Brgy. Bagong Silang", "Brgy. Mabolo", "Brgy. Dalig"];
+const COMPANIES = ["Dalisay Design Studio Inc.", "Klinika ni Dr. Tolentino", "Mabuhay Dental Rooms", "Bayanihan Co-working"];
 
 /** Small seeded PRNG (mulberry32) so fixtures are stable between reloads. */
 function rng(seed: number) {
@@ -164,8 +165,8 @@ export function createSeed(now: Date = new Date()): MockDb {
     return {
       id: `cus-${i + 1}`,
       name,
-      email: noEmail ? null : `${slug(name)}@example.test`,
-      phone: `07700 9${String(int(0, 99999)).padStart(5, "0")}`,
+      email: noEmail ? null : `${slug(name)}@example.ph`,
+      phone: `+63 9${int(10, 89)} ${String(int(0, 999)).padStart(3, "0")} ${String(int(0, 9999)).padStart(4, "0")}`,
       cityId: pick(cities, i * 3 + (i % 5 === 0 ? 1 : 0)).id,
       jobsCount: 0,
       lifetimeValueMinor: 0,
@@ -209,7 +210,7 @@ export function createSeed(now: Date = new Date()): MockDb {
       id: `job-${i + 1}`,
       reference: `JB-${String(1040 + i)}`,
       customerName: customer.name,
-      address: `${int(2, 188)} ${pick(STREETS, i * 3)}`,
+      address: `${int(2, 188)} ${pick(STREETS, i * 3)}, ${pick(BARANGAYS, i)}`,
       cityId,
       serviceId,
       status,
@@ -223,7 +224,7 @@ export function createSeed(now: Date = new Date()): MockDb {
 
   for (const [assigneeId, dayOffset, hour, status, serviceId] of todayPlan) {
     const member = staff.find((s) => s.id === assigneeId);
-    const cityId = member?.cityId ?? "city-ashmoor";
+    const cityId = member?.cityId ?? "city-santa-aurelia";
     const local = customers.filter((c) => c.cityId === cityId);
     addJob(assigneeId, cityId, serviceId, dayOffset, hour, status, pick(local.length ? local : customers, jobs.length * 5));
   }
@@ -311,9 +312,9 @@ export function createSeed(now: Date = new Date()): MockDb {
     const name = `${pick(FIRST, i * 11 + 2)} ${pick(LAST, i * 7 + 4)}`;
     return {
       id: `lead-${i + 1}`,
-      customerName: i === 14 ? "Annelise van der Berg-Thomas-Okonjo" : name,
-      phone: `07700 9${String(int(0, 99999)).padStart(5, "0")}`,
-      email: r() < 0.22 ? null : `${slug(name)}@example.test`,
+      customerName: i === 14 ? "Maria Anastacia Villanueva-Dela Cruz" : name,
+      phone: `+63 9${int(10, 89)} ${String(int(0, 999)).padStart(3, "0")} ${String(int(0, 9999)).padStart(4, "0")}`,
+      email: r() < 0.22 ? null : `${slug(name)}@example.ph`,
       cityId,
       serviceId: pick(services, i * 2 + (i % 5)).id,
       status,
@@ -334,7 +335,7 @@ export function createSeed(now: Date = new Date()): MockDb {
 
   return {
     seededOn: now.toISOString().slice(0, 10),
-    settings: { companyName: "Tidyfold Cleaning", defaultCityId: "city-ashmoor", leadSlaMinutes: 15, currency: "PHP" },
+    settings: { companyName: "Lumbayan Demo Cleaning Co.", defaultCityId: "city-santa-aurelia", leadSlaMinutes: 15, currency: "PHP" },
     cities,
     services,
     staff,
