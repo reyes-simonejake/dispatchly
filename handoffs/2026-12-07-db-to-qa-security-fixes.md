@@ -2,7 +2,7 @@
 **Task:** regression coverage for the security review fixes (`db/security-rls-fixes`). Report: `roles/db/reports/2026-12-07-security-rls-fixes.md`.
 
 ## Already covered by `prisma/verify.ts` (run `pnpm --filter @dispatchly/db verify` on a migrated + seeded local database; 44 checks, 23 new)
-Each new check fails on the pre-fix schema (20 of 23 fail there; the other three are controls) and passes now. Everything runs as `dispatchly_app` via `SET LOCAL ROLE` in a rolled-back transaction.
+Each new check fails on the pre-fix schema (20 of 23 fail there; the other three are controls: login lookup, SET NULL links, demo-guard helper) and passes now. Everything runs as `dispatchly_app` via `SET LOCAL ROLE` in a rolled-back transaction.
 - **SEC-01:** STAFF and SUBCONTRACTOR read 0 invoices, invoice lines, payments and cannot write them; cannot mark a job PAID even with a SUCCEEDED payment present; see only their own `job_assignments` row; see only assigned jobs; CITY_MANAGER reads payments and writes invoices but cannot insert or change a payment; ADMIN and SYSTEM can.
 - **SEC-02:** no role reads or updates `passwordHash`, `totpSecretEnc`, `rateMinor` (also `SELECT *` and `WHERE` on them); readable column set is exactly all-but-three; `app_login_lookup` still works; users/user_cities/user_services visibility by shared city, self, subcontractor self, ADMIN all; `app_user_rates()` per role and company; the three setters per role and company.
 - **SEC-03:** STAFF and SUBCONTRACTOR cannot change address, customer, city, schedule, deletedAt or status outside the allowed transitions, cannot insert or delete jobs; can update notes and on-site minutes.
