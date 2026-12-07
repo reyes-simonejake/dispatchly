@@ -1,0 +1,12 @@
+# backend → qa
+**Task:** add or keep regression coverage for SEC-06, SEC-10, SEC-13, SEC-14 and SEC-15.
+**Why:** these are security fixes. A refactor that silently reverts one must fail CI.
+**Exact change needed:** the tests below already exist in `apps/api`. Review them and keep them. Add the e2e items once their endpoints exist.
+- SEC-06 (exists): `apps/api/test/unit/env.test.ts` "loadConfig fails closed". With `NODE_ENV` unset plus `change-me`, it throws. Unknown `NODE_ENV` values throw. Placeholder, short and low-variety secrets throw for development, test and production. `/docs` defaults on only in development. `apps/api/test/unit/boot.test.ts` boots the real `AppModule` and checks refusal plus production `/docs` → 404. **Add (e2e, deployed preview):** `/docs` → 404 on a production deploy.
+- SEC-10 (exists): `test/unit/http.test.ts` "stale token re-validation" returns 401 `session_stale` on a non-`/me` route after deactivation, demotion, city removal or deletion. It still allows a token narrower than the user's current cities. `test/unit/principal-validator.test.ts` covers the pure rule and TTL ≤ 900. `test/integration/rls.int.test.ts` "DbPrincipalValidator under RLS" covers a manager and a subcontractor reading their own row. **Add (e2e, Phase 2 login):** sign in as a city manager, have an admin demote them, and the next call to any list endpoint returns 401 `session_stale`.
+- SEC-13 (exists): `packages/shared/src/schemas.test.ts` rejects `page` above `MAX_PAGE` (10000), `1e9`, 0, negative and fractional values. `test/unit/db-context.test.ts` checks that `statement_timeout`/`idle_in_transaction_session_timeout` are bound, that the timeout cannot be set to 0 or above 30000, and that concurrent `ping()` calls share one transaction. **Add (API, Phase 2 lists):** `GET /<list>?page=10001` → 400 problem.
+- SEC-14 (exists): `test/unit/raw-sql-ban.test.ts` scans `apps/api/src`.
+- SEC-15 (exists): `env.test.ts` "TRUST_PROXY" and `http.test.ts` check that `X-Forwarded-For` is ignored by default and that `TRUST_PROXY=true` refuses to boot.
+- **Gap to cover on real Postgres (CI integration job):** that `statement_timeout` actually cancels a slow query. PGlite does not enforce it (see the report), so add `SELECT pg_sleep(3)` with `DB_TX_TIMEOUT_MS=1000` and expect SQLSTATE 57014 within ~1.5 s, then mark it skip on PGlite.
+**Acceptance:** all of the above green in CI, and the e2e items added when Phase 2 lands.
+**Link:** roles/backend/reports/2026-12-07-security-config-fixes.md
