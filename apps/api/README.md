@@ -26,9 +26,9 @@ pnpm --filter @dispatchly/api dev          # builds, then watches; http://localh
 | Method | Path | Auth | Response |
 |---|---|---|---|
 | GET | `/health` | public | `HealthResponse` (liveness; never touches the DB) |
-| GET | `/health/ready` | public | `ReadinessResponse`; 503 when the DB (as the app role) does not answer |
+| GET | `/health/ready` | public | `ReadinessResponse`; 503 when the DB (as the app role) does not answer. Single-flight: concurrent calls share one probe |
 | GET | `/me` | bearer | `Session` |
-| GET | `/docs`, `/docs/openapi.json` | public | Swagger UI / OpenAPI 3.0 (off in production unless `OPENAPI_ENABLED=true`) |
+| GET | `/docs`, `/docs/openapi.json` | public | Swagger UI / OpenAPI 3.0 (on by default only when `NODE_ENV=development`; elsewhere only with `OPENAPI_ENABLED=true`) |
 
 Every error is `application/problem+json` (`ProblemDetails` in `packages/shared`).
 
@@ -36,7 +36,9 @@ Every error is `application/problem+json` (`ProblemDetails` in `packages/shared`
 
 `JwtAuthGuard` (global, deny by default, `@Public()` opts out) → `AccessGuard` (`@Roles`, `@CityScoped`) →
 `TenantTransactionInterceptor` (one transaction per authenticated request: `SET LOCAL ROLE dispatchly_app`, then
-`set_config('app.company_id'|'app.user_id'|'app.role'|'app.city_ids', …, true)` from the verified token) →
+`set_config('app.company_id'|'app.user_id'|'app.role'|'app.city_ids', …, true)` from the verified token, plus
+`statement_timeout` / `idle_in_transaction_session_timeout` = `DB_TX_TIMEOUT_MS`; then `PrincipalValidator` re-reads the
+caller's role, `active` flag and cities in that transaction and answers 401 `session_stale` if the token no longer matches) →
 `StandardSchemaValidationPipe` (`@Body({ schema })` with shared Zod schemas) → handler → `ProblemDetailsFilter`.
 
 Feature code reaches the database only through `DbContextService` (`db.tx` inside a request, `db.runAsSystem(companyId, fn)`
@@ -44,15 +46,33 @@ for webhooks/workers/public intake). `AuditService.record()` writes in the same 
 
 ## Environment
 
+The config fails closed (SEC-06): a missing `NODE_ENV`, a weak `JWT_ACCESS_SECRET` or an invalid value stops the
+process at boot with the variable names (never the values). Empty values (`FOO=`) count as unset.
+
 | Variable | Required | Default | Notes |
 |---|---|---|---|
-| `DATABASE_URL` | yes | | Login that is `dispatchly_app` or a member of it (see db handoff) |
+| `NODE_ENV` | **yes** | none | `development`, `test` or `production`. Anything else (or unset) refuses to boot |
+| `DATABASE_URL` | yes | | `postgres://` URL. Login should be `dispatchly_api` (see db handoff) |
+| `JWT_ACCESS_SECRET` | yes | | In EVERY environment: ≥ 32 chars, ≥ 10 distinct chars, no placeholder (`change-me`, `example`, ...). `openssl rand -base64 48` |
 | `DB_APP_ROLE` | no | `dispatchly_app` | Role assumed with `SET LOCAL ROLE` in every transaction |
-| `DB_TX_TIMEOUT_MS` | no | `10000` | Max duration of one request transaction |
-| `JWT_ACCESS_SECRET` | yes | | ≥ 32 random chars in production; placeholders refused |
+| `DB_TX_TIMEOUT_MS` | no | `10000` | 1000-30000. Prisma tx timeout and Postgres statement/idle-in-tx timeout. Cannot be disabled |
 | `JWT_ISSUER` / `JWT_AUDIENCE` | no | `dispatchly-api` / `dispatchly-web` | |
-| `JWT_ACCESS_TTL_SECONDS` | no | `900` | |
+| `JWT_ACCESS_TTL_SECONDS` | no | `600` | 60-900 |
 | `CORS_ORIGINS` | no | empty | Comma-separated origins |
+| `TRUST_PROXY` | no | `0` | Express `trust proxy`: hop count 0-5 or proxy IPs/CIDRs (`loopback`, `uniquelocal`, ...). `true` is refused. Hosted behind one platform proxy: `1` |
 | `PORT` | no | `3000` | |
-| `NODE_ENV` | no | `development` | |
-| `OPENAPI_ENABLED` | no | on unless production | |
+| `OPENAPI_ENABLED` | no | `true` only in development | Set `true` to serve `/docs` elsewhere |
+
+Minimal local `.env` for the API:
+
+```sh
+NODE_ENV=development
+DATABASE_URL=postgresql://dispatchly:dispatchly@localhost:5432/dispatchly
+JWT_ACCESS_SECRET=<output of: openssl rand -base64 48>
+```
+
+## Security guards in tests
+
+- `test/unit/raw-sql-ban.test.ts` fails on `$queryRawUnsafe`, `$executeRawUnsafe` or `Prisma.raw` anywhere in `src/`
+  except the allow-listed `SET LOCAL ROLE` line in `db/db-context.service.ts` (SEC-14). Use tagged templates.
+- `test/unit/boot.test.ts` proves the app refuses to boot with unsafe env combinations (SEC-06).
