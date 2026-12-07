@@ -4,7 +4,7 @@ import { AccessTokenService, InvalidTokenError } from "../../src/auth/access-tok
 import { loadConfig } from "../../src/config/env.js";
 import type { Principal } from "../../src/auth/principal.js";
 
-const config = loadConfig({ DATABASE_URL: "postgresql://x@localhost/x", JWT_ACCESS_SECRET: "unit-test-secret-0123456789abcdef" });
+const config = loadConfig({ NODE_ENV: "test", DATABASE_URL: "postgresql://x@localhost/x", JWT_ACCESS_SECRET: "unit-test-secret-0123456789abcdef" });
 const svc = new AccessTokenService(config);
 const principal: Principal = {
   userId: "22222222-2222-4222-8222-222222222222",

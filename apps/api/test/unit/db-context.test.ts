@@ -8,7 +8,7 @@ import { createFakePrisma } from "./fake-prisma.js";
 const COMPANY = "11111111-1111-4111-8111-111111111111";
 const USER = "22222222-2222-4222-8222-222222222222";
 const CITY = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-const config = loadConfig({ DATABASE_URL: "postgresql://x@localhost/x", JWT_ACCESS_SECRET: "unit-test-secret-0123456789abcdef" });
+const config = loadConfig({ NODE_ENV: "test", DATABASE_URL: "postgresql://x@localhost/x", JWT_ACCESS_SECRET: "unit-test-secret-0123456789abcdef" });
 
 function setup() {
   const fake = createFakePrisma();

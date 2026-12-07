@@ -47,7 +47,9 @@ describe("HTTP pipeline (no database)", () => {
 
   beforeAll(async () => {
     process.env.DATABASE_URL = "postgresql://unit@localhost:1/none";
+    process.env.NODE_ENV = "test";
     process.env.JWT_ACCESS_SECRET = "http-test-secret-0123456789abcdef";
+    process.env.OPENAPI_ENABLED = "true";
     process.env.CORS_ORIGINS = "http://localhost:5173";
     const moduleRef = await Test.createTestingModule({ imports: [AppModule, ProbeModule] })
       .overrideProvider(PrismaService)
