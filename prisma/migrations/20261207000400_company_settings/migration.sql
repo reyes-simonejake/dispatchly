@@ -11,9 +11,9 @@ ALTER TABLE "companies" ADD COLUMN "defaultCityId" UUID;
 
 ALTER TABLE "companies" ADD CONSTRAINT companies_lead_sla_range CHECK ("leadSlaMinutes" BETWEEN 1 AND 240);
 
-ALTER TABLE "companies" ADD CONSTRAINT "companies_defaultCityId_fkey"
+ALTER TABLE "companies" ADD CONSTRAINT "companies_defaultCityId_id_fkey"
   FOREIGN KEY ("defaultCityId", "id") REFERENCES "cities"("id", "companyId") ON DELETE RESTRICT ON UPDATE RESTRICT;
 
 /* DOWN (manual):
-ALTER TABLE "companies" DROP CONSTRAINT "companies_defaultCityId_fkey", DROP CONSTRAINT companies_lead_sla_range;
+ALTER TABLE "companies" DROP CONSTRAINT "companies_defaultCityId_id_fkey", DROP CONSTRAINT companies_lead_sla_range;
 ALTER TABLE "companies" DROP COLUMN "defaultCityId", DROP COLUMN "leadSlaMinutes"; */

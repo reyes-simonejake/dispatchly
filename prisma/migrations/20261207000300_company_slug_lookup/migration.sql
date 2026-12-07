@@ -7,7 +7,7 @@ ALTER TABLE "companies" ADD COLUMN "slug" TEXT;
 ALTER TABLE "companies" ADD COLUMN "widgetKey" TEXT;
 
 -- Backfill any existing company (only dev data exists) with a stable, unique slug.
-UPDATE "companies" SET "slug" = 'company-' || substr("id"::text, 1, 8) WHERE "slug" IS NULL;
+UPDATE "companies" SET "slug" = 'company-' || replace("id"::text, '-', '') WHERE "slug" IS NULL;
 ALTER TABLE "companies" ALTER COLUMN "slug" SET NOT NULL;
 
 CREATE UNIQUE INDEX "companies_slug_key" ON "companies"("slug");
