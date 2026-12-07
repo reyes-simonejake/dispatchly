@@ -6,8 +6,8 @@ import { router } from "./app/router";
 import "./index.css";
 
 async function startMocks() {
-  // The mock layer runs unless explicitly turned off (when the real API is ready).
-  if (import.meta.env.VITE_USE_MOCKS === "false") return;
+  // Opt in: the mock layer exists only when the build was made with it (see vite.config.ts).
+  if (!__USE_MOCKS__) return;
   const { worker } = await import("./mocks/browser");
   await worker.start({ quiet: true, onUnhandledFrame: "bypass" });
 }
