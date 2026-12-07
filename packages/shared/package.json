@@ -3,12 +3,32 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "description": "The contract: Zod schemas, enums and pure business rules shared by api and web. Owner: backend.",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "node": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "files": ["dist", "src"],
   "scripts": {
-    "typecheck": "tsc --noEmit"
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "oxlint src",
+    "test": "vitest run"
   },
   "dependencies": {
     "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "oxlint": "^1.96.0",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
   }
 }
