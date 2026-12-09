@@ -86,9 +86,22 @@ function suite(mode, raw) {
   }
   for (const name of ["card", "glass-strong (86%)", "muted", "row-bg"]) text("ink-subtle", name, surf[name]);
   for (const name of ["card", "glass-strong (86%)", "accent-soft", "row-selected"]) text("accent-strong", name, surf[name]);
-  text("primary-foreground", "primary (fill)", px("primary"));
-  text("ink-foreground", "ink (fill)", px("ink"));
-  text("secondary-foreground", "secondary (fill)", px("secondary"));
+  // Gradient fills: the text colour is checked at every gradient endpoint (the worst point of a linear gradient).
+  for (const e of ["primary-hi", "primary-mid", "primary-lo"]) text("primary-foreground", `${e} (gradient stop)`, px(e));
+  for (const e of ["ink", "ink-hi", "ink-lo"]) text("ink-foreground", `${e} (gradient stop)`, px(e));
+  for (const e of ["secondary", "secondary-hi", "secondary-lo"]) text("secondary-foreground", `${e} (gradient stop)`, px(e));
+  // Gradient text (hero numbers): both ends on the card and on glass.
+  for (const e of ["foreground", "text-gradient-end"]) {
+    text(e, "card", surf.card);
+    text(e, "glass-strong (86%)", surf["glass-strong (86%)"]);
+  }
+  // Hover and selected washes: body text and primary text on the wash colours.
+  text("accent-strong", "row-hover", surf["row-hover"]);
+  text("secondary-strong", "canvas", surf.canvas);
+  text("secondary-strong", "glass-strong (86%)", surf["glass-strong (86%)"]);
+  text("status-progress", "row-selected", surf["row-selected"]);
+  text("ring-outer", "card", surf.card, 3);
+  text("ring-outer", "canvas", surf.canvas, 3);
   text("foreground", "secondary-soft", px("secondary-soft"));
   text("secondary-strong", "card", surf.card);
   text("secondary-strong", "secondary-soft", px("secondary-soft"));
@@ -107,6 +120,7 @@ function suite(mode, raw) {
   const ui = (fgTok, bgTok, bgRGB) => add("ui", fgTok, bgTok, 3, px(fgTok), bgRGB);
   ui("ring", "card", surf.card);
   ui("ring", "canvas", surf.canvas);
+  ui("secondary-strong", "canvas", surf.canvas);
   ui("primary", "card", surf.card);
   ui("primary", "canvas", surf.canvas);
   ui("ink", "canvas", surf.canvas);

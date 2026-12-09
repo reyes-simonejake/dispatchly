@@ -6,138 +6,173 @@
 @custom-variant dark (&:is(.dark *));
 
 /*
- * Dispatchly design tokens: "calm control room", Lagoon + Apricot.
+ * Dispatchly design tokens: "calm control room", Aqua Jewel + Coral Glow.
  *
- * PRIMARY    lagoon teal   #0E6B66  main action, selection, active nav, the one key data point.
- * SECONDARY  apricot clay  #F4D9BF  (strong #A9541C for marks and text) secondary buttons, warm
- *            highlights, the second chart series. Used sparingly.
- * CANVAS     warm stone with a green-grey undertone; cards are near-white; ink text is a deep
- *            tint of the primary hue (#112B29), never pure black.
- * STATUS     a muted set shown only as a dot or a tinted chip with an icon and a word:
- *            late (coral red), at risk or pending (amber), done or paid (leaf green, a different
- *            hue from the teal), in progress (primary tint), neutral (grey).
- * CHARTS     five desaturated hues (teal, clay, slate blue, ochre, plum), validated for
- *            colour-blind separation; a second series also gets hatching.
+ * PRIMARY    jewel aqua    a luminous emerald-to-aqua gradient (#28DCC2 to #00A596) with deep
+ *            ink-teal text on it (#02241F). Flat #009A8B is the mark colour (3:1 on white).
+ *            Active nav and selected pills are a deep ink-teal gradient (#0A6F64 to #053F3A).
+ * SECONDARY  coral glow    a hot warm counterpart (#FFA067 to #FF6A4D, dark text on it). Highlights,
+ *            key numbers, the now-line, the second chart series. #A8350A is its text colour.
+ * GLOW       a soft mint wash (--accent-soft) and tinted shadows; no other hues.
+ * CANVAS     a mint-paper aurora: mint glow top right, apricot glow bottom left, under frosted
+ *            glass. Dark mode is deep navy-teal with luminous aqua and a warm ember glow.
+ * STATUS     late (coral red), at risk (amber), done (leaf green), in progress (primary tint),
+ *            neutral (grey); always a chip with an icon and a word.
+ * CHARTS     five vivid, harmonious hues validated for colour-blind separation; the second
+ *            series is also hatched.
  *
- * Every text/surface pairing below is measured by apps/web/scripts/contrast.mjs (WCAG 2.x,
- * light and dark, glass composited over the darkest point of the canvas wash). The full
- * table is in roles/frontend/reports/2026-12-10-original-palette.md. Do not add a hex to a
- * component: add a token here and re-run the script.
+ * Gradients live on key surfaces only (primary button, selected nav and pills, hero tile, chart
+ * fills, avatar rings, featured-card hairlines). Text sits on a gradient only where both
+ * endpoints pass AA; apps/web/scripts/contrast.mjs measures every endpoint, light and dark.
+ * Do not add a hex to a component: add a token here and re-run the script.
  */
 
 :root,
 .theme-light {
-  /* PRIMARY */
-  --primary: #0e6b66;
-  --primary-foreground: #ffffff;
-  --accent-strong: #0b5853; /* primary used as text or an icon on light surfaces */
-  --accent-soft: #d6eae6; /* primary tint: selected rows, drop targets, "new" wash, in-progress chip */
+  /* PRIMARY: jewel aqua. -hi / -lo are the gradient endpoints; text on it is --primary-foreground. */
+  --primary: #007a6f;
+  --primary-hi: #28dcc2;
+  --primary-mid: #0cc2ab;
+  --primary-lo: #00a596;
+  --primary-foreground: #02241f;
+  --accent-strong: #00695f; /* primary used as text or an icon on light surfaces */
+  --accent-soft: #d2f6ee; /* mint wash: selected rows, drop targets, "new" wash, in-progress chip */
 
-  /* SECONDARY */
-  --secondary: #f4d9bf;
-  --secondary-foreground: #4f2a0e;
-  --secondary-strong: #a9541c; /* apricot as text, a mark or an outline */
-  --secondary-soft: #fbebdb;
+  /* SECONDARY: coral glow. */
+  --secondary: #ff7a59;
+  --secondary-hi: #ffa067;
+  --secondary-lo: #ff6a4d;
+  --secondary-foreground: #3b1005;
+  --secondary-strong: #952e07; /* coral as text, a mark or an outline on light surfaces */
+  --secondary-soft: #ffe8dc;
 
-  /* Ink levels: strong text, supporting text, hints. All tints of the primary hue. */
-  --foreground: #112b29;
-  --ink-muted: #475c59;
-  --ink-subtle: #556966; /* placeholders and disabled text only (still 4.5:1 on white) */
-  --ink: #0b4541; /* selected pill, active nav, inverse bars: a deep primary */
+  /* Ink levels: strong text, supporting text, hints. Deep tints of the primary hue. */
+  --foreground: #0a2926;
+  --ink-muted: #3f5a56;
+  --ink-subtle: #4e6b66; /* placeholders and disabled text only (still 4.5:1 on white) */
+  --ink: #06655b; /* selected pill, active nav, inverse bars: deep ink-teal */
+  --ink-hi: #087f72;
+  --ink-lo: #045048;
   --ink-foreground: #ffffff;
 
   /* Canvas and surfaces */
-  --background: #eeede7; /* canvas base under the wash */
+  --background: #e9f1ee; /* canvas base under the aurora */
   --card: #ffffff;
-  --card-foreground: #112b29;
-  --popover-foreground: #112b29;
-  --muted: #e6e8e1; /* inputs, inactive pills, inner tiles */
+  --card-foreground: #0a2926;
+  --popover-foreground: #0a2926;
+  --muted: #e2ece9; /* inputs, inactive pills, inner tiles */
   --muted-foreground: var(--ink-muted);
-  --accent: #dfe7e1; /* shadcn hover surface name; not a brand colour */
-  --accent-foreground: #112b29;
-  --border: #dcded5;
-  --input: #d3d7cd;
-  --ring: #0e6b66;
+  --accent: #daf0ea; /* shadcn hover surface name */
+  --accent-foreground: #0a2926;
+  --border: #d3e0dc;
+  --input: #c4d6d1;
+  --ring: #007a6f;
+  --ring-outer: #064e47; /* the outer line of the two-tone focus ring */
 
   /* STATUS: dot, text on soft, soft chip background. Colour is never the only signal. */
-  --status-late: #a8301f;
-  --status-late-soft: #fbe2dc;
-  --status-late-dot: #c8442f;
-  --status-risk: #7a4d00;
-  --status-risk-soft: #faebc6;
-  --status-risk-dot: #b87f00;
-  --status-done: #1b6a3a;
-  --status-done-soft: #dbf0e0;
-  --status-done-dot: #2f8f50;
-  --status-progress: #0b5853;
-  --status-progress-soft: #d6eae6;
-  --status-progress-dot: #0e6b66;
-  --status-neutral: #475c59;
-  --status-neutral-soft: #e6e8e1;
-  --status-neutral-dot: #728382;
+  --status-late: #a8231a;
+  --status-late-soft: #ffe1db;
+  --status-late-dot: #f0402b;
+  --status-risk: #7a4600;
+  --status-risk-soft: #ffeab8;
+  --status-risk-dot: #c27c00;
+  --status-done: #12662f;
+  --status-done-soft: #d4f5dc;
+  --status-done-dot: #148f3e;
+  --status-progress: #00695f;
+  --status-progress-soft: #cdf5ec;
+  --status-progress-dot: #009183;
+  --status-neutral: #3f5a56;
+  --status-neutral-soft: #e3ebe8;
+  --status-neutral-dot: #6f8a85;
 
-  --destructive: #b0342a; /* always behind a confirm dialog that names the item */
+  --destructive: #c0281c; /* always behind a confirm dialog that names the item */
   --destructive-foreground: #ffffff;
-  --destructive-soft: #fbe2dc;
+  --destructive-soft: #ffe1db;
 
   /* CHARTS: validated with the dataviz validator (light surface #ffffff). */
-  --chart-1: #008e82; /* teal */
-  --chart-2: #cc6b3c; /* clay */
-  --chart-3: #4a74b8; /* slate blue */
-  --chart-4: #a68a00; /* ochre */
-  --chart-5: #a0508f; /* plum */
-  --chart-muted: #6f9a94; /* the "other" bars next to a highlighted primary bar */
-  --chart-grid: #dcded5;
-  --hatch-stripe: rgb(17 43 41 / 0.3);
+  --chart-1: #00a396; /* aqua */
+  --chart-2: #f0603a; /* coral */
+  --chart-3: #2f7fd6; /* azure */
+  --chart-4: #b88300; /* gold */
+  --chart-5: #c2449a; /* berry */
+  --chart-muted: #5f9d94; /* the "other" bars next to a highlighted primary bar */
+  --chart-grid: #d3e0dc;
+  --hatch-stripe: rgb(10 41 38 / 0.3);
+
+  /* GRADIENTS: key surfaces only. */
+  --primary-gradient: linear-gradient(135deg, var(--primary-hi) 0%, var(--primary-mid) 55%, var(--primary-lo) 100%);
+  --primary-gradient-hover: linear-gradient(135deg, #4ae8d0 0%, #1fd0b9 55%, #05b3a3 100%);
+  --secondary-gradient: linear-gradient(135deg, var(--secondary-hi), var(--secondary-lo));
+  --ink-gradient: linear-gradient(135deg, var(--ink-hi), var(--ink-lo));
+  --text-gradient: linear-gradient(100deg, var(--foreground) 0%, var(--accent-strong) 100%);
+  --text-gradient-end: #00695f; /* the lighter end of --text-gradient, checked for AA */
+  --edge-gradient: linear-gradient(135deg, rgb(40 220 194 / 0.85), rgb(255 255 255 / 0.5) 45%, rgb(255 138 98 / 0.85));
+  --hero-wash: linear-gradient(150deg, rgb(40 220 194 / 0.28), rgb(255 255 255 / 0) 55%, rgb(255 138 98 / 0.14));
+  --avatar-ring: linear-gradient(135deg, #28dcc2, #ff8a62);
+
+  /* GLOW and interaction: tinted shadows, hover and press washes. */
+  --glow-primary: 0 10px 22px -8px rgb(0 170 148 / 0.55), 0 2px 5px -1px rgb(0 170 148 / 0.3), inset 0 1px 0 rgb(255 255 255 / 0.45);
+  --glow-primary-hover: 0 16px 30px -8px rgb(0 190 165 / 0.65), 0 3px 8px -1px rgb(0 170 148 / 0.4), inset 0 1px 0 rgb(255 255 255 / 0.55);
+  --glow-secondary: 0 10px 22px -8px rgb(255 100 70 / 0.5), 0 2px 5px -1px rgb(255 100 70 / 0.28), inset 0 1px 0 rgb(255 255 255 / 0.45);
+  --glow-ink: 0 10px 22px -8px rgb(5 79 70 / 0.65), 0 2px 5px -1px rgb(5 79 70 / 0.35), inset 0 1px 0 rgb(255 255 255 / 0.18);
+  --glow-card: 0 22px 44px -22px rgb(0 160 140 / 0.38), 0 2px 8px -4px rgb(0 130 115 / 0.14);
+  --hover-wash: rgb(0 190 165 / 0.09);
+  --press-wash: rgb(0 190 165 / 0.16);
+  --edge-hover: rgb(0 165 150 / 0.55);
+  --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
 
   /*
-   * Glass: frosted panels over a calm warm backdrop. One set of tokens, used through
+   * Glass: frosted panels over the aurora. One set of tokens, used through
    * the glass / surface-card / glass-smoke utilities and the overlay rule only.
-   *   --glass-bg         chrome, rail, top bar pills, hero cards   (white 64%)
+   *   --glass-bg         chrome, rail, top bar pills, hero cards   (white 62%)
    *   --glass-bg-strong  cards with tables and dense data           (white 86%)
-   *   --smoke-bg         the dark list -> detail panel              (deep teal 88%)
+   *   --smoke-bg         the dark list -> detail panel              (deep teal 90%)
    */
   --canvas-wash:
-    radial-gradient(48% 42% at 92% -6%, rgb(168 205 198 / 0.5), transparent 72%),
-    radial-gradient(42% 38% at -6% 104%, rgb(240 208 178 / 0.5), transparent 72%),
-    linear-gradient(180deg, #e9e9e1 0%, #eeede7 45%, #f3f2ec 100%);
-  --glass-bg: rgb(255 255 255 / 0.64);
+    radial-gradient(55% 46% at 96% -8%, rgb(30 215 185 / 0.62), transparent 72%),
+    radial-gradient(46% 42% at -8% 106%, rgb(255 130 90 / 0.42), transparent 72%),
+    radial-gradient(34% 40% at 6% 34%, rgb(70 225 205 / 0.3), transparent 72%),
+    radial-gradient(38% 34% at 62% 52%, rgb(150 238 222 / 0.3), transparent 72%),
+    linear-gradient(180deg, #e2efea 0%, #e9f1ee 45%, #f1f6f2 100%);
+  --grain-opacity: 0.05;
+  --glass-bg: rgb(255 255 255 / 0.62);
   --glass-bg-strong: rgb(255 255 255 / 0.86);
-  --glass-border: rgb(255 255 255 / 0.9);
+  --glass-border: rgb(255 255 255 / 0.95);
   --glass-edge: inset 1px 1px 0 var(--glass-border), inset -1px -1px 0 rgb(255 255 255 / 0.3);
-  --glass-blur: blur(20px) saturate(150%);
-  --glass-shadow: 0 24px 48px -28px rgb(14 64 58 / 0.24), 0 2px 8px -4px rgb(14 64 58 / 0.08);
-  --smoke-bg: rgb(10 40 37 / 0.9);
-  --smoke-border: rgb(255 255 255 / 0.1);
-  --smoke-active: #e4eeea; /* the selected row inside the smoked panel */
-  --scrim: rgb(10 31 29 / 0.3);
-  --scrim-strong: rgb(10 31 29 / 0.5);
-  --popover: rgb(255 255 255 / 0.9);
+  --glass-blur: blur(22px) saturate(170%);
+  --glass-shadow: 0 24px 48px -26px rgb(0 120 105 / 0.32), 0 2px 8px -4px rgb(0 110 98 / 0.1);
+  --smoke-bg: rgb(5 52 50 / 0.9);
+  --smoke-border: rgb(255 255 255 / 0.12);
+  --smoke-active: #e4f6f1; /* the selected row inside the smoked panel */
+  --scrim: rgb(4 33 30 / 0.34);
+  --scrim-strong: rgb(4 33 30 / 0.55);
+  --popover: rgb(255 255 255 / 0.92);
   /* Table rows sit on a near-opaque surface: dense data stays crisp over the glass. */
-  --row-bg: #fdfdfb;
-  --row-hover: #f1f4ef;
-  --row-selected: #e6eee9;
+  --row-bg: #fbfefd;
+  --row-hover: #ecf9f5;
+  --row-selected: #d9f4ed;
 
   --radius: 0.75rem; /* inputs and buttons: 12px */
   --radius-card-size: 1.25rem; /* cards: 20px; inner tiles 12px; controls 12px; pills full */
 
   --sidebar: #ffffff;
-  --sidebar-foreground: #2f4643;
+  --sidebar-foreground: #284642;
   --sidebar-primary: var(--ink);
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #eef2ee;
-  --sidebar-accent-foreground: #112b29;
+  --sidebar-accent: #e8f6f2;
+  --sidebar-accent-foreground: #0a2926;
   --sidebar-border: transparent;
-  --sidebar-ring: #0e6b66;
+  --sidebar-ring: #007a6f;
 
-  --elevation-pop: 0 16px 40px -16px rgb(14 64 58 / 0.3), 0 2px 6px -2px rgb(14 64 58 / 0.1);
+  --elevation-pop: 0 18px 44px -16px rgb(0 110 98 / 0.4), 0 2px 6px -2px rgb(0 100 88 / 0.14);
 
-  /* Initials avatars: teal tint, apricot tint, deep teal. Chosen by name. */
-  --avatar-1: #d6eae6;
-  --avatar-1-foreground: #0b3a37;
-  --avatar-2: #f4d9bf;
-  --avatar-2-foreground: #4f2a0e;
-  --avatar-3: #1f5c57;
+  /* Initials avatars: mint tint, coral tint, deep ink-teal. Chosen by name. */
+  --avatar-1: #c6f4ea;
+  --avatar-1-foreground: #04403a;
+  --avatar-2: #ffd9c7;
+  --avatar-2-foreground: #5a1c05;
+  --avatar-3: #0a6f64;
   --avatar-3-foreground: #ffffff;
 
   color: var(--foreground);
@@ -145,108 +180,136 @@
 
 /* Smoked glass is set per page theme, not per subtree, so the panel keeps it. */
 .dark {
-  --smoke-bg: rgb(4 14 13 / 0.78);
-  --smoke-border: rgb(255 255 255 / 0.07);
+  --smoke-bg: rgb(2 16 19 / 0.78);
+  --smoke-border: rgb(255 255 255 / 0.08);
 }
 
 /* .theme-dark applies the dark token set to one subtree (the smoked list panel on Invoices). */
 .dark,
 .theme-dark {
-  --primary: #46b8ad;
-  --primary-foreground: #04201e;
-  --accent-strong: #7fd0c6;
-  --accent-soft: #143633;
+  --primary: #2ee6c8;
+  --primary-hi: #5af2da;
+  --primary-mid: #2ee6c8;
+  --primary-lo: #14c4ac;
+  --primary-foreground: #02221e;
+  --accent-strong: #7ff3de;
+  --accent-soft: #0f3d3f;
 
-  --secondary: #e5a47a;
-  --secondary-foreground: #2a1305;
-  --secondary-strong: #edb48f;
-  --secondary-soft: #35251a;
+  --secondary: #ff8f6b;
+  --secondary-hi: #ffb27a;
+  --secondary-lo: #ff7a57;
+  --secondary-foreground: #2b0d03;
+  --secondary-strong: #ffa98a;
+  --secondary-soft: #3a2018;
 
-  --foreground: #e6efed;
-  --ink-muted: #9db2ae;
-  --ink-subtle: #8aa09c;
-  --ink: #46b8ad;
-  --ink-foreground: #04201e;
+  --foreground: #e9f7f4;
+  --ink-muted: #a3c4c0;
+  --ink-subtle: #8fb0ac;
+  --ink: #2ee6c8;
+  --ink-hi: #5af2da;
+  --ink-lo: #1ccfb6;
+  --ink-foreground: #02221e;
 
-  --background: #0a1413;
-  --card: #111e1d;
-  --card-foreground: #e6efed;
-  --popover-foreground: #e6efed;
-  --muted: #182827;
+  --background: #04141a;
+  --card: #0c2227;
+  --card-foreground: #e9f7f4;
+  --popover-foreground: #e9f7f4;
+  --muted: #123036;
   --muted-foreground: var(--ink-muted);
-  --accent: #1d302e;
-  --accent-foreground: #e6efed;
-  --border: #223432;
-  --input: #2a3e3c;
-  --ring: #6fd0c5;
+  --accent: #163b42;
+  --accent-foreground: #e9f7f4;
+  --border: #1d4148;
+  --input: #25505a;
+  --ring: #5af2da;
+  --ring-outer: #ffffff;
 
-  --status-late: #f2a69b;
-  --status-late-soft: #3b1d19;
-  --status-late-dot: #e46a58;
-  --status-risk: #ebc36b;
-  --status-risk-soft: #33270b;
-  --status-risk-dot: #e0a82e;
-  --status-done: #86d6a1;
-  --status-done-soft: #12301f;
-  --status-done-dot: #4fb675;
-  --status-progress: #7fd0c6;
-  --status-progress-soft: #143633;
-  --status-progress-dot: #46b8ad;
-  --status-neutral: #a9bdb9;
-  --status-neutral-soft: #1d2d2c;
-  --status-neutral-dot: #6f8480;
+  --status-late: #ffaa9c;
+  --status-late-soft: #42191a;
+  --status-late-dot: #ff6a55;
+  --status-risk: #ffd070;
+  --status-risk-soft: #3a2a06;
+  --status-risk-dot: #ffb21f;
+  --status-done: #8ee8a8;
+  --status-done-soft: #0d3a20;
+  --status-done-dot: #3fd673;
+  --status-progress: #7ff3de;
+  --status-progress-soft: #0f3d3f;
+  --status-progress-dot: #2ee6c8;
+  --status-neutral: #b2cdc9;
+  --status-neutral-soft: #17323a;
+  --status-neutral-dot: #78948f;
 
-  --destructive: #f08a7c;
-  --destructive-foreground: #2a0c08;
-  --destructive-soft: #3b1d19;
+  --destructive: #ff9b8c;
+  --destructive-foreground: #330d08;
+  --destructive-soft: #42191a;
 
-  --chart-1: #1fa89b;
-  --chart-2: #dd7a48;
-  --chart-3: #5e91e0;
-  --chart-4: #b49718;
-  --chart-5: #b86aa8;
-  --chart-muted: #4d7f79;
-  --chart-grid: #223432;
-  --hatch-stripe: rgb(4 32 30 / 0.45);
+  --chart-1: #10b098;
+  --chart-2: #ea6a42;
+  --chart-3: #4a8aea;
+  --chart-4: #c09418;
+  --chart-5: #c852a8;
+  --chart-muted: #4d8a86;
+  --chart-grid: #1d4148;
+  --hatch-stripe: rgb(2 30 28 / 0.5);
+
+  --primary-gradient: linear-gradient(135deg, var(--primary-hi) 0%, var(--primary-mid) 55%, var(--primary-lo) 100%);
+  --primary-gradient-hover: linear-gradient(135deg, #78f7e3 0%, #4aefd4 55%, #26d4bb 100%);
+  --text-gradient: linear-gradient(100deg, var(--foreground) 0%, var(--accent-strong) 100%);
+  --text-gradient-end: #7ff3de;
+  --edge-gradient: linear-gradient(135deg, rgb(90 242 218 / 0.8), rgb(255 255 255 / 0.12) 45%, rgb(255 143 107 / 0.8));
+  --hero-wash: linear-gradient(150deg, rgb(46 230 200 / 0.18), rgb(255 255 255 / 0) 55%, rgb(255 143 107 / 0.13));
+  --avatar-ring: linear-gradient(135deg, #5af2da, #ff8f6b);
+
+  --glow-primary: 0 10px 26px -8px rgb(46 230 200 / 0.55), 0 0 0 1px rgb(90 242 218 / 0.25), inset 0 1px 0 rgb(255 255 255 / 0.4);
+  --glow-primary-hover: 0 14px 34px -8px rgb(46 230 200 / 0.7), 0 0 0 1px rgb(90 242 218 / 0.45), inset 0 1px 0 rgb(255 255 255 / 0.5);
+  --glow-secondary: 0 10px 26px -8px rgb(255 120 80 / 0.5), 0 0 0 1px rgb(255 143 107 / 0.25), inset 0 1px 0 rgb(255 255 255 / 0.35);
+  --glow-ink: 0 8px 24px -6px rgb(46 230 200 / 0.55), inset 0 1px 0 rgb(255 255 255 / 0.4);
+  --glow-card: 0 24px 48px -24px rgb(46 230 200 / 0.3), 0 0 0 1px rgb(90 242 218 / 0.14);
+  --hover-wash: rgb(46 230 200 / 0.1);
+  --press-wash: rgb(46 230 200 / 0.18);
+  --edge-hover: rgb(90 242 218 / 0.6);
 
   --canvas-wash:
-    radial-gradient(48% 42% at 92% -6%, rgb(24 78 72 / 0.38), transparent 72%),
-    radial-gradient(42% 38% at -6% 104%, rgb(84 52 30 / 0.3), transparent 72%),
-    linear-gradient(180deg, #0a1514 0%, #09120f 50%, #070d0c 100%);
-  --glass-bg: rgb(22 38 36 / 0.62);
-  --glass-bg-strong: rgb(17 30 29 / 0.88);
-  --glass-border: rgb(255 255 255 / 0.08);
+    radial-gradient(52% 44% at 94% -8%, rgb(20 200 175 / 0.26), transparent 70%),
+    radial-gradient(44% 40% at -8% 106%, rgb(255 110 70 / 0.16), transparent 70%),
+    radial-gradient(40% 36% at 50% 52%, rgb(30 120 160 / 0.14), transparent 72%),
+    linear-gradient(180deg, #072a31 0%, #051a20 50%, #040f13 100%);
+  --grain-opacity: 0.07;
+  --glass-bg: rgb(14 46 54 / 0.58);
+  --glass-bg-strong: rgb(11 34 40 / 0.88);
+  --glass-border: rgb(255 255 255 / 0.1);
   --glass-edge: inset 1px 1px 0 var(--glass-border), inset -1px -1px 0 rgb(255 255 255 / 0.02);
-  --glass-blur: blur(20px) saturate(140%);
-  --glass-shadow: 0 24px 48px -24px rgb(0 0 0 / 0.6), 0 2px 8px -4px rgb(0 0 0 / 0.4);
-  --smoke-active: #e4eeea;
-  --scrim: rgb(0 8 7 / 0.5);
-  --scrim-strong: rgb(0 8 7 / 0.65);
-  --popover: rgb(22 38 36 / 0.92);
-  --row-bg: #12201f;
-  --row-hover: #192b29;
-  --row-selected: #203634;
+  --glass-blur: blur(22px) saturate(150%);
+  --glass-shadow: 0 24px 48px -24px rgb(0 0 0 / 0.65), 0 2px 8px -4px rgb(0 0 0 / 0.45);
+  --smoke-active: #e4f6f1;
+  --scrim: rgb(0 8 10 / 0.55);
+  --scrim-strong: rgb(0 8 10 / 0.7);
+  --popover: rgb(14 46 54 / 0.94);
+  --row-bg: #0d262b;
+  --row-hover: #133339;
+  --row-selected: #184148;
 
-  --sidebar: #111e1d;
-  --sidebar-foreground: #c3d3d0;
+  --sidebar: #0c2227;
+  --sidebar-foreground: #c3dcd8;
   --sidebar-primary: var(--ink);
-  --sidebar-primary-foreground: #04201e;
-  --sidebar-accent: #182827;
-  --sidebar-accent-foreground: #e6efed;
+  --sidebar-primary-foreground: #02221e;
+  --sidebar-accent: #123036;
+  --sidebar-accent-foreground: #e9f7f4;
   --sidebar-border: transparent;
-  --sidebar-ring: #6fd0c5;
+  --sidebar-ring: #5af2da;
 
-  --elevation-pop: 0 16px 40px -16px rgb(0 0 0 / 0.7), 0 0 0 1px rgb(255 255 255 / 0.06);
+  --elevation-pop: 0 18px 44px -16px rgb(0 0 0 / 0.75), 0 0 0 1px rgb(90 242 218 / 0.12);
 
-  --avatar-1: #1d3a37;
-  --avatar-1-foreground: #cfeae6;
-  --avatar-2: #4a3322;
-  --avatar-2-foreground: #f6d6bd;
-  --avatar-3: #bfe2dd;
-  --avatar-3-foreground: #0a2a27;
+  --avatar-1: #14474a;
+  --avatar-1-foreground: #cff7ef;
+  --avatar-2: #5a2e1f;
+  --avatar-2-foreground: #ffdcc8;
+  --avatar-3: #bff5ea;
+  --avatar-3-foreground: #04312c;
 
   color: var(--foreground);
 }
+
 
 @theme inline {
   --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
@@ -441,6 +504,20 @@
     line-height: 1.5;
     background-image: var(--canvas-wash);
     background-attachment: fixed;
+  }
+  /* Grain: a fixed film of fine noise over the aurora, under every surface. Cheap (one SVG). */
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    opacity: var(--grain-opacity);
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+  }
+  /* Selected pills, active nav and inverse bars: the ink fill is a deep gradient. */
+  .bg-ink {
+    background-image: var(--ink-gradient);
   }
 
   /* Overlays share the frost. */
@@ -710,4 +787,274 @@
     box-shadow: none;
     border-radius: 0;
   }
+}
+
+/*
+ * INTERACTION LAYER. Colour that answers the pointer: lift, brighten, glow, tinted wash,
+ * a colour edge, a springy pop. 150-250ms ease-out; --spring only where it adds delight.
+ * Reduced motion keeps every colour change and drops movement and scale.
+ */
+
+/* Focus: a two-tone ring. A bright primary halo (the component's own ring) plus a solid
+   outer line in ink (light) or white (dark), so it reads on any fill and passes 3:1 on all. */
+:focus-visible:not(input, textarea, [role="combobox"], [data-slot="command-input"]) {
+  outline: 2px solid var(--ring-outer);
+  outline-offset: 3px;
+}
+@keyframes ring-in {
+  from {
+    outline-offset: 0;
+    outline-color: transparent;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :focus-visible:not(input, textarea, [role="combobox"], [data-slot="command-input"]) {
+    animation: ring-in 160ms var(--ease-out-soft);
+  }
+}
+
+/* Primary fill: the jewel gradient with a tinted glow. Lifts and brightens on hover. */
+@utility fill-primary {
+  background-color: var(--primary-mid);
+  background-image: var(--primary-gradient);
+  color: var(--primary-foreground);
+  box-shadow: var(--glow-primary);
+  transition:
+    translate 220ms var(--spring),
+    box-shadow 200ms var(--ease-out-soft),
+    filter 200ms var(--ease-out-soft),
+    background-image 200ms var(--ease-out-soft);
+  &:hover:not(:disabled, [aria-disabled="true"]) {
+    background-image: var(--primary-gradient-hover);
+    box-shadow: var(--glow-primary-hover);
+    translate: 0 -1px;
+  }
+  &:active:not(:disabled, [aria-disabled="true"]) {
+    translate: 0 0;
+    filter: brightness(0.94) saturate(1.1);
+    box-shadow: var(--glow-primary);
+  }
+}
+@utility fill-secondary {
+  background-color: var(--secondary);
+  background-image: var(--secondary-gradient);
+  color: var(--secondary-foreground);
+  box-shadow: var(--glow-secondary);
+  transition:
+    translate 220ms var(--spring),
+    box-shadow 200ms var(--ease-out-soft),
+    filter 200ms var(--ease-out-soft);
+  &:hover:not(:disabled, [aria-disabled="true"]) {
+    filter: brightness(1.06) saturate(1.08);
+    translate: 0 -1px;
+  }
+  &:active:not(:disabled, [aria-disabled="true"]) {
+    translate: 0 0;
+    filter: brightness(0.95);
+  }
+}
+@utility fill-ink {
+  background-color: var(--ink);
+  background-image: var(--ink-gradient);
+  color: var(--ink-foreground);
+  box-shadow: var(--glow-ink);
+  transition:
+    translate 220ms var(--spring),
+    box-shadow 200ms var(--ease-out-soft),
+    filter 200ms var(--ease-out-soft);
+  &:hover:not(:disabled, [aria-disabled="true"]) {
+    filter: brightness(1.12) saturate(1.1);
+    translate: 0 -1px;
+  }
+  &:active:not(:disabled, [aria-disabled="true"]) {
+    translate: 0 0;
+    filter: brightness(0.92);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fill-primary,
+  .fill-secondary,
+  .fill-ink {
+    transition-property: box-shadow, filter, background-image;
+    translate: none !important;
+  }
+}
+
+/* Interactive card: a tinted wash and a gradient edge fade in, the card lifts, the shadow glows. */
+@utility surface-interactive {
+  position: relative;
+  transition:
+    translate 240ms var(--spring),
+    box-shadow 220ms var(--ease-out-soft),
+    background-color 200ms var(--ease-out-soft);
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 1.5px;
+    background: var(--edge-gradient);
+    -webkit-mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask:
+      linear-gradient(#000 0 0) content-box exclude,
+      linear-gradient(#000 0 0);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 200ms var(--ease-out-soft);
+  }
+  &:is(:hover, :has(a:hover, a:focus-visible, button:hover)) {
+    translate: 0 -3px;
+    box-shadow: var(--glass-edge), var(--glow-card);
+    background-image: linear-gradient(0deg, var(--hover-wash), var(--hover-wash));
+  }
+  &:is(:hover, :has(a:hover, a:focus-visible, button:hover))::after {
+    opacity: 1;
+  }
+  &:active {
+    translate: 0 -1px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .surface-interactive {
+    transition-property: box-shadow, background-color;
+  }
+  .surface-interactive:is(:hover, :has(a:hover, a:focus-visible, button:hover)),
+  .surface-interactive:active {
+    translate: none;
+  }
+}
+
+/* Featured card: a gradient hairline (aqua to coral) and a faint hero wash. One or two per screen. */
+@utility featured {
+  position: relative;
+  background-image: var(--hero-wash);
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 1px;
+    background: var(--edge-gradient);
+    -webkit-mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask:
+      linear-gradient(#000 0 0) content-box exclude,
+      linear-gradient(#000 0 0);
+    pointer-events: none;
+  }
+}
+
+/* Gradient text for one or two hero numbers. Falls back to the plain ink colour; both
+   gradient ends pass 4.5:1 on cards (checked by contrast.mjs). */
+@utility text-gradient {
+  color: var(--foreground);
+  @supports (background-clip: text) or (-webkit-background-clip: text) {
+    background-image: var(--text-gradient);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    color: transparent;
+  }
+}
+
+/* Nav pill: the gradient indicator springs in behind the icon when the item becomes current. */
+@utility nav-pill {
+  position: relative;
+  isolation: isolate;
+  transition:
+    color 160ms var(--ease-out-soft),
+    background-color 160ms var(--ease-out-soft);
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    background-image: var(--primary-gradient);
+    background-color: var(--primary-mid);
+    box-shadow: var(--glow-primary);
+    opacity: 0;
+    scale: 0.5;
+    transition:
+      opacity 160ms var(--ease-out-soft),
+      scale 340ms var(--spring);
+  }
+  &[aria-current="page"]::before,
+  &.active::before {
+    opacity: 1;
+    scale: 1;
+  }
+  & > svg {
+    transition: scale 240ms var(--spring);
+  }
+  &:hover > svg {
+    scale: 1.12;
+  }
+  &:active > svg {
+    scale: 0.92;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .nav-pill::before {
+    scale: 1;
+    transition-property: opacity;
+  }
+  .nav-pill > svg {
+    scale: none !important;
+  }
+}
+
+/* Table rows: a mint wash and a primary edge on hover; the selected row keeps the edge. */
+@keyframes check-pop {
+  0% {
+    scale: 0.4;
+    opacity: 0;
+  }
+  60% {
+    scale: 1.25;
+    opacity: 1;
+  }
+  100% {
+    scale: 1;
+  }
+}
+@keyframes flash-soft {
+  from {
+    background-color: var(--accent-soft);
+    box-shadow: 0 0 0 6px var(--accent-soft);
+  }
+  to {
+    background-color: transparent;
+    box-shadow: 0 0 0 6px transparent;
+  }
+}
+.number-flash {
+  border-radius: 6px;
+  animation: flash-soft 900ms var(--ease-out-soft);
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-slot="checkbox-indicator"] {
+    animation: none !important;
+  }
+}
+
+/* Avatar ring: a thin aqua-to-coral gradient replaces the grey hairline. */
+[data-slot="avatar"]::after {
+  border: 0 !important;
+  padding: 1.5px;
+  background: var(--avatar-ring);
+  mix-blend-mode: normal !important;
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box exclude,
+    linear-gradient(#000 0 0);
+  opacity: 0.7;
 }
