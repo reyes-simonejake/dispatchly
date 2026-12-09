@@ -1,5 +1,6 @@
 /// <reference types="vitest/config" />
 import { rm } from "node:fs/promises";
+import { resolve } from "node:path";
 import { fileURLToPath, URL } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
@@ -22,11 +23,15 @@ export default defineConfig(({ command, mode }) => {
   const useMocks = flag === "true" || (flag === undefined && command === "serve" && !apiUrl);
 
   /** MSW's worker script lives in public/ for dev; keep it out of builds that run without mocks. */
+  let outDir = fileURLToPath(new URL("./dist", import.meta.url));
   const dropWorkerScript: Plugin = {
     name: "drop-mock-service-worker",
     apply: "build",
+    configResolved(config) {
+      outDir = resolve(config.root, config.build.outDir);
+    },
     closeBundle: async () => {
-      if (!useMocks) await rm(fileURLToPath(new URL("./dist/mockServiceWorker.js", import.meta.url)), { force: true });
+      if (!useMocks) await rm(resolve(outDir, "mockServiceWorker.js"), { force: true });
     },
   };
 
