@@ -25,4 +25,4 @@ tests/flows.spec.ts    mock scenarios, command palette, Today hold-to-finish, jo
 tests/a11y.spec.ts     axe on Dashboard, Inquiries, Invoices and Today, light and dark
 ```
 
-A test that exposes a real bug is marked `test.fixme` with the reason and a handoff in `handoffs/`; none are open now.
+A test that exposes a real bug is marked `test.fail` (it passes while the bug exists and turns red the day it is fixed) with the reason and a handoff in `handoffs/`. Open: D1 to D4 in `handoffs/2026-12-10-qa-to-frontend-visual-defects.md`. Run with a free port: `E2E_PORT=5391 VITE_USE_MOCKS=true pnpm e2e`.
