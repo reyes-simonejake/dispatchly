@@ -151,12 +151,12 @@ function LeadContextMenu({ lead, actions, lk }: { lead: Lead; actions: Actions; 
   );
 }
 
-/** Call, message and hand over: shown when the row is hovered or has focus. */
+/** Call, message and hand over: shown when the row is hovered or has focus, in the trailing cell so they never sit over the name. */
 function QuickActions({ lead, actions, lk }: { lead: Lead; actions: Actions; lk: Lookups }) {
   const btn =
     "grid size-8 place-items-center rounded-full bg-card text-foreground ring-1 ring-border outline-none transition-[background-color,scale] hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 active:scale-[0.96] [&_svg]:size-3.5";
   return (
-    <div className="pointer-events-none absolute top-1/2 right-0 flex -translate-y-1/2 items-center gap-1 rounded-full bg-(--row-bg) py-0.5 pl-3 opacity-0 transition-opacity duration-(--duration-fast) group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100 has-[[data-state=open]]:pointer-events-auto has-[[data-state=open]]:opacity-100">
+    <div className="pointer-events-none flex items-center gap-1 opacity-0 transition-opacity duration-(--duration-fast) group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100 has-[[data-state=open]]:pointer-events-auto has-[[data-state=open]]:opacity-100">
       <a href={tel(lead.phone)} className={btn} aria-label={`Call ${lead.customerName}`} onClick={(e) => e.stopPropagation()}>
         <Phone aria-hidden />
       </a>
@@ -191,7 +191,7 @@ function makeColumns(lk: Lookups, showCity: boolean, actions: Actions, urgent: R
       cell: (c) => {
         const l = c.row.original;
         return (
-          <div className="relative flex min-w-0 items-center gap-2">
+          <div className="flex min-w-0 items-center gap-2">
             <NameHoverCard
               name={l.customerName}
               subtitle={`${lk.service(l.serviceId)} in ${lk.city(l.cityId)}`}
@@ -206,7 +206,6 @@ function makeColumns(lk: Lookups, showCity: boolean, actions: Actions, urgent: R
                 <TextCell strong primary={c.getValue()} secondary={lk.service(l.serviceId)} leading={<PersonAvatar name={c.getValue()} size="md" />} />
               </div>
             </NameHoverCard>
-            <QuickActions lead={l} actions={actions} lk={lk} />
           </div>
         );
       },
@@ -258,10 +257,15 @@ function makeColumns(lk: Lookups, showCity: boolean, actions: Actions, urgent: R
     h.display({
       id: "actions",
       header: () => <span className="sr-only">Actions</span>,
-      meta: { width: "3.5rem", align: "right" },
+      meta: { width: "9.5rem", align: "right" },
       enableSorting: false,
       enableHiding: false,
-      cell: (c) => <LeadMenu lead={c.row.original} actions={actions} />,
+      cell: (c) => (
+        <div className="flex items-center justify-end gap-1">
+          <QuickActions lead={c.row.original} actions={actions} lk={lk} />
+          <LeadMenu lead={c.row.original} actions={actions} />
+        </div>
+      ),
     }),
   ];
 }
