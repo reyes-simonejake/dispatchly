@@ -28,3 +28,10 @@ export const CurrentPrincipal = createParamDecorator((_: unknown, ctx: Execution
   if (!req.principal) throw new Error("CurrentPrincipal used on a route without authentication");
   return req.principal;
 });
+
+export const NO_TENANT_TX = "dispatchly:noTenantTransaction";
+/**
+ * The route is authenticated but must NOT run inside the request transaction (it needs SYSTEM-only tables, e.g.
+ * "log out everywhere"). The handler then opens runAsSystem() itself and MUST re-check the caller (stale token).
+ */
+export const NoTenantTransaction = () => SetMetadata(NO_TENANT_TX, true);

@@ -1,5 +1,7 @@
 import { type CallHandler, type ExecutionContext, Inject, Injectable, type NestInterceptor } from "@nestjs/common";
 import { from, lastValueFrom, type Observable } from "rxjs";
+import { Reflector } from "@nestjs/core";
+import { NO_TENANT_TX } from "../auth/decorators.js";
 import { PRINCIPAL_VALIDATOR, type PrincipalValidator } from "../auth/principal-validator.js";
 import type { AuthenticatedRequest } from "../auth/request.js";
 import { ProblemException } from "../common/problem-details.js";
@@ -18,12 +20,14 @@ export class TenantTransactionInterceptor implements NestInterceptor {
   constructor(
     private readonly db: DbContextService,
     @Inject(PRINCIPAL_VALIDATOR) private readonly validator: PrincipalValidator,
+    private readonly reflector: Reflector,
   ) {}
 
   intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
     if (context.getType() !== "http") return next.handle();
     const req = context.switchToHttp().getRequest<AuthenticatedRequest>();
     if (!req.principal) return next.handle();
+    if (this.reflector.getAllAndOverride<boolean>(NO_TENANT_TX, [context.getHandler(), context.getClass()])) return next.handle();
     const principal = req.principal;
     // Missing iat cannot happen (JwtAuthGuard requires it); epoch 0 fails closed against sessionsValidAfter.
     const issuedAt = req.tokenIssuedAt ?? new Date(0);
