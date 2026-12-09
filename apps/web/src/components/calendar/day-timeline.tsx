@@ -381,7 +381,7 @@ export function DayTimeline({ jobs, day, isToday, people, canEdit }: { jobs: Job
                     <span className="truncate text-sm font-medium">{row.name}</span>
                     <span className="truncate text-xs text-muted-foreground nums">
                       {clashIds.size ? (
-                        <span className="mr-1 inline-flex h-4 items-center rounded-full bg-status-late-soft px-1.5 text-[10px] font-medium text-status-late">Double-booked</span>
+                        <span className="mr-1 inline-flex h-4 items-center rounded-full bg-primary px-1.5 text-[10px] font-medium text-primary-foreground">Double-booked</span>
                       ) : null}
                       {row.list.length} {row.list.length === 1 ? "job" : "jobs"} · {Math.round(hours * 10) / 10} h
                     </span>
@@ -451,8 +451,8 @@ export function DayTimeline({ jobs, day, isToday, people, canEdit }: { jobs: Job
 
           {showNow ? (
             <div aria-hidden className="pointer-events-none absolute top-11 bottom-0 z-[15]" style={{ left: `calc(${CREW_COL} + 1rem)`, right: "1rem" }}>
-              <span className="absolute inset-y-0 w-0.5 -translate-x-1/2 bg-secondary-strong" style={{ left: `${pct(nowH)}%` }}>
-                <span className="absolute -top-1.5 left-1/2 size-3 -translate-x-1/2 rounded-full bg-secondary-strong ring-2 ring-card" />
+              <span className="absolute inset-y-0 w-0.5 -translate-x-1/2 bg-foreground" style={{ left: `${pct(nowH)}%` }}>
+                <span className="dot-accent absolute -top-1.5 left-1/2 size-3 -translate-x-1/2 rounded-full" />
               </span>
             </div>
           ) : null}

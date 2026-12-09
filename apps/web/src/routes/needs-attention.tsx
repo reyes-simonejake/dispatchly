@@ -143,7 +143,7 @@ export function NeedsAttentionTable({ limit = 7 }: { limit?: number }) {
               <TextCell strong primary={it.title} secondary={`${it.city} · ${it.detail}`} />
             </td>
             <td>
-              {/* Red late chip only for the top three; the rest read quieter so the first rows stand out. */}
+              {/* Solid accent only for the top three; the rest read quieter so the first rows stand out. */}
               <Status tone={it.status.tone === "actNow" && index >= 3 ? "atRisk" : it.status.tone} label={it.status.label} />
             </td>
             <td>

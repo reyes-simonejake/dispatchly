@@ -67,7 +67,7 @@ function Delta({ value, lowerIsBetter = false, previousLabel }: { value: PeriodV
       <span
         className={cn(
           "inline-flex h-6 shrink-0 items-center gap-1 rounded-full pr-2.5 pl-1.5 font-medium nums [&_svg]:size-3.5",
-          better ? "bg-status-done-soft text-status-done" : "bg-status-late-soft text-status-late",
+          better ? "bg-secondary text-foreground" : "bg-accent-soft text-foreground",
         )}
       >
         <Icon aria-hidden />
@@ -169,8 +169,8 @@ function OpenLeadsCard({ summary, lk }: { summary: DashboardSummary; lk: Lookups
                 >
                   <span className="min-w-0 flex-1 truncate">{c.name}</span>
                   <span className="text-muted-foreground nums">{c.open} waiting</span>
-                  <span className={cn("inline-flex w-16 items-center justify-end gap-1.5 nums", c.late ? "font-medium text-status-late" : "text-muted-foreground")}>
-                    {c.late ? <span aria-hidden className="size-2 rounded-full bg-status-late-dot" /> : null}
+                  <span className={cn("inline-flex w-16 items-center justify-end gap-1.5 nums", c.late ? "font-medium" : "text-muted-foreground")}>
+                    {c.late ? <span aria-hidden className="dot-accent size-2 rounded-full" /> : null}
                     {c.late ? `${c.late} late` : "on time"}
                   </span>
                 </Link>
@@ -212,7 +212,7 @@ function CrewCard({ summary, lk }: { summary: DashboardSummary; lk: Lookups }) {
                 {r.name} <span className="text-muted-foreground nums">· {r.bookedHours} of {r.availableHours} h booked</span>
               </span>
               {r.ratio > 1 ? (
-                <span className="inline-flex h-5 items-center rounded-full bg-status-risk-soft px-2 text-xs font-medium text-status-risk nums">Too busy · {formatPercent(r.ratio)}</span>
+                <span className="inline-flex h-5 items-center rounded-full bg-primary px-2 text-xs font-medium text-primary-foreground nums">Too busy · {formatPercent(r.ratio)}</span>
               ) : (
                 <span className="text-xs text-muted-foreground nums">{formatPercent(r.ratio)}</span>
               )}
