@@ -12,6 +12,7 @@ import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, ChevronsUpDown, Columns3
 import { type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { iconButtonClass } from "@/components/common/icon-button";
 import { SwitchPanel } from "@/components/common/switch-panel";
+import { EmptyState } from "@/components/states/states";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
@@ -592,20 +593,19 @@ export function DataTable<T extends RowData>(props: DataTableProps<T>) {
 
 function FilteredEmpty({ noun, isFiltered, onClearFilters }: { noun: string; isFiltered: boolean; onClearFilters: () => void }) {
   return (
-    <div className="mx-auto flex max-w-sm flex-col items-center gap-3 text-center">
-      <span className="grid size-12 place-items-center rounded-full bg-muted text-muted-foreground [&_svg]:block [&_svg]:size-5">
-        <SearchX aria-hidden />
-      </span>
-      <div className="grid gap-1">
-        <p className="text-base font-medium">No {noun} match your search</p>
-        <p className="text-sm text-muted-foreground">Try a different word, or clear the search to see them all again.</p>
-      </div>
-      {isFiltered ? (
-        <Button variant="outline" size="sm" onClick={onClearFilters}>
-          Clear search
-        </Button>
-      ) : null}
-    </div>
+    <EmptyState
+      size="panel"
+      icon={SearchX}
+      title={`No ${noun} match`}
+      description="Nothing fits the search or filters you chose. Try a different word, or clear them to see everyone again."
+      action={
+        isFiltered ? (
+          <Button variant="outline" size="sm" className="h-10 rounded-full px-4" onClick={onClearFilters}>
+            Clear filters
+          </Button>
+        ) : undefined
+      }
+    />
   );
 }
 

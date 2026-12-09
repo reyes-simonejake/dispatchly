@@ -10,7 +10,7 @@ import { queries } from "@/api/queries";
 import { AddStaffForm } from "@/api/schemas";
 import type { StaffMember } from "@/api/types";
 import { PersonAvatar } from "@/components/common/person-avatar";
-import { NumberCell, RowActions, TextCell, Truncate } from "@/components/data-table/cells";
+import { Missing, NumberCell, RowActions, TextCell, Truncate } from "@/components/data-table/cells";
 import { DataTable } from "@/components/data-table/data-table";
 import { columnHelper } from "@/components/data-table/features";
 import { SearchInput, SegmentTabs } from "@/components/data-table/toolbar";
@@ -57,11 +57,11 @@ function makeColumns(lk: Lookups, showCity: boolean, actions: Actions) {
       enableSorting: false,
       cell: (c) => (c.getValue() ? <Truncate className="text-sm">{c.getValue()}</Truncate> : <span className="text-sm text-muted-foreground">Manages the city</span>),
     }),
-    h.accessor("phone", { header: "Phone", meta: { label: "Phone", width: "13%", priority: 3 }, enableSorting: false, cell: (c) => <span className="text-sm nums">{c.getValue()}</span> }),
+    h.accessor("phone", { header: "Phone", meta: { label: "Phone", width: "13%", priority: 3 }, enableSorting: false, cell: (c) => (c.getValue() ? <Truncate className="text-sm nums">{c.getValue()}</Truncate> : <Missing label="No phone" />) }),
     h.accessor("weeklyHours", { header: "Hours a week", meta: { label: "Hours a week", width: "8rem", priority: 2, align: "right" }, sortFn: "basic", cell: (c) => <NumberCell value={c.getValue()} /> }),
     h.accessor("active", {
       header: "Status",
-      meta: { label: "Status", width: "8rem" },
+      meta: { label: "Status", width: "10.5rem" },
       sortFn: "basic",
       cell: (c) => (c.getValue() ? <Status tone="normal" label="Working" /> : <Status tone="closed" label="Not working now" />),
     }),

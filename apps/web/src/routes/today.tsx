@@ -138,7 +138,7 @@ function TodayScreen() {
       <header className="flex max-w-xl flex-col gap-1">
         <p className="text-sm text-muted-foreground">{formatWeekday(today)}</p>
         <h1 className="text-[1.75rem] leading-tight font-normal tracking-[-0.02em] sm:text-[2rem]">
-          {query.data ? (upcoming.length === 0 ? "You’re all done for today" : `${upcoming.length} ${upcoming.length === 1 ? "job" : "jobs"} to go`) : "Today"}
+          {query.data ? (query.data.length === 0 ? "Nothing booked for today" : upcoming.length === 0 ? "You’re all done for today" : `${upcoming.length} ${upcoming.length === 1 ? "job" : "jobs"} to go`) : "Today"}
         </h1>
       </header>
       <QueryView

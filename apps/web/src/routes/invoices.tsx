@@ -26,6 +26,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { downloadCsv } from "@/lib/csv";
 import { CSV_CURRENCY, formatDay, moneyForCsv } from "@/lib/format";
 import { useLookups } from "@/lib/lookups";
+import { useNewParam } from "@/lib/use-new-param";
 import { useScope, useSession } from "@/lib/session";
 import { useNow } from "@/lib/use-now";
 import { RouteGate } from "./route-gate";
@@ -254,7 +255,7 @@ function InvoicesWorkspace({ invoices }: { invoices: Invoice[] }) {
 }
 
 function InvoicesHeader({ onExport }: { onExport?: () => void }) {
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useNewParam();
   const { persona } = useSession();
   const isSub = persona.role === "SUBCONTRACTOR";
   return (
@@ -323,7 +324,8 @@ function InvoicesScreen() {
               ? "When you finish a job, the payment for it shows up here with the date you’ll be paid."
               : "A bill is made for you when a job is finished. Once it’s sent, you can see here when it gets paid."
           }
-          action={<LinkButton to="/jobs">{isSub ? "See my jobs" : "See finished jobs"}</LinkButton>}
+          action={isSub ? <LinkButton to="/jobs">See my jobs</LinkButton> : <LinkButton to="/invoices?new=1" variant="default">Create an invoice</LinkButton>}
+          secondary={isSub ? undefined : <LinkButton to="/jobs?seg=done">See finished jobs</LinkButton>}
         />,
       )}
     >

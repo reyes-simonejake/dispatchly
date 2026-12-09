@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
-import { BookUser, CalendarPlus, Compass, FlaskConical, Inbox, Keyboard, Plus, UserRound, UserRoundPlus } from "lucide-react";
+import { BookUser, CalendarPlus, Compass, FlaskConical, Inbox, Keyboard, Plus, SearchX, UserRound, UserRoundPlus } from "lucide-react";
 import { queries } from "@/api/queries";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import {
   Command,
@@ -14,6 +14,7 @@ import {
   CommandSeparator,
   CommandShortcut,
 } from "@/components/ui/command";
+import { EmptyState } from "@/components/states/states";
 import { homePath, labelFor, navFor, ROLE_LABEL } from "@/lib/nav";
 import { useScope, useSession } from "@/lib/session";
 import { useTheme } from "@/lib/theme";
@@ -37,6 +38,7 @@ export function CommandPalette({ open, onOpenChange, onShortcuts, onTour }: Comm
   const waiting = (leads.data ?? []).filter((l) => l.status === "NEW" && l.assigneeId === null).slice(0, 6);
   const { setTheme } = useTheme();
   const navigate = useNavigate();
+  const [typed, setTyped] = useState("");
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -49,6 +51,10 @@ export function CommandPalette({ open, onOpenChange, onShortcuts, onTour }: Comm
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [open, onOpenChange]);
 
+  useEffect(() => {
+    if (!open) setTyped("");
+  }, [open]);
+
   const run = (action: () => void) => () => {
     onOpenChange(false);
     action();
@@ -57,9 +63,17 @@ export function CommandPalette({ open, onOpenChange, onShortcuts, onTour }: Comm
   return (
     <CommandDialog open={open} onOpenChange={onOpenChange} title="Search" description="Go to a page, see the app as someone else, or change the look.">
       <Command>
-        <CommandInput placeholder="Type a page, a customer, “add” or “dark”…" />
+        <CommandInput value={typed} onValueChange={setTyped} placeholder="Type a page, a customer, “add” or “dark”…" />
         <CommandList>
-          <CommandEmpty>Nothing matches. Try another word.</CommandEmpty>
+          <CommandEmpty className="py-0">
+            <EmptyState
+              size="compact"
+              icon={SearchX}
+              title={typed.trim() ? `Nothing matches “${typed.trim().slice(0, 40)}”` : "Nothing to show"}
+              description="Try a page name like “jobs”, a customer’s name, or a word like “add” or “dark”."
+              className="min-w-0 [&_[data-slot=empty-title]]:break-words"
+            />
+          </CommandEmpty>
           {isManager ? (
             <>
               <CommandGroup heading="Do something">

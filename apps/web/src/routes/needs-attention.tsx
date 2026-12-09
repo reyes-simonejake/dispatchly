@@ -1,10 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
-import { CheckCircle2 } from "lucide-react";
+import { CheckCircle2, Megaphone } from "lucide-react";
 import { useNavigate } from "react-router";
 import { queries } from "@/api/queries";
 import type { DashboardSummary, Invoice, Lead } from "@/api/types";
-import { DateCell, IdCell, MoneyCell, NumberCell, RowActions, TextCell } from "@/components/data-table/cells";
-import { ErrorState } from "@/components/states/states";
+import { DateCell, IdCell, Missing, MoneyCell, NumberCell, RowActions, TextCell } from "@/components/data-table/cells";
+import { EmptyState, ErrorState } from "@/components/states/states";
 import { Status } from "@/components/status";
 import { Skeleton } from "@/components/ui/skeleton";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
@@ -113,16 +113,14 @@ export function NeedsAttentionTable({ limit = 7 }: { limit?: number }) {
     );
 
   const items = buildItems(leads.data, invoices.data, now, lk);
-  if (items.length === 0)
-    return (
-      <div className="grid min-h-48 place-items-center rounded-xl bg-muted/60 p-6 text-center">
-        <div className="grid justify-items-center gap-2">
-          <CheckCircle2 aria-hidden className="size-5" />
-          <p className="font-medium">All caught up</p>
-          <p className="max-w-sm text-sm text-muted-foreground">Everyone has had a reply, every inquiry has someone on it, and no one is late paying.</p>
-        </div>
-      </div>
+  if (items.length === 0) {
+    const nothingYet = leads.data.length === 0 && invoices.data.length === 0;
+    return nothingYet ? (
+      <EmptyState size="panel" icon={CheckCircle2} title="Nothing to do yet" description="When someone asks for a cleaning or a payment runs late, it lands here with what to do next." />
+    ) : (
+      <EmptyState size="panel" icon={CheckCircle2} title="All caught up" description="Everyone has had a reply, every inquiry has someone on it, and no one is late paying." />
     );
+  }
 
   return (
     <div className="grid gap-3">
@@ -170,7 +168,8 @@ export function NeedsAttentionTable({ limit = 7 }: { limit?: number }) {
 
 export function LeadSourcesTable({ rows }: { rows: DashboardSummary["leadSources"] }) {
   const sorted = [...rows].sort((a, b) => b.revenueMinor - a.revenueMinor);
-  if (sorted.length === 0) return <p className="rounded-xl bg-muted/60 p-6 text-sm text-muted-foreground">No one asked about a cleaning in the last 30 days.</p>;
+  if (sorted.length === 0)
+    return <EmptyState size="panel" icon={Megaphone} title="No inquiries in this period" description="Once people ask about a cleaning, you will see which ad or referral brought them and what each booking cost." />;
   return (
     <MiniTable
       caption="Where customers found us, last 30 days"
@@ -195,10 +194,10 @@ export function LeadSourcesTable({ rows }: { rows: DashboardSummary["leadSources
           <td className="text-right">
             <NumberCell value={r.booked} />
           </td>
-          <td className="text-right nums">{r.leads ? formatPercent(r.booked / r.leads) : "–"}</td>
+          <td className="text-right nums">{r.leads ? formatPercent(r.booked / r.leads) : <Missing label="No inquiries" align="right" />}</td>
           <td className="text-right">{r.spendMinor === null ? <span className="text-muted-foreground">Free</span> : <MoneyCell minor={r.spendMinor} />}</td>
           <td className="text-right nums">
-            {r.spendMinor === null ? <span className="text-muted-foreground">–</span> : r.booked ? formatMoney(Math.round(r.spendMinor / r.booked)) : <span className="font-medium">No bookings yet</span>}
+            {r.spendMinor === null ? <Missing label="No ad cost" align="right" /> : r.booked ? formatMoney(Math.round(r.spendMinor / r.booked)) : <span className="font-medium">No bookings yet</span>}
           </td>
           <td className="text-right">
             <MoneyCell minor={r.revenueMinor} />

@@ -5,7 +5,7 @@ import { iconButtonClass } from "@/components/common/icon-button";
 import { PersonAvatar } from "@/components/common/person-avatar";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { formatFull, formatInteger, formatMoney, formatWhen } from "@/lib/format";
+import { formatFull, formatInteger, formatMoney, formatMoneyFit, formatWhen } from "@/lib/format";
 import { useNow } from "@/lib/use-now";
 import { cn } from "@/lib/utils";
 
@@ -77,12 +77,28 @@ export function PersonCell({ name, secondary }: { name: string | null; secondary
 }
 
 export function MoneyCell({ minor, muted }: { minor: Money | null | undefined; muted?: boolean }) {
-  if (minor === null || minor === undefined) return <span className="text-sm text-muted-foreground">None</span>;
-  return <span className={cn("text-sm whitespace-nowrap nums", muted && "text-muted-foreground")}>{formatMoney(minor)}</span>;
+  if (minor === null || minor === undefined) return <Missing label="No amount" />;
+  return (
+    <span title={formatMoney(minor)} className={cn("block truncate text-sm whitespace-nowrap nums", muted && "text-muted-foreground")}>
+      {formatMoneyFit(minor)}
+    </span>
+  );
+}
+
+/**
+ * The one placeholder for a value that is not there (no phone, no owner, no amount): a muted dash
+ * that reads "No phone" to a screen reader. Same width and baseline as a real value, so cells never collapse.
+ */
+export function Missing({ label, align }: { label: string; align?: "right" }) {
+  return (
+    <span role="img" aria-label={label} title={label} className={cn("block text-sm text-muted-foreground select-none", align === "right" && "text-right")}>
+      —
+    </span>
+  );
 }
 
 export function NumberCell({ value, suffix }: { value: number | null; suffix?: string }) {
-  if (value === null) return <span className="text-sm text-muted-foreground">None</span>;
+  if (value === null) return <Missing label="No value" align="right" />;
   return (
     <span className="text-sm whitespace-nowrap nums">
       {formatInteger(value)}
@@ -93,7 +109,7 @@ export function NumberCell({ value, suffix }: { value: number | null; suffix?: s
 
 export function DateCell({ iso, withTime, empty = "Never" }: { iso: string | null; withTime?: boolean; empty?: string }) {
   const now = useNow();
-  if (!iso) return <span className="text-sm text-muted-foreground">{empty}</span>;
+  if (!iso) return <Missing label={empty === "Never" ? "Never" : empty} />;
   return (
     <Tooltip>
       <TooltipTrigger asChild>

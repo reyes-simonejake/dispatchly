@@ -10,6 +10,8 @@ import type { Lookups } from "@/lib/lookups";
 import { undoToast } from "@/lib/optimistic";
 import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
+import { ChartEmpty } from "@/components/states/states";
+import { LinkButton } from "@/components/link-button";
 import { Card } from "./card";
 
 const DAY = 86_400_000;
@@ -310,6 +312,7 @@ export function RevenueChartCard({ summary, lk }: { summary: DashboardSummary; l
   // Tabs live in the URL so a shared link opens the same view.
   const [params, setParams] = useSearchParams();
   const view = params.get("revenue") === "city" ? "city" : "week";
+  const hasMoney = summary.revenueByWeek.some((w) => w.paidMinor + w.unpaidMinor > 0) || summary.revenueByCity.some((c) => c.revenueMinor > 0);
   const setView = (v: "week" | "city") => setParams((p) => (v === "week" ? p.delete("revenue") : p.set("revenue", v), p), { replace: true });
   return (
     <Card
@@ -331,7 +334,17 @@ export function RevenueChartCard({ summary, lk }: { summary: DashboardSummary; l
       }
     >
       <SwitchPanel value={view} order={["week", "city"]} animateHeight={false} className="flex flex-1 flex-col">
-        {view === "week" ? <WeekChart summary={summary} /> : <CityChart summary={summary} lk={lk} />}
+        {!hasMoney ? (
+          <ChartEmpty
+            title="No money yet"
+            description="Bars appear once your first job is finished and billed."
+            action={<LinkButton to="/jobs" variant="outline" size="sm">See jobs</LinkButton>}
+          />
+        ) : view === "week" ? (
+          <WeekChart summary={summary} />
+        ) : (
+          <CityChart summary={summary} lk={lk} />
+        )}
       </SwitchPanel>
     </Card>
   );

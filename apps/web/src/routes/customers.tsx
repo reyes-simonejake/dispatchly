@@ -1,7 +1,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BookUser, Download, Mail, Phone, Plus } from "lucide-react";
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useMemo } from "react";
 import { useForm } from "react-hook-form";
 import { toast } from "sonner";
 import type { z } from "zod";
@@ -10,7 +10,7 @@ import { queries } from "@/api/queries";
 import { AddCustomerForm } from "@/api/schemas";
 import type { Customer } from "@/api/types";
 import { PersonAvatar } from "@/components/common/person-avatar";
-import { bulkButtonClass, DateCell, MoneyCell, NumberCell, RowActions, TextCell, Truncate } from "@/components/data-table/cells";
+import { bulkButtonClass, DateCell, Missing, MoneyCell, NumberCell, RowActions, TextCell, Truncate } from "@/components/data-table/cells";
 import { DataTable } from "@/components/data-table/data-table";
 import { columnHelper } from "@/components/data-table/features";
 import { SearchInput, SegmentTabs } from "@/components/data-table/toolbar";
@@ -27,6 +27,7 @@ import { Input } from "@/components/ui/input";
 import { downloadCsv } from "@/lib/csv";
 import { CSV_CURRENCY, formatDay, formatMoney, moneyForCsv } from "@/lib/format";
 import { type Lookups, useLookups } from "@/lib/lookups";
+import { useNewParam } from "@/lib/use-new-param";
 import { useScope, useSession } from "@/lib/session";
 import { useNow } from "@/lib/use-now";
 import { RouteGate, ScreenHeader } from "./route-gate";
@@ -56,13 +57,13 @@ function makeColumns(lk: Lookups, showCity: boolean, open: (c: Customer) => void
       enableHiding: false,
       cell: (c) => <TextCell strong primary={c.getValue()} secondary={showCity ? lk.city(c.row.original.cityId) : undefined} leading={<PersonAvatar name={c.getValue()} size="md" />} />,
     }),
-    h.accessor("phone", { header: "Phone", meta: { label: "Phone", width: "13%", priority: 3 }, enableSorting: false, cell: (c) => <span className="nums">{c.getValue()}</span> }),
+    h.accessor("phone", { header: "Phone", meta: { label: "Phone", width: "13%", priority: 3 }, enableSorting: false, cell: (c) => (c.getValue() ? <Truncate className="text-sm nums">{c.getValue()}</Truncate> : <Missing label="No phone" />) }),
     h.accessor((c) => c.email ?? "", {
       id: "email",
       header: "Email",
       meta: { label: "Email", width: "20%", priority: 2 },
       sortFn: "text",
-      cell: (c) => (c.row.original.email ? <Truncate className="text-sm">{c.row.original.email}</Truncate> : <span className="text-sm text-muted-foreground">Not given</span>),
+      cell: (c) => (c.row.original.email ? <Truncate className="text-sm">{c.row.original.email}</Truncate> : <Missing label="No email" />),
     }),
     h.accessor("jobsCount", { header: "Jobs", meta: { label: "Jobs", width: "5.5rem", priority: 3, align: "right" }, sortFn: "basic", cell: (c) => <NumberCell value={c.getValue()} /> }),
     h.accessor("lifetimeValueMinor", { header: "Total spent", meta: { label: "Total spent", width: "9rem", align: "right" }, sortFn: "basic", cell: (c) => <MoneyCell minor={c.getValue()} /> }),
@@ -77,7 +78,7 @@ function makeColumns(lk: Lookups, showCity: boolean, open: (c: Customer) => void
         <RowActions label={c.row.original.name}>
           <DropdownMenuItem onSelect={() => open(c.row.original)}>Open details</DropdownMenuItem>
           <DropdownMenuItem asChild>
-            <a href={`tel:${c.row.original.phone.replace(/\s/g, "")}`}>
+            <a href={`tel:${c.row.original.phone.replace(/\s/g, "")}`} aria-disabled={!c.row.original.phone} className={c.row.original.phone ? undefined : "pointer-events-none opacity-50"}>
               <Phone aria-hidden />
               Call
             </a>
@@ -243,7 +244,7 @@ function CustomersTable({ customers }: { customers: Customer[] }) {
 }
 
 function CustomersHeader({ onExport }: { onExport?: () => void }) {
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useNewParam();
   return (
     <>
       <ScreenHeader
@@ -287,7 +288,8 @@ function CustomersScreen() {
           icon={BookUser}
           title="No customers yet"
           description="Someone becomes a customer the first time they book. If they book again, it’s added to the same customer."
-          action={<LinkButton to="/leads">Go to inquiries</LinkButton>}
+          action={<LinkButton to="/customers?new=1" variant="default">Add a customer</LinkButton>}
+          secondary={<LinkButton to="/leads">Go to inquiries</LinkButton>}
         />,
       )}
     >

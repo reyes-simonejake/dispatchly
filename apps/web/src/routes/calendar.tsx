@@ -9,7 +9,7 @@ import { TONE } from "@/components/calendar/geometry";
 import { WeekGrid } from "@/components/calendar/week-grid";
 import { iconButtonClass } from "@/components/common/icon-button";
 import { SegmentTabs } from "@/components/data-table/toolbar";
-import { EmptyState, QueryView } from "@/components/states/states";
+import { EmptyState, EmptyStrip, QueryView } from "@/components/states/states";
 import { JOB_STATUS } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -133,20 +133,34 @@ function CalendarScreen() {
             title={view === "week" ? "No jobs booked this week" : "No jobs booked this day"}
             description="When a job is booked, it shows up here next to the cleaner doing it."
             action={
-              <Button variant="secondary" onClick={() => write(view, offset + (view === "week" ? 7 : 1))}>
+              <Button variant="secondary" className="h-10 rounded-full px-4" onClick={() => write(view, offset + (view === "week" ? 7 : 1))}>
                 {view === "week" ? "Look at the next week" : "Look at the next day"}
               </Button>
             }
           />
         }
       >
-        {(jobs: Job[]) =>
-          view === "week" ? (
-            <WeekGrid jobs={jobs} weekStart={monday} people={people} onOpenDay={openDay} />
-          ) : (
-            <DayTimeline jobs={jobs} day={day} isToday={offset === 0} people={people} canEdit={canEdit} />
-          )
-        }
+        {(jobs: Job[]) => (
+          <>
+            {jobs.length === 0 ? (
+              <EmptyStrip
+                icon={CalendarDays}
+                title={view === "week" ? "No jobs booked this week." : "No jobs booked this day."}
+                description={canEdit && view === "day" ? "Click an empty spot on the grid to book one." : "Jobs show up next to the cleaner doing them."}
+                action={
+                  <Button variant="secondary" className="h-9 rounded-full px-4" onClick={() => write(view, offset + (view === "week" ? 7 : 1))}>
+                    {view === "week" ? "Next week" : "Next day"}
+                  </Button>
+                }
+              />
+            ) : null}
+            {view === "week" ? (
+              <WeekGrid jobs={jobs} weekStart={monday} people={people} onOpenDay={openDay} />
+            ) : (
+              <DayTimeline jobs={jobs} day={day} isToday={offset === 0} people={people} canEdit={canEdit} />
+            )}
+          </>
+        )}
       </QueryView>
     </>
   );

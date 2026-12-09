@@ -1,8 +1,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, Inbox, Mail, MessageSquareText, Phone, Plus, UserRoundPlus } from "lucide-react";
-import { useMemo, useState } from "react";
-import { useSearchParams } from "react-router";
+import { useMemo } from "react";
 import { useForm } from "react-hook-form";
 import type { z } from "zod";
 import { toast } from "sonner";
@@ -45,6 +44,7 @@ import { CHANNEL } from "@/lib/labels";
 import { formatDateTime, formatWhen } from "@/lib/format";
 import { type Lookups, useLookups } from "@/lib/lookups";
 import { useScope, useSession } from "@/lib/session";
+import { useNewParam } from "@/lib/use-new-param";
 import { useNow } from "@/lib/use-now";
 import { RouteGate } from "./route-gate";
 
@@ -156,7 +156,7 @@ function QuickActions({ lead, actions, lk }: { lead: Lead; actions: Actions; lk:
   const btn =
     "grid size-8 place-items-center rounded-full bg-card text-foreground ring-1 ring-border outline-none transition-[background-color,scale] hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 active:scale-[0.96] [&_svg]:size-3.5";
   return (
-    <div className="flex shrink-0 items-center gap-1 opacity-0 transition-opacity duration-(--duration-fast) group-hover/row:opacity-100 group-focus-within/row:opacity-100 has-[[data-state=open]]:opacity-100">
+    <div className="pointer-events-none absolute top-1/2 right-0 flex -translate-y-1/2 items-center gap-1 rounded-full bg-(--row-bg) py-0.5 pl-3 opacity-0 transition-opacity duration-(--duration-fast) group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100 has-[[data-state=open]]:pointer-events-auto has-[[data-state=open]]:opacity-100">
       <a href={tel(lead.phone)} className={btn} aria-label={`Call ${lead.customerName}`} onClick={(e) => e.stopPropagation()}>
         <Phone aria-hidden />
       </a>
@@ -191,7 +191,7 @@ function makeColumns(lk: Lookups, showCity: boolean, actions: Actions, urgent: R
       cell: (c) => {
         const l = c.row.original;
         return (
-          <div className="flex min-w-0 items-center gap-2">
+          <div className="relative flex min-w-0 items-center gap-2">
             <NameHoverCard
               name={l.customerName}
               subtitle={`${lk.service(l.serviceId)} in ${lk.city(l.cityId)}`}
@@ -490,14 +490,8 @@ const SORT = { id: "createdAt", desc: true };
 
 function LeadsHeader({ leads, onExport }: { leads?: Lead[]; onExport?: () => void }) {
   const now = useNow();
-  const [params, setParams] = useSearchParams();
-  // ?new=1 (from ⌘K "Add an inquiry" / "Book a job") opens the form straight away.
-  const [addingLocal, setAddingLocal] = useState(false);
-  const adding = addingLocal || params.get("new") === "1";
-  const setAdding = (o: boolean) => {
-    setAddingLocal(o);
-    if (!o && params.has("new")) setParams((p) => (p.delete("new"), p), { replace: true });
-  };
+  // ?new=1 (from ⌘K "Add an inquiry" or an empty state) opens the form straight away.
+  const [adding, setAdding] = useNewParam();
   const overdue = leads?.filter((l) => isOpen(l) && Date.parse(l.slaDueAt) < now).length ?? 0;
   const open = leads?.filter(isOpen).length ?? 0;
   return (
@@ -550,7 +544,7 @@ function LeadsScreen() {
             icon={Inbox}
             title="No inquiries yet"
             description="When someone asks about a cleaning, online or by phone, they show up here for your team to reply."
-            action={<LinkButton to="/customers">See your customers</LinkButton>}
+            action={<LinkButton to="/leads?new=1" variant="default">Add an inquiry</LinkButton>}
           />
         </>
       }
