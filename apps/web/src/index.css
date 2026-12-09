@@ -801,18 +801,6 @@
   outline: 2px solid var(--ring-outer);
   outline-offset: 3px;
 }
-@keyframes ring-in {
-  from {
-    outline-offset: 0;
-    outline-color: transparent;
-  }
-}
-@media (prefers-reduced-motion: no-preference) {
-  :focus-visible:not(input, textarea, [role="combobox"], [data-slot="command-input"]) {
-    animation: ring-in 160ms var(--ease-out-soft);
-  }
-}
-
 /* Primary fill: the jewel gradient with a tinted glow. Lifts and brightens on hover. */
 @utility fill-primary {
   background-color: var(--primary-mid);
