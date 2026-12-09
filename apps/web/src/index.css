@@ -16,7 +16,7 @@
  *
  * Contrast reasoning (WCAG 2.x), worst-case backdrop = the darkest point of the canvas
  * wash (#C7D5EA under the top-right blob):
- *   glass 64% white over it                  -> #EBF0F7; muted #586070 5.5:1, ink 15.5:1
+ *   glass 64% white over it                  -> #EBF0F7; muted #4F5766 6.2:1, ink 15.5:1
  *   glass-strong 86% white over it           -> #F7F9FC; muted 6.0:1
  *   ink #111 on lime #C8F031                 -> 14.4:1 (dark: on #D4F55C 15.3:1)
  *   lime on white                            -> 1.3:1, hence fill only, never text
@@ -82,7 +82,7 @@
   --secondary: #ebeef3; /* inputs, inactive pills, inner tiles */
   --secondary-foreground: #18181a;
   --muted: #ebeef3;
-  --muted-foreground: #586070;
+  --muted-foreground: #4f5766;
   --accent: #e7ebf1; /* shadcn hover surface name; not the brand accent */
   --accent-foreground: #18181a;
 
