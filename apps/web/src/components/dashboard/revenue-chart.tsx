@@ -111,7 +111,7 @@ function TooltipCard({ title, rows, total, footer }: { title: string; rows: Arra
 }
 
 function LegendToggle({ series, hidden, onToggle }: { series: Series; hidden: boolean; onToggle: () => void }) {
-  const swatch = series === "paidMinor" ? "bg-primary" : "hatch-accent";
+  const swatch = series === "paidMinor" ? "bg-(image:--primary-gradient)" : "hatch-accent";
   return (
     <button
       type="button"
@@ -178,6 +178,10 @@ function WeekChart({ summary }: { summary: DashboardSummary }) {
       >
         <BarChart data={rows} margin={{ top: 4, right: 0, left: 0, bottom: 0 }} barCategoryGap="28%" accessibilityLayer={false} {...focus.chart}>
           <defs>
+            <linearGradient id="fill-paid" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="var(--primary-hi)" />
+              <stop offset="100%" stopColor="var(--primary)" />
+            </linearGradient>
             <pattern id="hatch-unpaid" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
               <rect width="6" height="6" fill="var(--chart-2)" />
               <rect width="1.5" height="6" fill="var(--hatch-stripe)" />
@@ -195,7 +199,7 @@ function WeekChart({ summary }: { summary: DashboardSummary }) {
                 <TooltipCard
                   title={`Week of ${r.range}`}
                   rows={[
-                    ...(hidden.paidMinor ? [] : [{ label: "Paid", value: r.paidMinor, swatch: "bg-foreground" }]),
+                    ...(hidden.paidMinor ? [] : [{ label: "Paid", value: r.paidMinor, swatch: "bg-(image:--primary-gradient)" }]),
                     ...(hidden.unpaidMinor ? [] : [{ label: "Billed, not paid yet", value: r.unpaidMinor, swatch: "hatch-accent" }]),
                   ]}
                   total={hidden.paidMinor || hidden.unpaidMinor ? undefined : r.paidMinor + r.unpaidMinor}
@@ -213,14 +217,14 @@ function WeekChart({ summary }: { summary: DashboardSummary }) {
               label={{ value: axisMoney(totalOf(activeRow)), position: "insideTopRight", fontSize: 11, fill: "var(--foreground)" }}
             />
           ) : null}
-          <Bar dataKey="paidMinor" stackId="r" hide={hidden.paidMinor} fill="var(--color-paidMinor)" radius={hidden.unpaidMinor ? [4, 4, 4, 4] : [0, 0, 4, 4]} stroke="var(--row-bg)" strokeWidth={2} isAnimationActive={motionOk} animationDuration={500} animationEasing="ease-out">
+          <Bar dataKey="paidMinor" stackId="r" hide={hidden.paidMinor} fill="url(#fill-paid)" radius={hidden.unpaidMinor ? [4, 4, 4, 4] : [0, 0, 4, 4]} stroke="var(--row-bg)" strokeWidth={2} isAnimationActive={motionOk} animationDuration={500} animationEasing="ease-out">
             {rows.map((r, i) => (
-              <Cell key={r.from} fillOpacity={fade(i)} />
+              <Cell key={r.from} fillOpacity={fade(i)} style={{ filter: focus.active === i ? "drop-shadow(0 4px 10px var(--edge-hover))" : undefined, transition: "fill-opacity 160ms, filter 200ms" }} />
             ))}
           </Bar>
           <Bar dataKey="unpaidMinor" stackId="r" hide={hidden.unpaidMinor} fill="url(#hatch-unpaid)" radius={hidden.paidMinor ? [4, 4, 4, 4] : [4, 4, 0, 0]} stroke="var(--row-bg)" strokeWidth={2} isAnimationActive={motionOk} animationDuration={500} animationEasing="ease-out">
             {rows.map((r, i) => (
-              <Cell key={r.from} fillOpacity={fade(i)} />
+              <Cell key={r.from} fillOpacity={fade(i)} style={{ filter: focus.active === i ? "drop-shadow(0 4px 10px var(--edge-hover))" : undefined, transition: "fill-opacity 160ms, filter 200ms" }} />
             ))}
           </Bar>
         </BarChart>

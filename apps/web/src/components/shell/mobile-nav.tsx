@@ -31,7 +31,7 @@ export function MobileNav() {
                   className={({ isActive }) =>
                     cn(
                       "flex h-12 items-center gap-3 rounded-full px-3 text-sm font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring/50 [&_svg]:size-5",
-                      isActive ? "bg-ink text-ink-foreground" : "text-foreground hover:bg-muted",
+                      isActive ? "fill-primary" : "text-foreground hover:bg-(--hover-wash) hover:text-accent-strong",
                     )
                   }
                 >

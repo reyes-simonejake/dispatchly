@@ -60,7 +60,7 @@ export function HoldButton({ onConfirm, disabled, children, doneLabel }: { onCon
       onKeyUp={(e) => (e.key === " " || e.key === "Enter") && cancel()}
       onContextMenu={(e) => e.preventDefault()}
       className={cn(
-        "relative isolate h-14 w-full touch-none overflow-hidden rounded-full bg-primary text-base font-medium text-primary-foreground outline-none select-none transition-[scale] focus-visible:ring-3 focus-visible:ring-ring/50 active:scale-[0.98] disabled:opacity-50",
+        "relative isolate h-14 w-full touch-none overflow-hidden rounded-full fill-primary text-base font-medium outline-none select-none transition-[scale] focus-visible:ring-3 focus-visible:ring-ring/50 active:scale-[0.98] disabled:opacity-50",
       )}
     >
       <span aria-hidden className="absolute inset-0 -z-10 origin-left bg-ink/90" style={{ transform: `scaleX(${reduced ? 0 : progress})` }} />
