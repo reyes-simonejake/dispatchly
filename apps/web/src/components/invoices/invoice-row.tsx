@@ -1,5 +1,6 @@
 import { BellRing, Check, Link2, Printer } from "lucide-react";
 import type { Invoice } from "@/api/types";
+import { Truncate } from "@/components/data-table/cells";
 import { PersonAvatar } from "@/components/common/person-avatar";
 import { InvoiceStatusLabel } from "@/components/status";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -70,7 +71,8 @@ export function InvoiceRow({
           >
             <PersonAvatar name={invoice.customerName} size="lg" />
             <span className="grid min-w-0 flex-1 gap-0.5">
-              <span className="truncate text-sm font-medium nums"># {invoice.number}</span>
+              <Truncate className="text-sm font-medium nums">{`# ${invoice.number}`}</Truncate>
+              <span className="truncate text-xs sm:hidden">{invoice.customerName}</span>
               <span className="truncate text-xs text-muted-foreground nums">{statusLine(invoice, now)}</span>
             </span>
             <span className="hidden w-28 shrink-0 sm:block">
