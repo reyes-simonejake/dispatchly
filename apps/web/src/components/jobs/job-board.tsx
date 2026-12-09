@@ -60,7 +60,7 @@ function JobCard({ job, lk, now, overlay = false }: { job: Job; lk: Lookups; now
   return (
     <div
       className={cn(
-        "grid gap-2.5 rounded-xl border border-border bg-(--row-bg) p-3 text-left text-sm transition-[box-shadow,translate,rotate] duration-(--duration-fast)",
+        "grid min-w-0 gap-2.5 rounded-xl border border-border bg-(--row-bg) p-3 text-left text-sm transition-[box-shadow,translate,rotate] duration-(--duration-fast)",
         overlay ? "rotate-1 shadow-(--glass-shadow) ring-2 ring-foreground" : "hover:shadow-(--glass-shadow)",
       )}
     >
@@ -79,7 +79,7 @@ function JobCard({ job, lk, now, overlay = false }: { job: Job; lk: Lookups; now
           <span className="truncate">{lk.person(job.assigneeId)}</span>
         </span>
         {job.priceMinor === undefined ? null : (
-          <span title={formatMoney(job.priceMinor)} className="max-w-[55%] shrink-0 truncate nums">
+          <span title={formatMoney(job.priceMinor)} className="shrink-0 whitespace-nowrap nums">
             {formatMoneyFit(job.priceMinor)}
           </span>
         )}
@@ -135,12 +135,12 @@ function BoardColumn({ status, jobs, lk, now, showMoney, onOpen }: { status: Col
           {showMoney && jobs.length ? <span className="nums"> · {formatMoneyFit(total)}</span> : null}
         </p>
       </header>
-      <ul className="-mx-1 grid max-h-[calc(100svh-22rem)] min-h-24 content-start gap-2 overflow-y-auto px-1 pb-1">
+      <ul className="-mx-1 grid grid-cols-[minmax(0,1fr)] max-h-[calc(100svh-22rem)] min-h-24 content-start gap-2 overflow-y-auto px-1 pb-1">
         {jobs.length === 0 ? (
           <li className="grid h-20 place-items-center rounded-xl border border-dashed border-border text-xs text-muted-foreground">Drop a job here</li>
         ) : (
           jobs.map((j) => (
-            <li key={j.id}>
+            <li key={j.id} className="min-w-0">
               <DraggableCard job={j} lk={lk} now={now} onOpen={() => onOpen(j)} />
             </li>
           ))

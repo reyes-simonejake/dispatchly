@@ -46,7 +46,7 @@ function JobCard({ job, isNext, onAdvance, pending }: JobCardProps) {
       <div className="flex items-start justify-between gap-3">
         <div className="grid min-w-0 gap-0.5">
           <span className="text-2xl font-normal tracking-[-0.02em] nums">
-            {formatTime(job.startsAt)} to {formatTime(job.endsAt)}
+            <span className="whitespace-nowrap">{formatTime(job.startsAt).replace(/\s/g, "\u00a0")}</span> to <span className="whitespace-nowrap">{formatTime(job.endsAt).replace(/\s/g, "\u00a0")}</span>
           </span>
           <span className="text-sm text-muted-foreground">{lk.service(job.serviceId)}</span>
         </div>
