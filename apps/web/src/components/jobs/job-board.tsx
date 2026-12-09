@@ -60,8 +60,8 @@ function JobCard({ job, lk, now, overlay = false }: { job: Job; lk: Lookups; now
   return (
     <div
       className={cn(
-        "grid min-w-0 gap-2.5 rounded-xl border border-border bg-(--row-bg) p-3 text-left text-sm transition-[box-shadow,translate,rotate] duration-(--duration-fast)",
-        overlay ? "rotate-1 shadow-(--glass-shadow) ring-2 ring-foreground" : "hover:shadow-(--glass-shadow)",
+        "grid min-w-0 gap-2.5 rounded-xl border border-border bg-(--row-bg) p-3 text-left text-sm transition-[box-shadow,translate,rotate,border-color,background-color] duration-(--duration-fast) motion-reduce:translate-y-0",
+        overlay ? "rotate-1 shadow-(--shadow-card) ring-2 ring-primary" : "hover:-translate-y-0.5 hover:border-(--edge-hover) hover:bg-(--row-hover) hover:shadow-(--shadow-card)",
       )}
     >
       <div className="flex items-start gap-2">

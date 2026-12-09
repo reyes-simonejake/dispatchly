@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
  * WCAG 2.x contrast check for the design tokens in src/index.css (light and dark).
- * Reads the hex tokens from the two token blocks, composites the translucent glass
- * surfaces over the worst-case point of the canvas wash, and prints one table.
+ * Reads the hex tokens from the two token blocks, composites the translucent chrome
+ * surfaces over the canvas, and prints one table.
  * Exit code 1 if any pair is below its minimum (4.5 text, 3 large text / UI / marks).
  *
  *   node apps/web/scripts/contrast.mjs            # table
@@ -55,11 +55,8 @@ function suite(mode, raw) {
     if (v.startsWith("#")) return hex(v);
     throw new Error(`${k} is not a hex: ${v}`);
   };
-  // Worst-case canvas point: the strongest wash blob over its base (darkest in light, lightest in dark).
-  const base = px("background");
-  const blobs = [...get("canvas-wash").matchAll(/rgb\((\d+) (\d+) (\d+) \/ ([\d.]+)\)/g)].map((m) => ({ c: [+m[1], +m[2], +m[3]], a: +m[4] }));
-  const pts = [base, ...blobs.map((b) => over(b.c, b.a, base))];
-  const canvasWorst = pts.sort((p, q) => (mode === "light" ? lum(p) - lum(q) : lum(q) - lum(p)))[0];
+  // Canvas is a flat colour; glass chrome is composited over it.
+  const canvasWorst = px("background");
   const glass = (k, under = canvasWorst) => {
     const g = rgba(get(k));
     return over(g.c, g.a, under);
@@ -67,8 +64,8 @@ function suite(mode, raw) {
   const surf = {
     card: px("card"),
     canvas: canvasWorst,
-    "glass (64%)": glass("glass-bg"),
-    "glass-strong (86%)": glass("glass-bg-strong"),
+    "glass (72%)": glass("glass-bg"),
+    "glass-strong (92%)": glass("glass-bg-strong"),
     popover: glass("popover"),
     muted: px("muted"),
     "row-bg": px("row-bg"),
@@ -78,17 +75,39 @@ function suite(mode, raw) {
   };
   const rows = [];
   const add = (group, fg, bg, min, fgRGB, bgRGB) => rows.push({ mode, group, fg, bg, min, ratio: ratio(fgRGB, bgRGB) });
+  const ui = (fgTok, bgTok, bgRGB, min = 3) => add("ui", fgTok, bgTok, min, px(fgTok), bgRGB);
   const text = (fgTok, bgTok, bgRGB, min = 4.5) => add("text", fgTok, bgTok, min, px(fgTok), bgRGB);
 
   for (const [name, rgb] of Object.entries(surf)) {
     text("foreground", name, rgb);
     text("ink-muted", name, rgb);
   }
-  for (const name of ["card", "glass-strong (86%)", "muted", "row-bg"]) text("ink-subtle", name, surf[name]);
-  for (const name of ["card", "glass-strong (86%)", "accent-soft", "row-selected"]) text("accent-strong", name, surf[name]);
-  text("primary-foreground", "primary (fill)", px("primary"));
-  text("ink-foreground", "ink (fill)", px("ink"));
-  text("secondary-foreground", "secondary (fill)", px("secondary"));
+  for (const name of ["card", "glass-strong (92%)", "muted", "row-bg"]) text("ink-subtle", name, surf[name]);
+  for (const name of ["card", "glass-strong (92%)", "accent-soft", "row-selected"]) text("accent-strong", name, surf[name]);
+  // Gradient fills: the text colour is checked at every gradient endpoint (the worst point of a linear gradient).
+  for (const e of ["primary-hi", "primary-mid", "primary-lo"]) text("primary-foreground", `${e} (gradient stop)`, px(e));
+  for (const e of ["ink", "ink-hi", "ink-lo"]) text("ink-foreground", `${e} (gradient stop)`, px(e));
+  for (const e of ["secondary", "secondary-hi", "secondary-lo"]) text("secondary-foreground", `${e} (gradient stop)`, px(e));
+  // Hover-state primary fill (the brighter gradient stops).
+  for (const [i, h] of [...get("primary-gradient-hover").matchAll(/#[0-9a-f]{6}/gi)].entries()) add("text", "primary-foreground", `primary hover stop ${i + 1}`, 4.5, px("primary-foreground"), hex(h[0]));
+  // Translucent hover and press washes over a card, and the featured tint (primary-50 / its dark counterpart).
+  for (const w of ["hover-wash", "press-wash"]) {
+    const g = rgba(get(w));
+    const under = over(g.c, g.a, surf.card);
+    text("foreground", `${w} on card`, under);
+    text("ink-muted", `${w} on card`, under);
+    text("accent-strong", `${w} on card`, under);
+  }
+  for (const t of ["foreground", "ink-muted", "accent-strong"]) text(t, "primary-50 (featured tint)", px("primary-50"));
+  text("ink-muted", "secondary-soft", px("secondary-soft"));
+  text("primary-foreground", "primary-lo (button pressed)", px("primary-lo"));
+  // Hover and selected washes: body text and primary text on the wash colours.
+  text("accent-strong", "row-hover", surf["row-hover"]);
+  text("secondary-strong", "canvas", surf.canvas);
+  text("secondary-strong", "glass-strong (92%)", surf["glass-strong (92%)"]);
+  text("status-progress", "row-selected", surf["row-selected"]);
+  text("ring-outer", "card", surf.card, 3);
+  text("ring-outer", "canvas", surf.canvas, 3);
   text("foreground", "secondary-soft", px("secondary-soft"));
   text("secondary-strong", "card", surf.card);
   text("secondary-strong", "secondary-soft", px("secondary-soft"));
@@ -99,14 +118,14 @@ function suite(mode, raw) {
   for (const s of ["late", "risk", "done", "progress", "neutral"]) {
     text(`status-${s}`, `status-${s}-soft (chip)`, px(`status-${s}-soft`));
     text(`status-${s}`, "card", surf.card);
-    text(`status-${s}`, "glass-strong (86%)", surf["glass-strong (86%)"]);
+    text(`status-${s}`, "glass-strong (92%)", surf["glass-strong (92%)"]);
     add("ui", `status-${s}-dot`, "card", 3, px(`status-${s}-dot`), surf.card);
   }
   for (const i of [1, 2, 3]) text(`avatar-${i}-foreground`, `avatar-${i}`, px(`avatar-${i}`));
   // UI components and graphical marks (3:1).
-  const ui = (fgTok, bgTok, bgRGB) => add("ui", fgTok, bgTok, 3, px(fgTok), bgRGB);
   ui("ring", "card", surf.card);
   ui("ring", "canvas", surf.canvas);
+  ui("secondary-strong", "canvas", surf.canvas);
   ui("primary", "card", surf.card);
   ui("primary", "canvas", surf.canvas);
   ui("ink", "canvas", surf.canvas);

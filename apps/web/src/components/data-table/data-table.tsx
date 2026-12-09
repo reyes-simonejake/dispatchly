@@ -422,9 +422,9 @@ export function DataTable<T extends RowData>(props: DataTableProps<T>) {
                     className={cn(
                       density === "compact" ? "h-10 [&_[data-slot=avatar]]:size-6" : "h-14",
                       "group/row outline-none [&>td]:border-b [&>td]:border-border [&>td]:bg-(--row-bg) [&>td]:transition-colors last:[&>td]:border-b-0",
-                      "hover:[&>td]:bg-(--row-hover) data-[state=selected]:[&>td]:bg-(--row-selected) focus-visible:[&>td]:bg-(--row-hover) focus-visible:[&>td:first-child]:shadow-[inset_3px_0_0_var(--ring)]",
+                      "hover:[&>td]:bg-(--row-hover) hover:[&>td:first-child]:shadow-[inset_3px_0_0_var(--edge-hover)] data-[state=selected]:[&>td]:bg-(--row-selected) data-[state=selected]:[&>td:first-child]:shadow-[inset_3px_0_0_var(--primary)] focus-visible:[&>td]:bg-(--row-hover) focus-visible:[&>td:first-child]:shadow-[inset_3px_0_0_var(--ring)] [&>td:first-child]:transition-shadow",
                       onRowClick && "cursor-pointer",
-                      isActive && "[&>td]:bg-(--row-selected)",
+                      isActive && "[&>td]:bg-(--row-selected) [&>td:first-child]:shadow-[inset_3px_0_0_var(--primary)]",
                     )}
                   >
                     {bulkActions ? (

@@ -99,7 +99,7 @@ export function Notifications() {
           <span
             aria-hidden
             data-count={unread > 9 ? "9+" : unread}
-            className="absolute -top-0.5 -right-0.5 grid h-5 min-w-5 place-items-center rounded-full bg-primary px-1 text-[11px] leading-none font-medium text-primary-foreground ring-2 ring-background nums after:content-[attr(data-count)]"
+            className="absolute -top-0.5 -right-0.5 grid h-5 min-w-5 place-items-center rounded-full fill-secondary px-1 text-[11px] leading-none font-medium ring-2 ring-background nums after:content-[attr(data-count)]"
           />
         ) : null}
       </PopoverTrigger>

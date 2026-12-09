@@ -184,7 +184,7 @@ export function Summary({ invoices, now, onRemindOverdue, reminding, lk, onShow 
           ))}
           {byCity.length === 0 ? <p className="col-span-3 text-sm text-muted-foreground">No payments in the last 30 days yet.</p> : null}
         </div>
-        <Button variant="ink" className="mt-auto self-start" disabled={overdue.length === 0 || reminding} onClick={onRemindOverdue}>
+        <Button className="mt-auto self-start" disabled={overdue.length === 0 || reminding} onClick={onRemindOverdue}>
           <BellRing aria-hidden />
           Remind all late payers ({overdue.length})
         </Button>
