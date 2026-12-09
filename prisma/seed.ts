@@ -574,6 +574,15 @@ export async function seed(prisma: PrismaClient): Promise<void> {
   const ev = (key: string, leadId: string, ci: number, kind: "ASSIGNED" | "REPLIED" | "STATUS" | "NOTE", when: number, text: string, actorId: string | null): Prisma.LeadEventCreateManyInput =>
     ({ id: uid("levent", `story-${key}`), companyId, cityId: cities[ci]!.id, leadId, kind, at: at(when), text, actorId });
   const storyEvents: Prisma.LeadEventCreateManyInput[] = [];
+  // Sent-messages log rows for the story (demo provider: nothing is really sent). Fixed ids, explicit timestamps.
+  const storyMessages: Prisma.MessageCreateManyInput[] = [];
+  const msg = (key: string, ci: number, m: Omit<Prisma.MessageCreateManyInput, "id" | "companyId" | "cityId" | "createdAt"> & { when: number }) => {
+    const { when, ...rest } = m;
+    storyMessages.push({
+      id: uid("message", `story-${key}`), companyId, cityId: cities[ci]!.id, createdAt: at(when),
+      sentAt: rest.status === "SENT" || rest.status === "DELIVERED" ? at(when) : null, ...rest,
+    });
+  };
   const utmGoogle = (campaignName: string, term: string) => ({ utmSource: "google", utmMedium: "cpc", utmCampaign: campaignName, utmTerm: term });
 
   // 1. A returning customer. First touch was an organic blog visit 26 days ago (lost on price); today she comes back from a
@@ -628,6 +637,11 @@ export async function seed(prisma: PrismaClient): Promise<void> {
     });
     await decision("dindo", lead, ci, { assigneeId: owner.id, kind: "INITIAL", decidedInMs: 6100, createdAt: at(created + 6100), explanation: explainInitial(owner, 6100, pool.length), candidates: candsWithLoad(pool, owner), detail: { candidates: pool.length } });
     storyEvents.push(ev("dindo-s", lead, ci, "STATUS", created, "Lead received from the website form.", null), ev("dindo-a", lead, ci, "ASSIGNED", created + 6100, explainInitial(owner, 6100, pool.length), null));
+    msg("dindo-assigned", ci, {
+      when: created + 6200, kind: "LEAD_ASSIGNED", channel: "IN_APP", status: "SENT", template: "lead.assigned", recipientUserId: owner.id,
+      subject: "New lead: Dindo Fajardo", body: `A new lead from Meta ads is yours: Dindo Fajardo. Please make first contact within ${SLA_MINUTES} minutes.`,
+      leadId: lead, dedupeKey: `lead-assigned:${lead}:${created + 6100}`,
+    });
   }
 
   // 3. Breached AND reassigned: the first owner did not call within 15 minutes, the sweeper moved it, the new owner called.
@@ -652,6 +666,26 @@ export async function seed(prisma: PrismaClient): Promise<void> {
       ev("liza-a1", lead, ci, "ASSIGNED", breachedAt, `Reassigned to ${second.name}: ${first.name} made no first contact within ${SLA_MINUTES} minutes`, null),
       ev("liza-n", lead, ci, "NOTE", breachedAt + 1, `${mgr.name} (city manager) was notified of the breach.`, null),
       ev("liza-r", lead, ci, "REPLIED", breachedAt + 5 * MIN, "First contact made by phone.", second.id));
+    msg("liza-assigned", ci, {
+      when: created + 4100, kind: "LEAD_ASSIGNED", channel: "IN_APP", status: "SENT", template: "lead.assigned", recipientUserId: first.id,
+      subject: "New lead: Liza Quiambao", body: `A new lead from Google ads is yours: Liza Quiambao. Please make first contact within ${SLA_MINUTES} minutes.`,
+      leadId: lead, dedupeKey: `lead-assigned:${lead}:${created + 4000}`,
+    });
+    msg("liza-sla-alert", ci, {
+      when: breachedAt + 100, kind: "SLA_BREACH_ALERT", channel: "EMAIL", status: "SENT", template: "sla.breach.manager", recipientUserId: mgr.id, recipientMasked: "city manager",
+      subject: "Lead waited too long: Liza Quiambao", body: `${first.name} did not contact Liza Quiambao within ${SLA_MINUTES} minutes. The lead was moved to ${second.name}.`,
+      leadId: lead, dedupeKey: `sla-alert:${lead}:${created + SLA_MINUTES * MIN}`,
+    });
+    msg("liza-reassigned", ci, {
+      when: breachedAt + 200, kind: "LEAD_REASSIGNED", channel: "SMS", status: "SENT", template: "lead.reassigned", recipientUserId: second.id,
+      body: `Lead Liza Quiambao was moved to you because ${first.name} did not make contact in time. Please call now.`,
+      leadId: lead, dedupeKey: `lead-reassigned:${lead}:${breachedAt}`,
+    });
+    msg("liza-first-response", ci, {
+      when: breachedAt + 5 * MIN + 1000, kind: "FIRST_RESPONSE", channel: "SMS", status: "SENT", template: "customer.first-response", recipientCustomerId: cust,
+      recipientMasked: "+63 900 *** 0005", body: `Hi Liza, this is ${second.name} from the cleaning team. Thanks for reaching out. We just tried your number and can book a visit when you are ready.`,
+      leadId: lead, actorId: second.id,
+    });
   }
 
   // 4. A manager override: the lead was routed automatically, then moved by hand at the customer's request.
@@ -671,6 +705,22 @@ export async function seed(prisma: PrismaClient): Promise<void> {
     storyEvents.push(ev("nena-s", lead, ci, "STATUS", created, "Lead received from the website form.", null), ev("nena-a0", lead, ci, "ASSIGNED", created + 3900, explainInitial(first, 3900, pool.length), null),
       ev("nena-a1", lead, ci, "ASSIGNED", created + 12 * MIN, `${mgr.name} moved the lead from ${first.name} to ${second.name}: customer asked for a named cleaner`, mgr.id),
       ev("nena-r", lead, ci, "REPLIED", created + 28 * MIN, "First contact made by phone.", second.id));
+    msg("nena-reassigned", ci, {
+      when: created + 12 * MIN + 500, kind: "LEAD_REASSIGNED", channel: "IN_APP", status: "SENT", template: "lead.reassigned", recipientUserId: second.id,
+      subject: "Lead moved to you: Nena Tolentino", body: `${mgr.name} moved Nena Tolentino to you at the customer's request.`,
+      leadId: lead, actorId: mgr.id,
+    });
+    // A failed first attempt and its retry, so the failed-delivery list has something to show.
+    msg("nena-first-response-1", ci, {
+      when: created + 29 * MIN, kind: "FIRST_RESPONSE", channel: "EMAIL", status: "FAILED", template: "customer.first-response", recipientCustomerId: cust,
+      recipientMasked: "ne***@example.test", subject: "Thanks for contacting us", body: `Hi Nena, thanks for reaching out. ${second.name} just called and will send your quote soon.`,
+      leadId: lead, failureReason: "Mailbox full (simulated by the demo provider)", attempt: 1, dedupeKey: `first-response:${lead}:1`,
+    });
+    msg("nena-first-response-2", ci, {
+      when: created + 35 * MIN, kind: "FIRST_RESPONSE", channel: "EMAIL", status: "SENT", template: "customer.first-response", recipientCustomerId: cust,
+      recipientMasked: "ne***@example.test", subject: "Thanks for contacting us", body: `Hi Nena, thanks for reaching out. ${second.name} just called and will send your quote soon.`,
+      leadId: lead, attempt: 2, dedupeKey: `first-response:${lead}:2`,
+    });
   }
 
   // 5. A duplicate customer pair that gets merged: the same person, two phone numbers (Port Marisol). The older record
@@ -711,6 +761,7 @@ export async function seed(prisma: PrismaClient): Promise<void> {
     });
   }
   await insert(storyEvents, (c) => prisma.leadEvent.createMany({ data: c }));
+  await prisma.message.createMany({ data: storyMessages });
 
   // Prisma stamps defaulted createdAt / @updatedAt with the real clock; pin them so the seed is byte-for-byte repeatable.
   const base = at(ANCHOR - 120 * DAY);
@@ -738,7 +789,7 @@ export async function seed(prisma: PrismaClient): Promise<void> {
     `seeded: 1 company, ${cities.length} cities, ${services.length} services, ${people.length} users, ${camp.length} campaigns, ` +
       `${spend.length} spend rows, ${L.customers.length} customers, ${L.leads.length} leads, ${L.quotes.length} quotes, ` +
       `${L.jobs.length} jobs, ${L.invoices.length} invoices, ${L.payments.length} payments, ${L.events.length} lead events, ${L.notes.length} customer notes ` +
-      `(+ Phase 2 story: 4 routed leads, 1 returning customer matched by phone, 1 merged duplicate pair)`,
+      `(+ Phase 2 story: 4 routed leads, 1 returning customer matched by phone, 1 merged duplicate pair, ${storyMessages.length} sent messages)`,
   );
 }
 
