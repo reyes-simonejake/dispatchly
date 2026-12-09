@@ -33,17 +33,19 @@ A light, quiet workspace where **only what needs action is coloured**. An owner 
 
 ### Colour rule: three colours for the whole system (user decision, non-negotiable)
 
-The entire product uses **three colours**:
-1. **Ink:** near-black (and its tints down to light greys).
-2. **Paper:** white and the warm off-white canvas.
-3. **Accent:** one signal colour (orange `#FF5B1F`, provisional until the user confirms).
+The entire product uses **three colours** (current, Round 2, restored 2026-12-10):
+1. **Ink:** near-black `#18181A` / `#111111` (and its cool grey tints). Dark mode ink is `#F5F5F4`.
+2. **Paper:** white, frosted glass and the cool blue-grey canvas wash (`#EDF0F5` base, dark `#0B0E14`). Smoked ink glass for the Invoices list panel.
+3. **Accent:** lime `#C8F031` (dark `#D4F55C`). A fill only, always with ink text or icons on it. Never text on a light surface (1.3:1 on white). Emphasis text is ink plus a lime dot or chip.
 
-No green, amber, red, blue or purple anywhere: not for status, charts, avatars, badges or illustrations. Greys are tints of ink, not extra colours.
+No green, amber, red, blue, purple, teal or orange anywhere: not for status, charts, avatars, badges or illustrations. Greys are cool tints of ink, not extra colours. Where this document still says "accent text" or "orange" below, read: ink text plus a lime fill, dot or chip.
+
+> **Rejected palettes, final (user decision, 2026-12-10).** Three alternatives were tried and the user rejected all of them: Lagoon + Apricot (teal and orange, PR #28), Aqua + Coral (PR #35) and Sapphire + Champagne (PR #37). Do not re-propose a new palette or accent. The ink / paper / lime glass look is the product's identity. Contrast fixes adjust a shade, never the palette concept. Tokens and the checker: `apps/web/src/index.css`, `pnpm --filter @dispatchly/web contrast`.
 
 **How status works without status colours** (also better for accessibility, because colour is never the only signal):
 | Meaning | Treatment |
 |---|---|
-| Needs action now (overdue, SLA breached, error, failed payment) | **Solid accent** fill or accent text + icon + word ("Overdue") |
+| Needs action now (overdue, SLA breached, error, failed payment) | **Solid lime** fill with ink text + icon + word ("Overdue") |
 | At risk / pending (SLA under 15 min, unpaid, waiting) | **Accent outline** or accent dot + word |
 | Normal / in progress | **Ink** outline pill + word |
 | Done / paid / complete | **Muted grey** fill + check icon + word |
@@ -53,6 +55,8 @@ No green, amber, red, blue or purple anywhere: not for status, charts, avatars, 
 **Charts:** ink and grey tints for every series; the accent marks only the one value that matters (current city, best campaign, today). Second series uses hatching or a lighter grey, never a new hue.
 
 ### Tokens
+_The values below are the Round 1 warm set and are superseded by Round 2 (lime, cool canvas). The live tokens are in `apps/web/src/index.css`; the table is kept for the non-colour rules._
+
 | Token | Light | Dark |
 |---|---|---|
 | canvas | `#F3F3F1` | `#0C0C0D` |
