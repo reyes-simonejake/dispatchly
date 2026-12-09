@@ -19,8 +19,8 @@ const buttonVariants = cva(
           // states stay visible on white glass in light mode and on smoked glass in dark mode.
           "hover:bg-foreground/10 hover:text-foreground active:bg-foreground/15 aria-expanded:bg-foreground/10 aria-expanded:text-foreground dark:hover:bg-foreground/14 dark:active:bg-foreground/20 dark:aria-expanded:bg-foreground/14",
         destructive:
-          // Three-colour rule: destructive actions are ink; the confirm dialog names the item.
-          "bg-ink text-ink-foreground hover:bg-ink/85",
+          // Muted red, always behind a confirm dialog that names the item.
+          "bg-destructive text-destructive-foreground hover:bg-destructive/90",
         link: "text-foreground underline decoration-foreground/40 underline-offset-4 hover:decoration-foreground",
       },
       size: {

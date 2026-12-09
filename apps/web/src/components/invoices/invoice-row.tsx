@@ -50,7 +50,7 @@ export function InvoiceRow({
         <li
           className={cn(
             "group/row flex h-16 items-center gap-3 rounded-2xl pr-3 pl-3 transition-colors",
-            active ? "theme-light bg-[rgb(236_241_247/0.94)] shadow-[inset_1px_1px_0_rgb(255_255_255/0.9)]" : "hover:bg-white/[0.06]",
+            active ? "theme-light bg-(--smoke-active) shadow-[inset_1px_1px_0_rgb(255_255_255/0.9)]" : "hover:bg-white/[0.06]",
           )}
         >
           <Checkbox aria-label={`Select ${invoice.number}`} checked={checked} onCheckedChange={(v) => onCheck(v === true)} />

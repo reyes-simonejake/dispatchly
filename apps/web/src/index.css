@@ -6,114 +6,138 @@
 @custom-variant dark (&:is(.dark *));
 
 /*
- * Dispatchly design tokens: "calm control room" under frosted glass (CRM reference).
+ * Dispatchly design tokens: "calm control room", Lagoon + Apricot.
  *
- * THREE COLOURS ONLY: ink (and its cool grey tints), paper (white, glass and the
- * blue-grey canvas), and one accent: lime #C8F031 (dark #D4F55C).
- * Lime is a FILL colour only and always carries ink (#111) text or icons. It is never
- * text on a light surface (1.2:1 on white). Where emphasis text is needed we use ink
- * plus a lime dot or chip. Status is accent fill, ink, grey, an icon and a word.
+ * PRIMARY    lagoon teal   #0E6B66  main action, selection, active nav, the one key data point.
+ * SECONDARY  apricot clay  #F4D9BF  (strong #A9541C for marks and text) secondary buttons, warm
+ *            highlights, the second chart series. Used sparingly.
+ * CANVAS     warm stone with a green-grey undertone; cards are near-white; ink text is a deep
+ *            tint of the primary hue (#112B29), never pure black.
+ * STATUS     a muted set shown only as a dot or a tinted chip with an icon and a word:
+ *            late (coral red), at risk or pending (amber), done or paid (leaf green, a different
+ *            hue from the teal), in progress (primary tint), neutral (grey).
+ * CHARTS     five desaturated hues (teal, clay, slate blue, ochre, plum), validated for
+ *            colour-blind separation; a second series also gets hatching.
  *
- * Contrast reasoning (WCAG 2.x), worst-case backdrop = the darkest point of the canvas
- * wash (#C7D5EA under the top-right blob):
- *   glass 64% white over it                  -> #EBF0F7; muted #586070 5.5:1, ink 15.5:1
- *   glass-strong 86% white over it           -> #F7F9FC; muted 6.0:1
- *   ink #111 on lime #C8F031                 -> 14.4:1 (dark: on #D4F55C 15.3:1)
- *   lime on white                            -> 1.3:1, hence fill only, never text
- *   smoked panel (ink 86%) over the canvas   -> #32353A; #F5F5F4 11.3:1, muted #AAB1BE 5.7:1,
- *     and 4.75:1 on the detail pane (white 6% over smoke)
- * Full table in roles/frontend/reports/2026-12-06-premium-pass.md (Round 2).
+ * Every text/surface pairing below is measured by apps/web/scripts/contrast.mjs (WCAG 2.x,
+ * light and dark, glass composited over the darkest point of the canvas wash). The full
+ * table is in roles/frontend/reports/2026-12-10-original-palette.md. Do not add a hex to a
+ * component: add a token here and re-run the script.
  */
 
 :root,
 .theme-light {
-  /*
-   * THE ACCENT, in one place. Everything else (buttons, charts, hatch, status, live
-   * dot) reads --primary / --accent-soft. --accent-strong is "emphasis text": ink,
-   * because lime can't be text.
-   */
-  --brand: #c8f031;
-  --brand-strong: #111111;
-  --brand-soft: #edf8c4; /* lime wash for chips and new-row highlights; ink text on it 17:1 */
-  --brand-foreground: #111111;
+  /* PRIMARY */
+  --primary: #0e6b66;
+  --primary-foreground: #ffffff;
+  --accent-strong: #0b5853; /* primary used as text or an icon on light surfaces */
+  --accent-soft: #d6eae6; /* primary tint: selected rows, drop targets, "new" wash, in-progress chip */
+
+  /* SECONDARY */
+  --secondary: #f4d9bf;
+  --secondary-foreground: #4f2a0e;
+  --secondary-strong: #a9541c; /* apricot as text, a mark or an outline */
+  --secondary-soft: #fbebdb;
+
+  /* Ink levels: strong text, supporting text, hints. All tints of the primary hue. */
+  --foreground: #112b29;
+  --ink-muted: #475c59;
+  --ink-subtle: #556966; /* placeholders and disabled text only (still 4.5:1 on white) */
+  --ink: #0b4541; /* selected pill, active nav, inverse bars: a deep primary */
+  --ink-foreground: #ffffff;
+
+  /* Canvas and surfaces */
+  --background: #eeede7; /* canvas base under the wash */
+  --card: #ffffff;
+  --card-foreground: #112b29;
+  --popover-foreground: #112b29;
+  --muted: #e6e8e1; /* inputs, inactive pills, inner tiles */
+  --muted-foreground: var(--ink-muted);
+  --accent: #dfe7e1; /* shadcn hover surface name; not a brand colour */
+  --accent-foreground: #112b29;
+  --border: #dcded5;
+  --input: #d3d7cd;
+  --ring: #0e6b66;
+
+  /* STATUS: dot, text on soft, soft chip background. Colour is never the only signal. */
+  --status-late: #a8301f;
+  --status-late-soft: #fbe2dc;
+  --status-late-dot: #c8442f;
+  --status-risk: #7a4d00;
+  --status-risk-soft: #faebc6;
+  --status-risk-dot: #b87f00;
+  --status-done: #1b6a3a;
+  --status-done-soft: #dbf0e0;
+  --status-done-dot: #2f8f50;
+  --status-progress: #0b5853;
+  --status-progress-soft: #d6eae6;
+  --status-progress-dot: #0e6b66;
+  --status-neutral: #475c59;
+  --status-neutral-soft: #e6e8e1;
+  --status-neutral-dot: #728382;
+
+  --destructive: #b0342a; /* always behind a confirm dialog that names the item */
+  --destructive-foreground: #ffffff;
+  --destructive-soft: #fbe2dc;
+
+  /* CHARTS: validated with the dataviz validator (light surface #ffffff). */
+  --chart-1: #008e82; /* teal */
+  --chart-2: #cc6b3c; /* clay */
+  --chart-3: #4a74b8; /* slate blue */
+  --chart-4: #a68a00; /* ochre */
+  --chart-5: #a0508f; /* plum */
+  --chart-muted: #6f9a94; /* the "other" bars next to a highlighted primary bar */
+  --chart-grid: #dcded5;
+  --hatch-stripe: rgb(17 43 41 / 0.3);
 
   /*
-   * Glass: frosted panels over a calm cool backdrop. One set of tokens, used through
+   * Glass: frosted panels over a calm warm backdrop. One set of tokens, used through
    * the glass / surface-card / glass-smoke utilities and the overlay rule only.
    *   --glass-bg         chrome, rail, top bar pills, hero cards   (white 64%)
    *   --glass-bg-strong  cards with tables and dense data           (white 86%)
-   *   --smoke-bg         the dark list -> detail panel              (ink 86%)
+   *   --smoke-bg         the dark list -> detail panel              (deep teal 88%)
    */
   --canvas-wash:
-    radial-gradient(48% 42% at 92% -6%, rgb(178 199 228 / 0.6), transparent 72%),
-    radial-gradient(42% 38% at -6% 104%, rgb(196 210 232 / 0.65), transparent 72%),
-    linear-gradient(180deg, #e6ebf2 0%, #edf0f5 45%, #f3f5f8 100%);
+    radial-gradient(48% 42% at 92% -6%, rgb(168 205 198 / 0.5), transparent 72%),
+    radial-gradient(42% 38% at -6% 104%, rgb(240 208 178 / 0.5), transparent 72%),
+    linear-gradient(180deg, #e9e9e1 0%, #eeede7 45%, #f3f2ec 100%);
   --glass-bg: rgb(255 255 255 / 0.64);
   --glass-bg-strong: rgb(255 255 255 / 0.86);
   --glass-border: rgb(255 255 255 / 0.9);
   --glass-edge: inset 1px 1px 0 var(--glass-border), inset -1px -1px 0 rgb(255 255 255 / 0.3);
-  --glass-blur: blur(20px) saturate(160%);
-  --glass-shadow: 0 24px 48px -28px rgb(30 41 59 / 0.24), 0 2px 8px -4px rgb(30 41 59 / 0.08);
-  --smoke-bg: rgb(20 22 28 / 0.86);
+  --glass-blur: blur(20px) saturate(150%);
+  --glass-shadow: 0 24px 48px -28px rgb(14 64 58 / 0.24), 0 2px 8px -4px rgb(14 64 58 / 0.08);
+  --smoke-bg: rgb(10 40 37 / 0.9);
   --smoke-border: rgb(255 255 255 / 0.1);
-  --popover: rgb(255 255 255 / 0.88);
+  --smoke-active: #e4eeea; /* the selected row inside the smoked panel */
+  --scrim: rgb(10 31 29 / 0.3);
+  --scrim-strong: rgb(10 31 29 / 0.5);
+  --popover: rgb(255 255 255 / 0.9);
   /* Table rows sit on a near-opaque surface: dense data stays crisp over the glass. */
-  --row-bg: #fcfdfe;
-  --row-hover: #f2f4f8;
-  --row-selected: #e9edf3;
+  --row-bg: #fdfdfb;
+  --row-hover: #f1f4ef;
+  --row-selected: #e6eee9;
 
   --radius: 0.75rem; /* inputs and buttons: 12px */
   --radius-card-size: 1.25rem; /* cards: 20px; inner tiles 12px; controls 12px; pills full */
 
-  --background: #edf0f5; /* canvas base under the wash: cool blue-grey */
-  --foreground: #18181a; /* ink */
-  --card: #ffffff;
-  --card-foreground: #18181a;
-  --popover-foreground: #18181a;
-
-  --primary: var(--brand); /* lime fill: primary action, the one key data point */
-  --primary-foreground: var(--brand-foreground);
-  --accent-strong: var(--brand-strong);
-  --accent-soft: var(--brand-soft);
-
-  --ink: #18181a;
-  --ink-foreground: #ffffff;
-
-  --secondary: #ebeef3; /* inputs, inactive pills, inner tiles */
-  --secondary-foreground: #18181a;
-  --muted: #ebeef3;
-  --muted-foreground: #586070;
-  --accent: #e7ebf1; /* shadcn hover surface name; not the brand accent */
-  --accent-foreground: #18181a;
-
-  --destructive: var(--foreground); /* form error text is ink + icon; destructive actions are ink */
-  --border: #e1e5ec;
-  --input: #dde2ea;
-  --ring: #18181a;
-
-  --chart-1: var(--brand);
-  --chart-2: #18181a;
-  --chart-3: #858c99;
-  --chart-4: #c3c8d1;
-  --chart-5: #e2e6ec;
-
   --sidebar: #ffffff;
-  --sidebar-foreground: #3a3d44;
-  --sidebar-primary: #111111;
+  --sidebar-foreground: #2f4643;
+  --sidebar-primary: var(--ink);
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #f1f3f7;
-  --sidebar-accent-foreground: #111111;
+  --sidebar-accent: #eef2ee;
+  --sidebar-accent-foreground: #112b29;
   --sidebar-border: transparent;
-  --sidebar-ring: #111111;
+  --sidebar-ring: #0e6b66;
 
-  --elevation-pop: 0 16px 40px -16px rgb(30 41 59 / 0.28), 0 2px 6px -2px rgb(30 41 59 / 0.1);
+  --elevation-pop: 0 16px 40px -16px rgb(14 64 58 / 0.3), 0 2px 6px -2px rgb(14 64 58 / 0.1);
 
-  /* Initials avatars: three cool ink tints, chosen by name, never a hue. */
-  --avatar-1: #e8ebf0;
-  --avatar-1-foreground: #111111;
-  --avatar-2: #d5dae3;
-  --avatar-2-foreground: #111111;
-  --avatar-3: #343a46;
+  /* Initials avatars: teal tint, apricot tint, deep teal. Chosen by name. */
+  --avatar-1: #d6eae6;
+  --avatar-1-foreground: #0b3a37;
+  --avatar-2: #f4d9bf;
+  --avatar-2-foreground: #4f2a0e;
+  --avatar-3: #1f5c57;
   --avatar-3-foreground: #ffffff;
 
   color: var(--foreground);
@@ -121,82 +145,105 @@
 
 /* Smoked glass is set per page theme, not per subtree, so the panel keeps it. */
 .dark {
-  --smoke-bg: rgb(6 8 12 / 0.74);
+  --smoke-bg: rgb(4 14 13 / 0.78);
   --smoke-border: rgb(255 255 255 / 0.07);
 }
 
 /* .theme-dark applies the dark token set to one subtree (the smoked list panel on Invoices). */
 .dark,
 .theme-dark {
-  --brand: #d4f55c;
-  --brand-strong: #f5f5f4;
-  --brand-soft: #2a3214;
-  --brand-foreground: #111111;
+  --primary: #46b8ad;
+  --primary-foreground: #04201e;
+  --accent-strong: #7fd0c6;
+  --accent-soft: #143633;
+
+  --secondary: #e5a47a;
+  --secondary-foreground: #2a1305;
+  --secondary-strong: #edb48f;
+  --secondary-soft: #35251a;
+
+  --foreground: #e6efed;
+  --ink-muted: #9db2ae;
+  --ink-subtle: #8aa09c;
+  --ink: #46b8ad;
+  --ink-foreground: #04201e;
+
+  --background: #0a1413;
+  --card: #111e1d;
+  --card-foreground: #e6efed;
+  --popover-foreground: #e6efed;
+  --muted: #182827;
+  --muted-foreground: var(--ink-muted);
+  --accent: #1d302e;
+  --accent-foreground: #e6efed;
+  --border: #223432;
+  --input: #2a3e3c;
+  --ring: #6fd0c5;
+
+  --status-late: #f2a69b;
+  --status-late-soft: #3b1d19;
+  --status-late-dot: #e46a58;
+  --status-risk: #ebc36b;
+  --status-risk-soft: #33270b;
+  --status-risk-dot: #e0a82e;
+  --status-done: #86d6a1;
+  --status-done-soft: #12301f;
+  --status-done-dot: #4fb675;
+  --status-progress: #7fd0c6;
+  --status-progress-soft: #143633;
+  --status-progress-dot: #46b8ad;
+  --status-neutral: #a9bdb9;
+  --status-neutral-soft: #1d2d2c;
+  --status-neutral-dot: #6f8480;
+
+  --destructive: #f08a7c;
+  --destructive-foreground: #2a0c08;
+  --destructive-soft: #3b1d19;
+
+  --chart-1: #1fa89b;
+  --chart-2: #dd7a48;
+  --chart-3: #5e91e0;
+  --chart-4: #b49718;
+  --chart-5: #b86aa8;
+  --chart-muted: #4d7f79;
+  --chart-grid: #223432;
+  --hatch-stripe: rgb(4 32 30 / 0.45);
 
   --canvas-wash:
-    radial-gradient(48% 42% at 92% -6%, rgb(46 66 104 / 0.4), transparent 72%),
-    radial-gradient(42% 38% at -6% 104%, rgb(34 48 76 / 0.45), transparent 72%),
-    linear-gradient(180deg, #0b0f17 0%, #0b0e15 50%, #090b10 100%);
-  --glass-bg: rgb(28 32 41 / 0.62);
-  --glass-bg-strong: rgb(22 26 34 / 0.88);
+    radial-gradient(48% 42% at 92% -6%, rgb(24 78 72 / 0.38), transparent 72%),
+    radial-gradient(42% 38% at -6% 104%, rgb(84 52 30 / 0.3), transparent 72%),
+    linear-gradient(180deg, #0a1514 0%, #09120f 50%, #070d0c 100%);
+  --glass-bg: rgb(22 38 36 / 0.62);
+  --glass-bg-strong: rgb(17 30 29 / 0.88);
   --glass-border: rgb(255 255 255 / 0.08);
   --glass-edge: inset 1px 1px 0 var(--glass-border), inset -1px -1px 0 rgb(255 255 255 / 0.02);
   --glass-blur: blur(20px) saturate(140%);
   --glass-shadow: 0 24px 48px -24px rgb(0 0 0 / 0.6), 0 2px 8px -4px rgb(0 0 0 / 0.4);
-  --row-bg: #171b23;
-  --row-hover: #1e232c;
-  --row-selected: #252b35;
+  --smoke-active: #e4eeea;
+  --scrim: rgb(0 8 7 / 0.5);
+  --scrim-strong: rgb(0 8 7 / 0.65);
+  --popover: rgb(22 38 36 / 0.92);
+  --row-bg: #12201f;
+  --row-hover: #192b29;
+  --row-selected: #203634;
 
-  --background: #0b0e14;
-  --foreground: #f5f5f4;
-  --card: #161a22;
-  --card-foreground: #f5f5f4;
-  --popover: rgb(30 34 44 / 0.9);
-  --popover-foreground: #f5f5f4;
-
-  --primary: var(--brand);
-  --primary-foreground: var(--brand-foreground);
-  --accent-strong: var(--brand-strong);
-  --accent-soft: var(--brand-soft);
-
-  --ink: #f5f5f4;
-  --ink-foreground: #111111;
-
-  --secondary: #1d222b;
-  --secondary-foreground: #f5f5f4;
-  --muted: #1d222b;
-  --muted-foreground: #aab1be;
-  --accent: #232934;
-  --accent-foreground: #f5f5f4;
-
-  --destructive: var(--foreground);
-  --border: #262c36;
-  --input: #2a303b;
-  --ring: #f5f5f4;
-
-  --chart-1: var(--brand);
-  --chart-2: #f5f5f4;
-  --chart-3: #8a919d;
-  --chart-4: #4a505b;
-  --chart-5: #2a303b;
-
-  --sidebar: #161a22;
-  --sidebar-foreground: #c9ccd2;
-  --sidebar-primary: #f5f5f4;
-  --sidebar-primary-foreground: #111111;
-  --sidebar-accent: #1d222b;
-  --sidebar-accent-foreground: #f5f5f4;
+  --sidebar: #111e1d;
+  --sidebar-foreground: #c3d3d0;
+  --sidebar-primary: var(--ink);
+  --sidebar-primary-foreground: #04201e;
+  --sidebar-accent: #182827;
+  --sidebar-accent-foreground: #e6efed;
   --sidebar-border: transparent;
-  --sidebar-ring: #f5f5f4;
+  --sidebar-ring: #6fd0c5;
 
   --elevation-pop: 0 16px 40px -16px rgb(0 0 0 / 0.7), 0 0 0 1px rgb(255 255 255 / 0.06);
 
-  --avatar-1: #262c36;
-  --avatar-1-foreground: #f5f5f4;
-  --avatar-2: #39404c;
-  --avatar-2-foreground: #f5f5f4;
-  --avatar-3: #d5dae3;
-  --avatar-3-foreground: #111111;
+  --avatar-1: #1d3a37;
+  --avatar-1-foreground: #cfeae6;
+  --avatar-2: #4a3322;
+  --avatar-2-foreground: #f6d6bd;
+  --avatar-3: #bfe2dd;
+  --avatar-3-foreground: #0a2a27;
 
   color: var(--foreground);
 }
@@ -228,12 +275,37 @@
 
   --color-accent-strong: var(--accent-strong);
   --color-accent-soft: var(--accent-soft);
+  --color-secondary-strong: var(--secondary-strong);
+  --color-secondary-soft: var(--secondary-soft);
+  --color-canvas: var(--background);
+  --color-surface: var(--card);
+  --color-ink-muted: var(--ink-muted);
+  --color-ink-subtle: var(--ink-subtle);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-destructive-soft: var(--destructive-soft);
+
+  --color-status-late: var(--status-late);
+  --color-status-late-soft: var(--status-late-soft);
+  --color-status-late-dot: var(--status-late-dot);
+  --color-status-risk: var(--status-risk);
+  --color-status-risk-soft: var(--status-risk-soft);
+  --color-status-risk-dot: var(--status-risk-dot);
+  --color-status-done: var(--status-done);
+  --color-status-done-soft: var(--status-done-soft);
+  --color-status-done-dot: var(--status-done-dot);
+  --color-status-progress: var(--status-progress);
+  --color-status-progress-soft: var(--status-progress-soft);
+  --color-status-progress-dot: var(--status-progress-dot);
+  --color-status-neutral: var(--status-neutral);
+  --color-status-neutral-soft: var(--status-neutral-soft);
+  --color-status-neutral-dot: var(--status-neutral-dot);
 
   --color-chart-1: var(--chart-1);
   --color-chart-2: var(--chart-2);
   --color-chart-3: var(--chart-3);
   --color-chart-4: var(--chart-4);
   --color-chart-5: var(--chart-5);
+  --color-chart-muted: var(--chart-muted);
 
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
@@ -555,22 +627,18 @@
 }
 
 /*
- * Hatched fill for the secondary series (outstanding, unpaid): lime with ink stripes
- * at low strength. Texture, not a new hue, so the three-colour rule holds and the
- * series still reads in greyscale, for colour-blind readers and in forced colours.
+ * Hatched fill for the secondary series (billed, not paid yet): apricot with deep stripes.
+ * Texture as well as hue, so the series still reads in greyscale, for colour-blind readers
+ * and in forced colours.
  */
 @utility hatch-accent {
-  background-color: var(--primary);
-  background-image: repeating-linear-gradient(135deg, rgb(17 17 17 / 0.28) 0 1.5px, transparent 1.5px 6px);
+  background-color: var(--chart-2);
+  background-image: repeating-linear-gradient(135deg, var(--hatch-stripe) 0 1.5px, transparent 1.5px 6px);
 }
 
-/*
- * A lime dot with an ink ring: how lime marks "this one" next to ink text. The ring
- * gives the mark 3:1+ against white glass, where lime alone is 1.2:1.
- */
+/* A primary dot: how the brand marks "this one" next to ink text (3:1+ on white). */
 @utility dot-accent {
   background-color: var(--primary);
-  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--foreground) 70%, transparent);
 }
 
 /* Tabular figures for every number column and KPI. */
@@ -588,7 +656,7 @@
     --glass-bg: var(--card);
     --glass-bg-strong: var(--card);
     --popover: var(--card);
-    --smoke-bg: #1b1d22;
+    --smoke-bg: #0b2a27;
   }
 }
 @media (prefers-reduced-transparency: reduce) {
@@ -599,7 +667,7 @@
     --glass-bg: var(--card);
     --glass-bg-strong: var(--card);
     --popover: var(--card);
-    --smoke-bg: #1b1d22;
+    --smoke-bg: #0b2a27;
   }
 }
 

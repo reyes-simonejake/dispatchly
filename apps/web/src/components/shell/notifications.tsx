@@ -43,7 +43,7 @@ function Item({ n, onOpen, onRead }: { n: AppNotification; onOpen: (n: AppNotifi
         <span
           className={cn(
             "grid size-9 shrink-0 place-items-center rounded-full [&_svg]:block [&_svg]:size-4",
-            urgent ? "bg-accent-soft text-accent-strong" : "bg-secondary text-foreground",
+            urgent ? "bg-status-late-soft text-status-late" : "bg-muted text-foreground",
           )}
         >
           <Icon aria-hidden />

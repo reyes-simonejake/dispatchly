@@ -179,7 +179,7 @@ function QuickActions({ lead, actions, lk }: { lead: Lead; actions: Actions; lk:
 }
 
 const h = columnHelper<Lead>();
-/** Only the three most overdue leads get the solid lime chip; other late leads read quieter. */
+/** Only the three most overdue leads get the red late chip; other late leads read quieter. */
 function makeColumns(lk: Lookups, showCity: boolean, actions: Actions, urgent: ReadonlySet<string>) {
   return [
     h.accessor("customerName", {
