@@ -6,173 +6,176 @@
 @custom-variant dark (&:is(.dark *));
 
 /*
- * Dispatchly design tokens: "calm control room", Aqua Jewel + Coral Glow.
+ * Dispatchly design tokens: "calm control room", Sapphire + Champagne.
  *
- * PRIMARY    jewel aqua    a luminous emerald-to-aqua gradient (#28DCC2 to #00A596) with deep
- *            ink-teal text on it (#02241F). Flat #009A8B is the mark colour (3:1 on white).
- *            Active nav and selected pills are a deep ink-teal gradient (#0A6F64 to #053F3A).
- * SECONDARY  coral glow    a hot warm counterpart (#FFA067 to #FF6A4D, dark text on it). Highlights,
- *            key numbers, the now-line, the second chart series. #A8350A is its text colour.
- * GLOW       a soft mint wash (--accent-soft) and tinted shadows; no other hues.
- * CANVAS     a mint-paper aurora: mint glow top right, apricot glow bottom left, under frosted
- *            glass. Dark mode is deep navy-teal with luminous aqua and a warm ember glow.
- * STATUS     late (coral red), at risk (amber), done (leaf green), in progress (primary tint),
- *            neutral (grey); always a chip with an icon and a word.
- * CHARTS     five vivid, harmonious hues validated for colour-blind separation; the second
- *            series is also hatched.
+ * PRIMARY    sapphire   a deep, rich ultramarine-leaning blue (#2447D0). Actions, links, focus,
+ *            the one key data point. A full 50-950 ramp is exposed as primary-50..950.
+ * INK        navy       #0F2A66. Active nav, selected pills, inverse bars, a deep text anchor.
+ * SECONDARY  champagne  a warm gold-sand (#DDA843, soft #F8ECCB). The one key number, highlights,
+ *            the now-line, the hatched second chart series. Always understated, never a status.
+ * CANVAS     a clean, faintly blue-tinted white (#F2F5FB) with crisp white cards, hairline borders
+ *            and low-opacity blue-tinted shadows. Frosted glass lives on chrome only (rail, top
+ *            bar, popovers) and falls back to solid.
+ * STATUS     late (red), at risk (burnt orange), done (green), in progress (blue tint), neutral
+ *            (grey); always a chip with an icon and a word. At risk is orange so it is never read
+ *            as the gold secondary.
+ * CHARTS     five hues around the blue, validated for colour-blind separation; the second series
+ *            is also hatched and carries the champagne highlight.
  *
- * Gradients live on key surfaces only (primary button, selected nav and pills, hero tile, chart
- * fills, avatar rings, featured-card hairlines). Text sits on a gradient only where both
- * endpoints pass AA; apps/web/scripts/contrast.mjs measures every endpoint, light and dark.
+ * Fills are mostly solid. The only gradients are a barely-there tonal shift on the primary, ink
+ * and secondary fills, and a quiet tint on the one featured tile. No glows, aurora, grain or
+ * gradient text. apps/web/scripts/contrast.mjs measures every pairing, light and dark.
  * Do not add a hex to a component: add a token here and re-run the script.
  */
 
 :root,
 .theme-light {
-  /* PRIMARY: jewel aqua. -hi / -lo are the gradient endpoints; text on it is --primary-foreground. */
-  --primary: #007a6f;
-  --primary-hi: #28dcc2;
-  --primary-mid: #0cc2ab;
-  --primary-lo: #00a596;
-  --primary-foreground: #02241f;
-  --accent-strong: #00695f; /* primary used as text or an icon on light surfaces */
-  --accent-soft: #d2f6ee; /* mint wash: selected rows, drop targets, "new" wash, in-progress chip */
+  /* PRIMARY: sapphire. -hi / -lo are the (very close) tonal stops of the fill; text on it is --primary-foreground. */
+  --primary: #2447d0;
+  --primary-hi: #2c52dc;
+  --primary-mid: #2649d4;
+  --primary-lo: #203fbf;
+  --primary-foreground: #ffffff;
+  --accent-strong: #1c38a8; /* primary used as text or an icon on light surfaces */
+  --accent-soft: #e3eafd; /* selected rows, drop targets, "new" wash, in-progress chip */
+  /* The ramp, for tints and shades. */
+  --primary-50: #f1f5ff;
+  --primary-100: #e3eafd;
+  --primary-200: #c8d6fb;
+  --primary-300: #9db5f7;
+  --primary-400: #6b8cef;
+  --primary-500: #4268e2;
+  --primary-600: #2447d0;
+  --primary-700: #1c38a8;
+  --primary-800: #172d85;
+  --primary-900: #12236a;
+  --primary-950: #0b1642;
 
-  /* SECONDARY: coral glow. */
-  --secondary: #ff7a59;
-  --secondary-hi: #ffa067;
-  --secondary-lo: #ff6a4d;
-  --secondary-foreground: #3b1005;
-  --secondary-strong: #952e07; /* coral as text, a mark or an outline on light surfaces */
-  --secondary-soft: #ffe8dc;
+  /* SECONDARY: champagne gold. */
+  --secondary: #dda843;
+  --secondary-hi: #e4b455;
+  --secondary-lo: #d6a03a;
+  --secondary-foreground: #2e1f02;
+  --secondary-strong: #86580a; /* gold as text, a mark or an outline on light surfaces */
+  --secondary-soft: #f8eccb;
 
-  /* Ink levels: strong text, supporting text, hints. Deep tints of the primary hue. */
-  --foreground: #0a2926;
-  --ink-muted: #3f5a56;
-  --ink-subtle: #4e6b66; /* placeholders and disabled text only (still 4.5:1 on white) */
-  --ink: #06655b; /* selected pill, active nav, inverse bars: deep ink-teal */
-  --ink-hi: #087f72;
-  --ink-lo: #045048;
+  /* Ink levels: strong text, supporting text, hints. Navy tints. */
+  --foreground: #0b1b3f;
+  --ink-muted: #42506f;
+  --ink-subtle: #54627e; /* placeholders and disabled text only (still 4.5:1 on white) */
+  --ink: #0f2a66; /* selected pill, active nav, inverse bars: deep navy */
+  --ink-hi: #123073;
+  --ink-lo: #0d2459;
   --ink-foreground: #ffffff;
 
   /* Canvas and surfaces */
-  --background: #e9f1ee; /* canvas base under the aurora */
+  --background: #f2f5fb;
   --card: #ffffff;
-  --card-foreground: #0a2926;
-  --popover-foreground: #0a2926;
-  --muted: #e2ece9; /* inputs, inactive pills, inner tiles */
+  --card-foreground: #0b1b3f;
+  --popover-foreground: #0b1b3f;
+  --muted: #e8edf7; /* inputs, inactive pills, inner tiles */
   --muted-foreground: var(--ink-muted);
-  --accent: #daf0ea; /* shadcn hover surface name */
-  --accent-foreground: #0a2926;
-  --border: #d3e0dc;
-  --input: #c4d6d1;
-  --ring: #007a6f;
-  --ring-outer: #064e47; /* the outer line of the two-tone focus ring */
+  --accent: #e4ebfb; /* shadcn hover surface name */
+  --accent-foreground: #0b1b3f;
+  --border: #dae1ef;
+  --input: #c6d0e4;
+  --ring: #2447d0;
+  --ring-outer: #0f2a66; /* the outer line of the two-tone focus ring */
 
   /* STATUS: dot, text on soft, soft chip background. Colour is never the only signal. */
-  --status-late: #a8231a;
-  --status-late-soft: #ffe1db;
-  --status-late-dot: #f0402b;
-  --status-risk: #7a4600;
-  --status-risk-soft: #ffeab8;
-  --status-risk-dot: #c27c00;
+  --status-late: #a8201f;
+  --status-late-soft: #fde3e0;
+  --status-late-dot: #e03a2f;
+  --status-risk: #8a3b05;
+  --status-risk-soft: #ffe6d2;
+  --status-risk-dot: #d9570f;
   --status-done: #12662f;
-  --status-done-soft: #d4f5dc;
-  --status-done-dot: #148f3e;
-  --status-progress: #00695f;
-  --status-progress-soft: #cdf5ec;
-  --status-progress-dot: #009183;
-  --status-neutral: #3f5a56;
-  --status-neutral-soft: #e3ebe8;
-  --status-neutral-dot: #6f8a85;
+  --status-done-soft: #ddf3e3;
+  --status-done-dot: #1c9a4a;
+  --status-progress: #1c38a8;
+  --status-progress-soft: #e3eafd;
+  --status-progress-dot: #2f5bea;
+  --status-neutral: #42506f;
+  --status-neutral-soft: #e8edf7;
+  --status-neutral-dot: #7482a0;
 
-  --destructive: #c0281c; /* always behind a confirm dialog that names the item */
+  --destructive: #b42318; /* always behind a confirm dialog that names the item */
   --destructive-foreground: #ffffff;
-  --destructive-soft: #ffe1db;
+  --destructive-soft: #fee4e2;
 
   /* CHARTS: validated with the dataviz validator (light surface #ffffff). */
-  --chart-1: #00a396; /* aqua */
-  --chart-2: #f0603a; /* coral */
-  --chart-3: #2f7fd6; /* azure */
-  --chart-4: #b88300; /* gold */
-  --chart-5: #c2449a; /* berry */
-  --chart-muted: #5f9d94; /* the "other" bars next to a highlighted primary bar */
-  --chart-grid: #d3e0dc;
-  --hatch-stripe: rgb(10 41 38 / 0.3);
+  --chart-1: #2b58d6; /* sapphire */
+  --chart-2: #c28a12; /* champagne gold */
+  --chart-3: #00a0b0; /* teal */
+  --chart-4: #c4405f; /* rose */
+  --chart-5: #5a9e2a; /* moss */
+  --chart-muted: #8393bb; /* the "other" bars next to a highlighted primary bar */
+  --chart-grid: #dae1ef;
+  --hatch-stripe: rgb(11 27 63 / 0.3);
 
-  /* GRADIENTS: key surfaces only. */
-  --primary-gradient: linear-gradient(135deg, var(--primary-hi) 0%, var(--primary-mid) 55%, var(--primary-lo) 100%);
-  --primary-gradient-hover: linear-gradient(135deg, #4ae8d0 0%, #1fd0b9 55%, #05b3a3 100%);
-  --secondary-gradient: linear-gradient(135deg, var(--secondary-hi), var(--secondary-lo));
-  --ink-gradient: linear-gradient(135deg, var(--ink-hi), var(--ink-lo));
-  --text-gradient: linear-gradient(100deg, var(--foreground) 0%, var(--accent-strong) 100%);
-  --text-gradient-end: #00695f; /* the lighter end of --text-gradient, checked for AA */
-  --edge-gradient: linear-gradient(135deg, rgb(40 220 194 / 0.85), rgb(255 255 255 / 0.5) 45%, rgb(255 138 98 / 0.85));
-  --hero-wash: linear-gradient(150deg, rgb(40 220 194 / 0.28), rgb(255 255 255 / 0) 55%, rgb(255 138 98 / 0.14));
-  --avatar-ring: linear-gradient(135deg, #28dcc2, #ff8a62);
+  /* TONAL FILLS: a barely-there shift, not a gradient look. */
+  --primary-gradient: linear-gradient(180deg, var(--primary-hi) 0%, var(--primary-lo) 100%);
+  --primary-gradient-hover: linear-gradient(180deg, #3a60e6 0%, #2a4ccd 100%);
+  --secondary-gradient: linear-gradient(180deg, var(--secondary-hi), var(--secondary-lo));
+  --ink-gradient: linear-gradient(180deg, var(--ink-hi), var(--ink-lo));
+  --feature-tint: linear-gradient(160deg, var(--primary-50) 0%, rgb(255 255 255 / 0) 62%);
 
-  /* GLOW and interaction: tinted shadows, hover and press washes. */
-  --glow-primary: 0 10px 22px -8px rgb(0 170 148 / 0.55), 0 2px 5px -1px rgb(0 170 148 / 0.3), inset 0 1px 0 rgb(255 255 255 / 0.45);
-  --glow-primary-hover: 0 16px 30px -8px rgb(0 190 165 / 0.65), 0 3px 8px -1px rgb(0 170 148 / 0.4), inset 0 1px 0 rgb(255 255 255 / 0.55);
-  --glow-secondary: 0 10px 22px -8px rgb(255 100 70 / 0.5), 0 2px 5px -1px rgb(255 100 70 / 0.28), inset 0 1px 0 rgb(255 255 255 / 0.45);
-  --glow-ink: 0 10px 22px -8px rgb(5 79 70 / 0.65), 0 2px 5px -1px rgb(5 79 70 / 0.35), inset 0 1px 0 rgb(255 255 255 / 0.18);
-  --glow-card: 0 22px 44px -22px rgb(0 160 140 / 0.38), 0 2px 8px -4px rgb(0 130 115 / 0.14);
-  --hover-wash: rgb(0 190 165 / 0.09);
-  --press-wash: rgb(0 190 165 / 0.16);
-  --edge-hover: rgb(0 165 150 / 0.55);
+  /* SHADOWS and interaction: blue-tinted, low opacity. Tonal changes, never halos. */
+  --shadow-primary: 0 1px 2px rgb(15 42 102 / 0.28), 0 6px 12px -6px rgb(36 71 208 / 0.4), inset 0 1px 0 rgb(255 255 255 / 0.14);
+  --shadow-primary-hover: 0 1px 2px rgb(15 42 102 / 0.3), 0 10px 18px -8px rgb(36 71 208 / 0.48), inset 0 1px 0 rgb(255 255 255 / 0.2);
+  --shadow-secondary: 0 1px 2px rgb(100 66 8 / 0.25), 0 6px 12px -6px rgb(134 88 10 / 0.3), inset 0 1px 0 rgb(255 255 255 / 0.3);
+  --shadow-ink: 0 1px 2px rgb(11 31 75 / 0.3), 0 6px 12px -6px rgb(11 31 75 / 0.45), inset 0 1px 0 rgb(255 255 255 / 0.1);
+  --shadow-card: 0 14px 28px -16px rgb(15 42 102 / 0.24), 0 2px 6px -2px rgb(15 42 102 / 0.08);
+  --hover-wash: rgb(36 71 208 / 0.06);
+  --press-wash: rgb(36 71 208 / 0.12);
+  --edge-hover: rgb(36 71 208 / 0.45);
   --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
 
   /*
-   * Glass: frosted panels over the aurora. One set of tokens, used through
-   * the glass / surface-card / glass-smoke utilities and the overlay rule only.
-   *   --glass-bg         chrome, rail, top bar pills, hero cards   (white 62%)
-   *   --glass-bg-strong  cards with tables and dense data           (white 86%)
-   *   --smoke-bg         the dark list -> detail panel              (deep teal 90%)
+   * Surfaces. Cards are solid white with a hairline and a soft shadow. Frosted glass is for
+   * chrome only (rail, top bar, popovers, the one dark panel).
+   *   --glass-bg         chrome: rail, top bar pills            (white 72%)
+   *   --smoke-bg         the dark list -> detail panel          (deep navy)
    */
-  --canvas-wash:
-    radial-gradient(55% 46% at 96% -8%, rgb(30 215 185 / 0.62), transparent 72%),
-    radial-gradient(46% 42% at -8% 106%, rgb(255 130 90 / 0.42), transparent 72%),
-    radial-gradient(34% 40% at 6% 34%, rgb(70 225 205 / 0.3), transparent 72%),
-    radial-gradient(38% 34% at 62% 52%, rgb(150 238 222 / 0.3), transparent 72%),
-    linear-gradient(180deg, #e2efea 0%, #e9f1ee 45%, #f1f6f2 100%);
-  --grain-opacity: 0.05;
-  --glass-bg: rgb(255 255 255 / 0.62);
-  --glass-bg-strong: rgb(255 255 255 / 0.86);
-  --glass-border: rgb(255 255 255 / 0.95);
-  --glass-edge: inset 1px 1px 0 var(--glass-border), inset -1px -1px 0 rgb(255 255 255 / 0.3);
-  --glass-blur: blur(22px) saturate(170%);
-  --glass-shadow: 0 24px 48px -26px rgb(0 120 105 / 0.32), 0 2px 8px -4px rgb(0 110 98 / 0.1);
-  --smoke-bg: rgb(5 52 50 / 0.9);
-  --smoke-border: rgb(255 255 255 / 0.12);
-  --smoke-active: #e4f6f1; /* the selected row inside the smoked panel */
-  --scrim: rgb(4 33 30 / 0.34);
-  --scrim-strong: rgb(4 33 30 / 0.55);
-  --popover: rgb(255 255 255 / 0.92);
-  /* Table rows sit on a near-opaque surface: dense data stays crisp over the glass. */
-  --row-bg: #fbfefd;
-  --row-hover: #ecf9f5;
-  --row-selected: #d9f4ed;
+  --card-edge: 0 0 0 1px var(--border);
+  --card-shadow: 0 1px 2px rgb(15 42 102 / 0.05), 0 10px 24px -14px rgb(15 42 102 / 0.14);
+  --glass-bg: rgb(255 255 255 / 0.72);
+  --glass-bg-strong: rgb(255 255 255 / 0.92);
+  --glass-border: rgb(255 255 255 / 0.9);
+  --glass-edge: inset 1px 1px 0 var(--glass-border), 0 0 0 1px rgb(15 42 102 / 0.06);
+  --glass-blur: blur(18px) saturate(160%);
+  --glass-shadow: 0 14px 30px -18px rgb(15 42 102 / 0.22), 0 1px 4px -2px rgb(15 42 102 / 0.08);
+  --smoke-bg: rgb(11 31 75 / 0.94);
+  --smoke-border: rgb(255 255 255 / 0.1);
+  --smoke-active: #e6edff; /* the selected row inside the smoked panel */
+  --scrim: rgb(7 16 43 / 0.4);
+  --scrim-strong: rgb(7 16 43 / 0.6);
+  --popover: rgb(255 255 255 / 0.94);
+  /* Table rows sit on a near-opaque surface: dense data stays crisp. */
+  --row-bg: #fbfcff;
+  --row-hover: #eef3ff;
+  --row-selected: #e1e9fd;
 
   --radius: 0.75rem; /* inputs and buttons: 12px */
   --radius-card-size: 1.25rem; /* cards: 20px; inner tiles 12px; controls 12px; pills full */
 
   --sidebar: #ffffff;
-  --sidebar-foreground: #284642;
+  --sidebar-foreground: #2a3a5e;
   --sidebar-primary: var(--ink);
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #e8f6f2;
-  --sidebar-accent-foreground: #0a2926;
+  --sidebar-accent: #e8eefc;
+  --sidebar-accent-foreground: #0b1b3f;
   --sidebar-border: transparent;
-  --sidebar-ring: #007a6f;
+  --sidebar-ring: #2447d0;
 
-  --elevation-pop: 0 18px 44px -16px rgb(0 110 98 / 0.4), 0 2px 6px -2px rgb(0 100 88 / 0.14);
+  --elevation-pop: 0 16px 40px -14px rgb(15 42 102 / 0.28), 0 2px 6px -2px rgb(15 42 102 / 0.1);
 
-  /* Initials avatars: mint tint, coral tint, deep ink-teal. Chosen by name. */
-  --avatar-1: #c6f4ea;
-  --avatar-1-foreground: #04403a;
-  --avatar-2: #ffd9c7;
-  --avatar-2-foreground: #5a1c05;
-  --avatar-3: #0a6f64;
+  /* Initials avatars: sapphire tint, champagne tint, deep navy. Chosen by name. */
+  --avatar-1: #dce6ff;
+  --avatar-1-foreground: #14307f;
+  --avatar-2: #f6e7c4;
+  --avatar-2-foreground: #4f3300;
+  --avatar-3: #0f2a66;
   --avatar-3-foreground: #ffffff;
 
   color: var(--foreground);
@@ -180,136 +183,140 @@
 
 /* Smoked glass is set per page theme, not per subtree, so the panel keeps it. */
 .dark {
-  --smoke-bg: rgb(2 16 19 / 0.78);
+  --smoke-bg: rgb(5 10 28 / 0.9);
   --smoke-border: rgb(255 255 255 / 0.08);
 }
 
 /* .theme-dark applies the dark token set to one subtree (the smoked list panel on Invoices). */
 .dark,
 .theme-dark {
-  --primary: #2ee6c8;
-  --primary-hi: #5af2da;
-  --primary-mid: #2ee6c8;
-  --primary-lo: #14c4ac;
-  --primary-foreground: #02221e;
-  --accent-strong: #7ff3de;
-  --accent-soft: #0f3d3f;
+  --primary: #6b8cff;
+  --primary-hi: #7c9bff;
+  --primary-mid: #6b8cff;
+  --primary-lo: #5a7df2;
+  --primary-foreground: #06103a;
+  --accent-strong: #a3b8ff;
+  --accent-soft: #16265a;
+  --primary-50: #0f1a42;
+  --primary-100: #16265a;
+  --primary-200: #1f3680;
+  --primary-300: #2f50b8;
+  --primary-400: #4a6fe0;
+  --primary-500: #5a7df2;
+  --primary-600: #6b8cff;
+  --primary-700: #8aa6ff;
+  --primary-800: #a3b8ff;
+  --primary-900: #c8d4ff;
+  --primary-950: #e8eeff;
 
-  --secondary: #ff8f6b;
-  --secondary-hi: #ffb27a;
-  --secondary-lo: #ff7a57;
-  --secondary-foreground: #2b0d03;
-  --secondary-strong: #ffa98a;
-  --secondary-soft: #3a2018;
+  --secondary: #e2b04e;
+  --secondary-hi: #ebbd62;
+  --secondary-lo: #d9a441;
+  --secondary-foreground: #261a02;
+  --secondary-strong: #f0c97a;
+  --secondary-soft: #2e2410;
 
-  --foreground: #e9f7f4;
-  --ink-muted: #a3c4c0;
-  --ink-subtle: #8fb0ac;
-  --ink: #2ee6c8;
-  --ink-hi: #5af2da;
-  --ink-lo: #1ccfb6;
-  --ink-foreground: #02221e;
+  --foreground: #e8eeff;
+  --ink-muted: #a4b2d6;
+  --ink-subtle: #90a0c8;
+  --ink: #6b8cff;
+  --ink-hi: #7c9bff;
+  --ink-lo: #5a7df2;
+  --ink-foreground: #06103a;
 
-  --background: #04141a;
-  --card: #0c2227;
-  --card-foreground: #e9f7f4;
-  --popover-foreground: #e9f7f4;
-  --muted: #123036;
+  --background: #070d1f;
+  --card: #0e1936;
+  --card-foreground: #e8eeff;
+  --popover-foreground: #e8eeff;
+  --muted: #162447;
   --muted-foreground: var(--ink-muted);
-  --accent: #163b42;
-  --accent-foreground: #e9f7f4;
-  --border: #1d4148;
-  --input: #25505a;
-  --ring: #5af2da;
+  --accent: #1a2b58;
+  --accent-foreground: #e8eeff;
+  --border: #22345f;
+  --input: #2c4172;
+  --ring: #8fa9ff;
   --ring-outer: #ffffff;
 
-  --status-late: #ffaa9c;
-  --status-late-soft: #42191a;
-  --status-late-dot: #ff6a55;
-  --status-risk: #ffd070;
-  --status-risk-soft: #3a2a06;
-  --status-risk-dot: #ffb21f;
+  --status-late: #ffa8a0;
+  --status-late-soft: #42181b;
+  --status-late-dot: #ff6a5c;
+  --status-risk: #ffb98a;
+  --status-risk-soft: #3d1f0c;
+  --status-risk-dot: #f58a3a;
   --status-done: #8ee8a8;
   --status-done-soft: #0d3a20;
   --status-done-dot: #3fd673;
-  --status-progress: #7ff3de;
-  --status-progress-soft: #0f3d3f;
-  --status-progress-dot: #2ee6c8;
-  --status-neutral: #b2cdc9;
-  --status-neutral-soft: #17323a;
-  --status-neutral-dot: #78948f;
+  --status-progress: #a9bcff;
+  --status-progress-soft: #16265a;
+  --status-progress-dot: #6b8cff;
+  --status-neutral: #b4c0de;
+  --status-neutral-soft: #1a294f;
+  --status-neutral-dot: #7a8ab0;
 
-  --destructive: #ff9b8c;
+  --destructive: #ff9b92;
   --destructive-foreground: #330d08;
-  --destructive-soft: #42191a;
+  --destructive-soft: #42181b;
 
-  --chart-1: #10b098;
-  --chart-2: #ea6a42;
-  --chart-3: #4a8aea;
-  --chart-4: #c09418;
-  --chart-5: #c852a8;
-  --chart-muted: #4d8a86;
-  --chart-grid: #1d4148;
-  --hatch-stripe: rgb(2 30 28 / 0.5);
+  --chart-1: #5b84f5;
+  --chart-2: #bf8e26;
+  --chart-3: #12a3b2;
+  --chart-4: #e0657f;
+  --chart-5: #6bae3e;
+  --chart-muted: #5b6fa8;
+  --chart-grid: #22345f;
+  --hatch-stripe: rgb(5 10 28 / 0.5);
 
-  --primary-gradient: linear-gradient(135deg, var(--primary-hi) 0%, var(--primary-mid) 55%, var(--primary-lo) 100%);
-  --primary-gradient-hover: linear-gradient(135deg, #78f7e3 0%, #4aefd4 55%, #26d4bb 100%);
-  --text-gradient: linear-gradient(100deg, var(--foreground) 0%, var(--accent-strong) 100%);
-  --text-gradient-end: #7ff3de;
-  --edge-gradient: linear-gradient(135deg, rgb(90 242 218 / 0.8), rgb(255 255 255 / 0.12) 45%, rgb(255 143 107 / 0.8));
-  --hero-wash: linear-gradient(150deg, rgb(46 230 200 / 0.18), rgb(255 255 255 / 0) 55%, rgb(255 143 107 / 0.13));
-  --avatar-ring: linear-gradient(135deg, #5af2da, #ff8f6b);
+  --primary-gradient: linear-gradient(180deg, var(--primary-hi) 0%, var(--primary-lo) 100%);
+  --primary-gradient-hover: linear-gradient(180deg, #8ba7ff 0%, #6485fa 100%);
+  --secondary-gradient: linear-gradient(180deg, var(--secondary-hi), var(--secondary-lo));
+  --ink-gradient: linear-gradient(180deg, var(--ink-hi), var(--ink-lo));
+  --feature-tint: linear-gradient(160deg, rgb(107 140 255 / 0.1) 0%, rgb(255 255 255 / 0) 62%);
 
-  --glow-primary: 0 10px 26px -8px rgb(46 230 200 / 0.55), 0 0 0 1px rgb(90 242 218 / 0.25), inset 0 1px 0 rgb(255 255 255 / 0.4);
-  --glow-primary-hover: 0 14px 34px -8px rgb(46 230 200 / 0.7), 0 0 0 1px rgb(90 242 218 / 0.45), inset 0 1px 0 rgb(255 255 255 / 0.5);
-  --glow-secondary: 0 10px 26px -8px rgb(255 120 80 / 0.5), 0 0 0 1px rgb(255 143 107 / 0.25), inset 0 1px 0 rgb(255 255 255 / 0.35);
-  --glow-ink: 0 8px 24px -6px rgb(46 230 200 / 0.55), inset 0 1px 0 rgb(255 255 255 / 0.4);
-  --glow-card: 0 24px 48px -24px rgb(46 230 200 / 0.3), 0 0 0 1px rgb(90 242 218 / 0.14);
-  --hover-wash: rgb(46 230 200 / 0.1);
-  --press-wash: rgb(46 230 200 / 0.18);
-  --edge-hover: rgb(90 242 218 / 0.6);
+  --shadow-primary: 0 1px 2px rgb(0 0 0 / 0.5), 0 6px 14px -6px rgb(0 0 0 / 0.6), inset 0 1px 0 rgb(255 255 255 / 0.3);
+  --shadow-primary-hover: 0 1px 2px rgb(0 0 0 / 0.5), 0 10px 20px -8px rgb(0 0 0 / 0.65), inset 0 1px 0 rgb(255 255 255 / 0.4);
+  --shadow-secondary: 0 1px 2px rgb(0 0 0 / 0.5), 0 6px 14px -6px rgb(0 0 0 / 0.55), inset 0 1px 0 rgb(255 255 255 / 0.3);
+  --shadow-ink: 0 1px 2px rgb(0 0 0 / 0.5), 0 6px 14px -6px rgb(0 0 0 / 0.6), inset 0 1px 0 rgb(255 255 255 / 0.3);
+  --shadow-card: 0 18px 36px -18px rgb(0 0 0 / 0.7), 0 0 0 1px rgb(120 150 255 / 0.14);
+  --hover-wash: rgb(107 140 255 / 0.09);
+  --press-wash: rgb(107 140 255 / 0.16);
+  --edge-hover: rgb(143 169 255 / 0.55);
 
-  --canvas-wash:
-    radial-gradient(52% 44% at 94% -8%, rgb(20 200 175 / 0.26), transparent 70%),
-    radial-gradient(44% 40% at -8% 106%, rgb(255 110 70 / 0.16), transparent 70%),
-    radial-gradient(40% 36% at 50% 52%, rgb(30 120 160 / 0.14), transparent 72%),
-    linear-gradient(180deg, #072a31 0%, #051a20 50%, #040f13 100%);
-  --grain-opacity: 0.07;
-  --glass-bg: rgb(14 46 54 / 0.58);
-  --glass-bg-strong: rgb(11 34 40 / 0.88);
-  --glass-border: rgb(255 255 255 / 0.1);
-  --glass-edge: inset 1px 1px 0 var(--glass-border), inset -1px -1px 0 rgb(255 255 255 / 0.02);
-  --glass-blur: blur(22px) saturate(150%);
-  --glass-shadow: 0 24px 48px -24px rgb(0 0 0 / 0.65), 0 2px 8px -4px rgb(0 0 0 / 0.45);
-  --smoke-active: #e4f6f1;
-  --scrim: rgb(0 8 10 / 0.55);
-  --scrim-strong: rgb(0 8 10 / 0.7);
-  --popover: rgb(14 46 54 / 0.94);
-  --row-bg: #0d262b;
-  --row-hover: #133339;
-  --row-selected: #184148;
+  --card-edge: 0 0 0 1px var(--border);
+  --card-shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 12px 28px -16px rgb(0 0 0 / 0.6);
+  --glass-bg: rgb(14 25 54 / 0.72);
+  --glass-bg-strong: rgb(14 25 54 / 0.92);
+  --glass-border: rgb(255 255 255 / 0.08);
+  --glass-edge: inset 1px 1px 0 var(--glass-border), 0 0 0 1px rgb(120 150 255 / 0.1);
+  --glass-blur: blur(18px) saturate(140%);
+  --glass-shadow: 0 18px 36px -20px rgb(0 0 0 / 0.7), 0 2px 8px -4px rgb(0 0 0 / 0.45);
+  --smoke-active: #e6edff;
+  --scrim: rgb(2 5 16 / 0.6);
+  --scrim-strong: rgb(2 5 16 / 0.75);
+  --popover: rgb(14 25 54 / 0.95);
+  --row-bg: #0f1b3b;
+  --row-hover: #15244c;
+  --row-selected: #1b2d60;
 
-  --sidebar: #0c2227;
-  --sidebar-foreground: #c3dcd8;
+  --sidebar: #0b1430;
+  --sidebar-foreground: #bfcbea;
   --sidebar-primary: var(--ink);
-  --sidebar-primary-foreground: #02221e;
-  --sidebar-accent: #123036;
-  --sidebar-accent-foreground: #e9f7f4;
+  --sidebar-primary-foreground: #06103a;
+  --sidebar-accent: #162447;
+  --sidebar-accent-foreground: #e8eeff;
   --sidebar-border: transparent;
-  --sidebar-ring: #5af2da;
+  --sidebar-ring: #8fa9ff;
 
-  --elevation-pop: 0 18px 44px -16px rgb(0 0 0 / 0.75), 0 0 0 1px rgb(90 242 218 / 0.12);
+  --elevation-pop: 0 18px 44px -16px rgb(0 0 0 / 0.75), 0 0 0 1px rgb(120 150 255 / 0.14);
 
-  --avatar-1: #14474a;
-  --avatar-1-foreground: #cff7ef;
-  --avatar-2: #5a2e1f;
-  --avatar-2-foreground: #ffdcc8;
-  --avatar-3: #bff5ea;
-  --avatar-3-foreground: #04312c;
+  --avatar-1: #1b2d60;
+  --avatar-1-foreground: #d3deff;
+  --avatar-2: #4a3a14;
+  --avatar-2-foreground: #f6e2b0;
+  --avatar-3: #c9d7ff;
+  --avatar-3-foreground: #0b1b4f;
 
   color: var(--foreground);
 }
-
 
 @theme inline {
   --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
@@ -502,20 +509,8 @@
   body {
     @apply bg-background text-foreground text-sm;
     line-height: 1.5;
-    background-image: var(--canvas-wash);
-    background-attachment: fixed;
   }
-  /* Grain: a fixed film of fine noise over the aurora, under every surface. Cheap (one SVG). */
-  body::before {
-    content: "";
-    position: fixed;
-    inset: 0;
-    z-index: -1;
-    pointer-events: none;
-    opacity: var(--grain-opacity);
-    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
-  }
-  /* Selected pills, active nav and inverse bars: the ink fill is a deep gradient. */
+  /* Selected pills, active nav and inverse bars: the ink fill is deep navy with a barely-there tonal shift. */
   .bg-ink {
     background-image: var(--ink-gradient);
   }
@@ -671,17 +666,15 @@
   }
 }
 
-/* Card island: the more opaque frost, because cards hold data. */
+/* Card island: solid, crisp, a hairline and a soft blue-tinted shadow. No frost: cards hold data. */
 @utility surface-card {
   border-radius: var(--radius-card-size);
-  background-color: var(--glass-bg-strong);
+  background-color: var(--card);
   color: var(--card-foreground);
-  box-shadow: var(--glass-edge), var(--glass-shadow);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--card-edge), var(--card-shadow);
 }
 
-/* Lighter frost: top bar pills, the rail, hero cards. */
+/* Frost for chrome only: the top bar pills and the rail. */
 @utility glass {
   background-color: var(--glass-bg);
   box-shadow: var(--glass-edge), var(--glass-shadow);
@@ -733,7 +726,7 @@
     --glass-bg: var(--card);
     --glass-bg-strong: var(--card);
     --popover: var(--card);
-    --smoke-bg: #0b2a27;
+    --smoke-bg: var(--ink-lo);
   }
 }
 @media (prefers-reduced-transparency: reduce) {
@@ -744,7 +737,7 @@
     --glass-bg: var(--card);
     --glass-bg-strong: var(--card);
     --popover: var(--card);
-    --smoke-bg: #0b2a27;
+    --smoke-bg: var(--ink-lo);
   }
 }
 
@@ -790,7 +783,7 @@
 }
 
 /*
- * INTERACTION LAYER. Colour that answers the pointer: lift, brighten, glow, tinted wash,
+ * INTERACTION LAYER. Colour that answers the pointer: lift, brighten, tonal shadow, tinted wash,
  * a colour edge, a springy pop. 150-250ms ease-out; --spring only where it adds delight.
  * Reduced motion keeps every colour change and drops movement and scale.
  */
@@ -801,12 +794,12 @@
   outline: 2px solid var(--ring-outer);
   outline-offset: 3px;
 }
-/* Primary fill: the jewel gradient with a tinted glow. Lifts and brightens on hover. */
+/* Primary fill: a solid sapphire with a barely-there tonal shift and a tinted shadow. Lifts and brightens on hover. */
 @utility fill-primary {
   background-color: var(--primary-mid);
   background-image: var(--primary-gradient);
   color: var(--primary-foreground);
-  box-shadow: var(--glow-primary);
+  box-shadow: var(--shadow-primary);
   transition:
     translate 220ms var(--spring),
     box-shadow 200ms var(--ease-out-soft),
@@ -814,20 +807,20 @@
     background-image 200ms var(--ease-out-soft);
   &:hover:not(:disabled, [aria-disabled="true"]) {
     background-image: var(--primary-gradient-hover);
-    box-shadow: var(--glow-primary-hover);
+    box-shadow: var(--shadow-primary-hover);
     translate: 0 -1px;
   }
   &:active:not(:disabled, [aria-disabled="true"]) {
     translate: 0 0;
     filter: brightness(0.94) saturate(1.1);
-    box-shadow: var(--glow-primary);
+    box-shadow: var(--shadow-primary);
   }
 }
 @utility fill-secondary {
   background-color: var(--secondary);
   background-image: var(--secondary-gradient);
   color: var(--secondary-foreground);
-  box-shadow: var(--glow-secondary);
+  box-shadow: var(--shadow-secondary);
   transition:
     translate 220ms var(--spring),
     box-shadow 200ms var(--ease-out-soft),
@@ -845,7 +838,7 @@
   background-color: var(--ink);
   background-image: var(--ink-gradient);
   color: var(--ink-foreground);
-  box-shadow: var(--glow-ink);
+  box-shadow: var(--shadow-ink);
   transition:
     translate 220ms var(--spring),
     box-shadow 200ms var(--ease-out-soft),
@@ -868,7 +861,7 @@
   }
 }
 
-/* Interactive card: a tinted wash and a gradient edge fade in, the card lifts, the shadow glows. */
+/* Interactive card: a tinted wash and a solid primary edge fade in, the card lifts, the shadow deepens. */
 @utility surface-interactive {
   position: relative;
   transition:
@@ -880,22 +873,14 @@
     position: absolute;
     inset: 0;
     border-radius: inherit;
-    padding: 1.5px;
-    background: var(--edge-gradient);
-    -webkit-mask:
-      linear-gradient(#000 0 0) content-box,
-      linear-gradient(#000 0 0);
-    -webkit-mask-composite: xor;
-    mask:
-      linear-gradient(#000 0 0) content-box exclude,
-      linear-gradient(#000 0 0);
+    box-shadow: inset 0 0 0 1px var(--edge-hover);
     opacity: 0;
     pointer-events: none;
     transition: opacity 200ms var(--ease-out-soft);
   }
   &:is(:hover, :has(a:hover, a:focus-visible, button:hover)) {
-    translate: 0 -3px;
-    box-shadow: var(--glass-edge), var(--glow-card);
+    translate: 0 -2px;
+    box-shadow: var(--card-edge), var(--shadow-card);
     background-image: linear-gradient(0deg, var(--hover-wash), var(--hover-wash));
   }
   &:is(:hover, :has(a:hover, a:focus-visible, button:hover))::after {
@@ -915,38 +900,22 @@
   }
 }
 
-/* Featured card: a gradient hairline (aqua to coral) and a faint hero wash. One or two per screen. */
+/* Featured card: a quiet sapphire tint and a solid hairline. One or two per screen. */
 @utility featured {
   position: relative;
-  background-image: var(--hero-wash);
+  background-image: var(--feature-tint);
+  box-shadow: inset 0 0 0 1px var(--primary-200), var(--card-shadow);
+  /* The champagne mark: the one place the secondary colour sits on a card edge. */
   &::before {
     content: "";
     position: absolute;
-    inset: 0;
-    border-radius: inherit;
-    padding: 1px;
-    background: var(--edge-gradient);
-    -webkit-mask:
-      linear-gradient(#000 0 0) content-box,
-      linear-gradient(#000 0 0);
-    -webkit-mask-composite: xor;
-    mask:
-      linear-gradient(#000 0 0) content-box exclude,
-      linear-gradient(#000 0 0);
+    top: 0;
+    left: 1.5rem;
+    width: 2.25rem;
+    height: 3px;
+    border-radius: 0 0 3px 3px;
+    background-color: var(--secondary);
     pointer-events: none;
-  }
-}
-
-/* Gradient text for one or two hero numbers. Falls back to the plain ink colour; both
-   gradient ends pass 4.5:1 on cards (checked by contrast.mjs). */
-@utility text-gradient {
-  color: var(--foreground);
-  @supports (background-clip: text) or (-webkit-background-clip: text) {
-    background-image: var(--text-gradient);
-    -webkit-background-clip: text;
-    background-clip: text;
-    -webkit-text-fill-color: transparent;
-    color: transparent;
   }
 }
 
@@ -965,7 +934,7 @@
     border-radius: inherit;
     background-image: var(--primary-gradient);
     background-color: var(--primary-mid);
-    box-shadow: var(--glow-primary);
+    box-shadow: var(--shadow-primary);
     opacity: 0;
     scale: 0.5;
     transition:
@@ -1029,20 +998,4 @@
   [data-slot="checkbox-indicator"] {
     animation: none !important;
   }
-}
-
-/* Avatar ring: a thin aqua-to-coral gradient replaces the grey hairline. */
-[data-slot="avatar"]::after {
-  border: 0 !important;
-  padding: 1.5px;
-  background: var(--avatar-ring);
-  mix-blend-mode: normal !important;
-  -webkit-mask:
-    linear-gradient(#000 0 0) content-box,
-    linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask:
-    linear-gradient(#000 0 0) content-box exclude,
-    linear-gradient(#000 0 0);
-  opacity: 0.7;
 }

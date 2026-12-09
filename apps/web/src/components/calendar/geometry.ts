@@ -56,7 +56,7 @@ export function clashesWith(job: Pick<Job, "id" | "assigneeId" | "startsAt" | "e
 }
 
 export const TONE: Record<Job["status"], string> = {
-  IN_PROGRESS: "bg-ink text-ink-foreground shadow-(--glow-ink)",
+  IN_PROGRESS: "bg-ink text-ink-foreground shadow-(--shadow-ink)",
   SCHEDULED: "bg-card text-foreground ring-1 ring-inset ring-border transition-colors hover:bg-accent-soft hover:ring-(--edge-hover)",
   DONE: "bg-muted text-muted-foreground",
   PAID: "bg-muted text-muted-foreground",

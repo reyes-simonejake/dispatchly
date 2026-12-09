@@ -136,7 +136,7 @@ function OpenLeadsCard({ summary, lk }: { summary: DashboardSummary; lk: Lookups
     >
       <div className="grid gap-2">
         <p className="flex items-baseline gap-2">
-          <AnimatedNumber value={summary.openLeads} format={(n) => String(Math.round(n))} className="text-gradient text-[2.75rem] leading-none tracking-[-0.02em]" />
+          <AnimatedNumber value={summary.openLeads} format={(n) => String(Math.round(n))} className="text-[2.75rem] leading-none tracking-[-0.02em]" />
           <span className="text-sm text-muted-foreground">{summary.openLeads === 1 ? "person" : "people"} waiting</span>
         </p>
         {late > 0 ? (

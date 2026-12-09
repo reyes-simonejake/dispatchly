@@ -43,7 +43,7 @@ export function SegmentTabs({ segments, value, onChange, label }: { segments: Se
       {indicator ? (
         <span
           aria-hidden
-          className="pointer-events-none absolute top-1 bottom-1 left-0 rounded-full bg-ink shadow-(--glow-ink) transition-[transform,width] duration-(--duration-base) ease-(--ease-out-soft) motion-reduce:transition-none"
+          className="pointer-events-none absolute top-1 bottom-1 left-0 rounded-full bg-ink shadow-(--shadow-ink) transition-[transform,width] duration-(--duration-base) ease-(--ease-out-soft) motion-reduce:transition-none"
           style={{ transform: `translateX(${indicator.x}px)`, width: indicator.w }}
         />
       ) : null}
