@@ -141,21 +141,56 @@ jobs:
       DATABASE_URL: postgresql://dispatchly:dispatchly@localhost:5432/dispatchly_test
       DIRECT_URL: postgresql://dispatchly:dispatchly@localhost:5432/dispatchly_test
       REDIS_URL: redis://localhost:6379
+      # Only the real-queue tests start a worker; every other test boots the API with the worker off.
+      QUEUE_WORKER_ENABLED: "false"
       NODE_ENV: test
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
-      # The API refuses to boot without a real secret. Generate one per run (never a literal in this file:
-      # gitleaks scans it) and mask it in the logs. NODE_ENV=test is set in env above.
-      - name: Generate JWT_ACCESS_SECRET
+      # The API refuses to boot without real secrets, and the refresh secret must differ from the access secret.
+      # Generate both per run (never a literal in this file: gitleaks scans it) and mask them in the logs.
+      - name: Generate JWT secrets
         run: |
-          secret="$(openssl rand -base64 48)"
-          echo "::add-mask::$secret"
-          echo "JWT_ACCESS_SECRET=$secret" >> "$GITHUB_ENV"
+          for name in JWT_ACCESS_SECRET JWT_REFRESH_SECRET; do
+            secret="$(openssl rand -base64 48)"
+            echo "::add-mask::$secret"
+            echo "$name=$secret" >> "$GITHUB_ENV"
+          done
+      # Redis must be the version compose and hosted use (7.x) and must not evict keys (BullMQ requirement).
+      # The service container takes no command arguments, so assert the default instead of assuming it.
+      - name: Check Redis (version, noeviction)
+        run: |
+          redis_cmd() {
+            exec 3<>/dev/tcp/127.0.0.1/6379
+            printf '%s\r\nQUIT\r\n' "$1" >&3
+            timeout 3 cat <&3 | head -c 4000 || true
+            exec 3>&-
+          }
+          info="$(redis_cmd 'INFO server')"
+          echo "$info" | grep -E '^redis_version:7\.' || { echo "::error::Redis is not 7.x"; exit 1; }
+          policy="$(redis_cmd 'CONFIG GET maxmemory-policy')"
+          echo "$policy" | grep -q noeviction || { echo "::error::Redis maxmemory-policy is not noeviction"; exit 1; }
       # Migrations are an explicit step, same as in deploy (no-op until @dispatchly/db defines db:migrate:deploy).
       - run: pnpm db:migrate:deploy
+      # SEC-08: the production runtime logs in as dispatchly_api, never the owner. The integration tests below still
+      # use the owner (they seed and clean fixtures), so prove here that the runtime login is not privileged and that
+      # RLS blocks it when no tenant context is set. Password is a throwaway for this ephemeral container.
+      - name: Runtime role check (dispatchly_api)
+        run: |
+          api_pw="$(openssl rand -hex 16)"
+          echo "::add-mask::$api_pw"
+          psql "$DIRECT_URL" -v ON_ERROR_STOP=1 -c "ALTER ROLE dispatchly_api PASSWORD '$api_pw'"
+          api_url="postgresql://dispatchly_api:${api_pw}@localhost:5432/dispatchly_test"
+          who="$(psql "$api_url" -Atc 'select current_user')"
+          test "$who" = "dispatchly_api"
+          flags="$(psql "$api_url" -Atc "select rolsuper::text || rolbypassrls::text from pg_roles where rolname = current_user")"
+          test "$flags" = "falsefalse"
+          # Without SET LOCAL ROLE the login has no table access at all (it is NOINHERIT): this must fail.
+          if psql "$api_url" -Atc 'select count(*) from companies' >/dev/null 2>&1; then
+            echo "::error::dispatchly_api can read tenant tables without assuming the app role"; exit 1
+          fi
       - run: pnpm test:integration
 
   # Browser tests against the web app's in-browser mock API (no database or API server needed).
@@ -183,6 +218,16 @@ jobs:
       # Always runs: a cache hit skips the download but the OS libraries still need installing.
       - name: Install Chromium
         run: pnpm --filter @dispatchly/e2e exec playwright install --with-deps chromium
+      # SEC-09: a production build (no VITE_USE_MOCKS, no VITE_API_URL) must not carry the mock layer.
+      # Builds into the default apps/web/dist on purpose: a custom --outDir keeps mockServiceWorker.js.
+      - name: SEC-09 production build has no mock layer
+        run: |
+          set -euo pipefail
+          env -u VITE_USE_MOCKS -u VITE_API_URL pnpm --filter @dispatchly/web exec vite build
+          test ! -e apps/web/dist/mockServiceWorker.js
+          if grep -rlE 'setupWorker|dispatchly\.mock-data-mode|x-demo-persona' apps/web/dist/assets; then
+            echo "SEC-09: mock layer found in a production build" >&2; exit 1
+          fi
       - name: Run Playwright
         run: pnpm e2e
       - name: Upload report and traces

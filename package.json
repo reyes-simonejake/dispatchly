@@ -15,6 +15,7 @@
     "e2e": "turbo run e2e",
     "db:migrate:deploy": "pnpm --filter @dispatchly/db migrate:deploy",
     "services:up": "docker compose up -d --wait",
+    "db:api-role:local": "docker compose exec -T postgres psql -U dispatchly -d dispatchly -v ON_ERROR_STOP=1 -c \"ALTER ROLE dispatchly_api PASSWORD 'dev-only-not-a-secret'\"",
     "services:down": "docker compose down",
     "services:reset": "docker compose down -v && docker compose up -d --wait"
   },
