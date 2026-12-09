@@ -11,6 +11,9 @@ import { ConfigModule } from "./config/config.module.js";
 import { DbModule } from "./db/db.module.js";
 import { TenantTransactionInterceptor } from "./db/tenant-transaction.interceptor.js";
 import { HealthModule } from "./health/health.module.js";
+import { IntakeModule } from "./intake/intake.module.js";
+import { QueueModule } from "./queue/queue.module.js";
+import { RoutingModule } from "./routing/routing.module.js";
 
 /**
  * Request pipeline (in order): IpRateLimitGuard (per address) → JwtAuthGuard (who) → AccessGuard (role + city) → UserRateLimitGuard → TenantTransactionInterceptor
@@ -18,7 +21,7 @@ import { HealthModule } from "./health/health.module.js";
  * Guards are global and deny by default; routes opt out with @Public().
  */
 @Module({
-  imports: [ConfigModule, DbModule, AuthModule, HealthModule],
+  imports: [ConfigModule, DbModule, AuthModule, HealthModule, RoutingModule, QueueModule, IntakeModule],
   providers: [
     { provide: APP_GUARD, useClass: IpRateLimitGuard },
     { provide: APP_GUARD, useClass: JwtAuthGuard },

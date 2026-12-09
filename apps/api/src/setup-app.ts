@@ -7,6 +7,8 @@ import { standardSchemaConverter, zodToOpenApi } from "./common/openapi.js";
 import type { AppConfig } from "./config/env.js";
 
 export const DOCS_PATH = "docs";
+/** Largest JSON request body accepted. */
+export const JSON_BODY_LIMIT = "32kb";
 
 /** HTTP hardening, CORS and OpenAPI. Shared by main.ts and the HTTP tests so both run the same stack. */
 export function configureApp(app: INestApplication, config: AppConfig): void {
@@ -14,6 +16,10 @@ export function configureApp(app: INestApplication, config: AppConfig): void {
   express.disable("x-powered-by");
   // Which X-Forwarded-For hops to believe for req.ip (Phase 2 rate limit). Config, default none (SEC-15).
   express.set("trust proxy", config.TRUST_PROXY);
+
+  // Request bodies are small JSON documents. A tighter cap than Express's 100 KB default stops oversized public posts early.
+  const withBodyParser = app as INestApplication & { useBodyParser?: (type: string, options: { limit: string }) => void };
+  withBodyParser.useBodyParser?.("json", { limit: JSON_BODY_LIMIT });
 
   const strict = helmet();
   // Swagger UI needs inline scripts/styles; relax CSP for /docs only.
