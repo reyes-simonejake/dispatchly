@@ -376,6 +376,7 @@ export function createHostileSeed(now: Date = new Date()): MockDb {
   db.jobs.forEach((j, i) => {
     if (i === 0) Object.assign(j, { customerName: LONG_NAME, address: `${LONG_WORD} Street, Barangay ${LONG_WORD}`, priceMinor: 987_654_321_000, reference: "JB-LIVE-1796634312807", status: "SCHEDULED", startsAt: new Date(now.getTime() + 11 * 86_400_000).toISOString(), endsAt: new Date(now.getTime() + 11 * 86_400_000 + 7_200_000).toISOString() });
     if (i === 1) Object.assign(j, { customerName: LONG_WORD, priceMinor: null, status: "SCHEDULED", startsAt: new Date(now.getTime() + 11 * 86_400_000 - 3_600_000).toISOString(), endsAt: new Date(now.getTime() + 11 * 86_400_000).toISOString() });
+    if (i === 3) Object.assign(j, { customerName: LONG_NAME, address: `${LONG_WORD}, Barangay ${LONG_WORD}`, priceMinor: 987_654_321_000 });
     if (i === 2) Object.assign(j, { assigneeId: null, address: "", status: "SCHEDULED", startsAt: new Date(now.getTime() + 11 * 86_400_000 - 7_200_000).toISOString(), endsAt: new Date(now.getTime() + 11 * 86_400_000 - 3_600_000).toISOString() });
   });
   db.invoices.forEach((inv, i) => {

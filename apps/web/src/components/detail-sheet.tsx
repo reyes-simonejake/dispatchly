@@ -32,8 +32,12 @@ export function DetailSheet({ open, onOpenChange, title, subtitle, avatarName, s
           <div className="flex items-center gap-4">
             {avatarName ? <PersonAvatar name={avatarName} size="xl" /> : null}
             <div className="grid min-w-0 gap-1">
-              <SheetTitle className="truncate">{title}</SheetTitle>
-              <SheetDescription className="truncate">{subtitle}</SheetDescription>
+              <SheetTitle className="truncate" title={typeof title === "string" ? title : undefined}>
+                {title}
+              </SheetTitle>
+              <SheetDescription className="truncate" title={typeof subtitle === "string" ? subtitle : undefined}>
+                {subtitle}
+              </SheetDescription>
             </div>
           </div>
           {status || quickActions ? (
@@ -70,7 +74,9 @@ export function DetailList({ items }: { items: Array<{ label: string; value: Rea
       {items.map((item) => (
         <div key={item.label} className="flex items-baseline justify-between gap-4">
           <dt className="shrink-0 text-muted-foreground">{item.label}</dt>
-          <dd className="min-w-0 truncate text-right nums">{item.value}</dd>
+          <dd title={typeof item.value === "string" ? item.value : undefined} className="line-clamp-3 min-w-0 text-right break-words [overflow-wrap:anywhere] nums">
+            {item.value}
+          </dd>
         </div>
       ))}
     </dl>

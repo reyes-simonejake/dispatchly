@@ -21,7 +21,7 @@ import type { Job } from "@/api/types";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { PersonAvatar } from "@/components/common/person-avatar";
 import { JOB_STATUS } from "@/components/status";
-import { formatMoney, formatMoneyWhole, formatWhen } from "@/lib/format";
+import { formatMoney, formatMoneyFit, formatWhen } from "@/lib/format";
 import type { Lookups } from "@/lib/lookups";
 import { useNow } from "@/lib/use-now";
 import { cn } from "@/lib/utils";
@@ -78,7 +78,11 @@ function JobCard({ job, lk, now, overlay = false }: { job: Job; lk: Lookups; now
           <PersonAvatar name={lk.person(job.assigneeId) ?? "?"} size="xs" />
           <span className="truncate">{lk.person(job.assigneeId)}</span>
         </span>
-        {job.priceMinor === undefined ? null : <span className="nums">{formatMoneyWhole(job.priceMinor)}</span>}
+        {job.priceMinor === undefined ? null : (
+          <span title={formatMoney(job.priceMinor)} className="max-w-[55%] shrink-0 truncate nums">
+            {formatMoneyFit(job.priceMinor)}
+          </span>
+        )}
       </div>
     </div>
   );
@@ -126,9 +130,9 @@ function BoardColumn({ status, jobs, lk, now, showMoney, onOpen }: { status: Col
           {spec.label}
           <span className="grid h-5 min-w-5 place-items-center rounded-full bg-card px-1.5 text-[11px] nums">{jobs.length}</span>
         </h2>
-        <p className="text-xs text-muted-foreground">
+        <p className="truncate text-xs text-muted-foreground">
           {HINT[status]}
-          {showMoney && jobs.length ? <span className="nums"> · {formatMoneyWhole(total)}</span> : null}
+          {showMoney && jobs.length ? <span className="nums"> · {formatMoneyFit(total)}</span> : null}
         </p>
       </header>
       <ul className="-mx-1 grid max-h-[calc(100svh-22rem)] min-h-24 content-start gap-2 overflow-y-auto px-1 pb-1">

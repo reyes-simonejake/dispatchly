@@ -1,3 +1,4 @@
+import { MAX_PAGE } from "@dispatchly/shared";
 import type { PaginationState, SortingState, Updater } from "@tanstack/react-table";
 import { useCallback, useMemo } from "react";
 import { useSearchParams } from "react-router";
@@ -46,7 +47,8 @@ export function useTableUrlState({ defaultSort, defaultSegment = "all" }: Option
 
   const sizeParam = Number(params.get("size"));
   const pageSize = (PAGE_SIZES as readonly number[]).includes(sizeParam) ? sizeParam : 10;
-  const pageIndex = Math.max(0, (Number.parseInt(params.get("page") ?? "1", 10) || 1) - 1);
+  // The API caps page at MAX_PAGE, so the pager never asks for more.
+  const pageIndex = Math.min(MAX_PAGE, Math.max(1, Number.parseInt(params.get("page") ?? "1", 10) || 1)) - 1;
   const pagination = useMemo<PaginationState>(() => ({ pageIndex, pageSize }), [pageIndex, pageSize]);
 
   const onSortingChange = useCallback(

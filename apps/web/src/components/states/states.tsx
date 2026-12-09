@@ -2,7 +2,7 @@ import type { UseQueryResult } from "@tanstack/react-query";
 import { AlertTriangle, Lock, type LucideIcon, RotateCw } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
-import { isForbidden } from "@/api/client";
+import { isForbidden, isSessionEnded } from "@/api/client";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -187,6 +187,27 @@ export function ErrorState({ error, onRetry, what = "this page" }: { error: unkn
   );
 }
 
+/** The sign-in no longer counts (it expired, or your role or cities changed). Asks for a fresh sign-in; never retries the old one. */
+export function SessionEnded() {
+  return (
+    <Empty role="alert" className="surface-card py-14">
+      <EmptyHeader>
+        <EmptyMedia variant="icon">
+          <Lock aria-hidden />
+        </EmptyMedia>
+        <EmptyTitle>Sign in again to continue</EmptyTitle>
+        <EmptyDescription>Your sign-in ended, or something about your account changed. Nothing you saved was lost.</EmptyDescription>
+      </EmptyHeader>
+      <EmptyContent>
+        <Button variant="secondary" className="h-10 rounded-full px-4" onClick={() => window.location.reload()}>
+          <RotateCw aria-hidden />
+          Reload and sign in
+        </Button>
+      </EmptyContent>
+    </Empty>
+  );
+}
+
 export function PermissionDenied({ what = "this screen" }: { what?: string }) {
   const { persona } = useSession();
   return (
@@ -225,6 +246,7 @@ interface QueryViewProps<T> {
 export function QueryView<T>({ query, isEmpty, empty, loading, what, wrap = (n) => n, children }: QueryViewProps<T>) {
   if (query.isPending) return loading ?? <LoadingState />;
   if (query.isError) {
+    if (isSessionEnded(query.error)) return wrap(<SessionEnded />);
     if (isForbidden(query.error)) return wrap(<PermissionDenied what={what} />);
     return wrap(<ErrorState error={query.error} what={what} onRetry={() => void query.refetch()} />);
   }
