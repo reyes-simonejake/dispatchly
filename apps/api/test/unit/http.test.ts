@@ -7,6 +7,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { AppModule } from "../../src/app.module.js";
 import { AccessTokenService } from "../../src/auth/access-token.service.js";
 import { CityScoped, Public, Roles } from "../../src/auth/decorators.js";
+import { AuditExempt } from "../../src/common/audited.js";
 import type { Principal } from "../../src/auth/principal.js";
 import { APP_CONFIG, type AppConfig } from "../../src/config/config.module.js";
 import { DbContextService } from "../../src/db/db-context.service.js";
@@ -25,6 +26,7 @@ class ProbeController {
   constructor(private readonly db: DbContextService) {}
 
   @Post("leads")
+  @AuditExempt()
   create(@Body({ schema: CreateLeadInput }) body: CreateLeadInput) {
     return { name: body.name, channel: body.source.channel };
   }
