@@ -27,6 +27,8 @@ export interface CampaignSpend {
 
 export interface MockDb {
   seededOn: string;
+  /** Which dev data set this copy was built from; see mocks/db.ts. */
+  mode?: "normal" | "empty" | "hostile";
   settings: CompanySettings;
   cities: City[];
   services: Service[];
@@ -347,4 +349,40 @@ export function createSeed(now: Date = new Date()): MockDb {
     campaigns,
     readNotifications: [],
   };
+}
+
+/** A business with its setup done (cities, services, staff) but no activity yet. Dev switch: `?data=empty`. */
+export function createEmptySeed(now: Date = new Date()): MockDb {
+  const base = createSeed(now);
+  return { ...base, leads: [], customers: [], jobs: [], invoices: [], campaigns: [], readNotifications: [] };
+}
+
+const LONG_NAME = "Maria Cristina Fernandez-Villanueva de la Concepcion-Montemayor y Aquino-Santos";
+const LONG_WORD = "Supercalifragilisticexpialidocious".repeat(4);
+
+/** The normal seed with its first rows made hostile: very long names, emails, addresses, amounts and gaps. Dev switch: `?data=hostile`. */
+export function createHostileSeed(now: Date = new Date()): MockDb {
+  const db = createSeed(now);
+  const longEmail = `${"very.long.address.".repeat(5)}x@${"subdomain.".repeat(6)}example.test`;
+  db.customers.forEach((c, i) => {
+    if (i === 0) Object.assign(c, { name: LONG_NAME, email: longEmail, lifetimeValueMinor: 987_654_321_000, jobsCount: 12345, lastJobAt: new Date(now.getTime() - 60_000).toISOString() });
+    if (i === 1) Object.assign(c, { name: LONG_WORD, email: null, phone: "", lastJobAt: new Date(now.getTime() - 120_000).toISOString() });
+    if (i === 2) Object.assign(c, { email: null, phone: "", lifetimeValueMinor: 0, jobsCount: 0, lastJobAt: new Date(now.getTime() - 180_000).toISOString() });
+  });
+  db.leads.forEach((l, i) => {
+    if (i === 0) Object.assign(l, { customerName: LONG_NAME, email: longEmail });
+    if (i === 1) Object.assign(l, { customerName: LONG_WORD, email: null, phone: "" });
+    if (i === 2) Object.assign(l, { source: { channel: "META_ADS", campaign: "A campaign name that goes on and on about spring deep cleaning for large family homes" } });
+  });
+  db.jobs.forEach((j, i) => {
+    if (i === 0) Object.assign(j, { customerName: LONG_NAME, address: `${LONG_WORD} Street, Barangay ${LONG_WORD}`, priceMinor: 987_654_321_000, reference: "JB-LIVE-1796634312807", status: "SCHEDULED", startsAt: new Date(now.getTime() + 11 * 86_400_000).toISOString(), endsAt: new Date(now.getTime() + 11 * 86_400_000 + 7_200_000).toISOString() });
+    if (i === 1) Object.assign(j, { customerName: LONG_WORD, priceMinor: null, status: "SCHEDULED", startsAt: new Date(now.getTime() + 11 * 86_400_000 - 3_600_000).toISOString(), endsAt: new Date(now.getTime() + 11 * 86_400_000).toISOString() });
+    if (i === 3) Object.assign(j, { customerName: LONG_NAME, address: `${LONG_WORD}, Barangay ${LONG_WORD}`, priceMinor: 987_654_321_000 });
+    if (i === 2) Object.assign(j, { assigneeId: null, address: "", status: "SCHEDULED", startsAt: new Date(now.getTime() + 11 * 86_400_000 - 7_200_000).toISOString(), endsAt: new Date(now.getTime() + 11 * 86_400_000 - 3_600_000).toISOString() });
+  });
+  db.invoices.forEach((inv, i) => {
+    if (i === 0) Object.assign(inv, { customerName: LONG_NAME, number: "INV-LIVE-1796634312807", totalMinor: 987_654_321_000, status: "OVERDUE", paidAt: null, dueAt: new Date(now.getTime() - 50 * 86_400_000).toISOString() });
+    if (i === 1) Object.assign(inv, { customerName: LONG_WORD, totalMinor: 0, status: "OVERDUE", paidAt: null, dueAt: new Date(now.getTime() - 49 * 86_400_000).toISOString() });
+  });
+  return db;
 }

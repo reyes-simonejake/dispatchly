@@ -15,7 +15,7 @@ import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { formatDay, formatFull, formatMoney, formatWhen, VAT_RATE } from "@/lib/format";
+import { formatDay, formatFull, formatMoney, formatMoneyFit, formatWhen, VAT_RATE } from "@/lib/format";
 import type { Lookups } from "@/lib/lookups";
 import { useFlash } from "@/lib/use-flash";
 import { useNow } from "@/lib/use-now";
@@ -147,8 +147,8 @@ export function InvoiceDetailBody({ invoice, lk, actions, inSheet = false }: { i
       <div className="@container grid gap-2">
         <div className="grid gap-2 @md:grid-cols-3">
           {tiles.map((t) => (
-            <div key={t.label} className="flex min-h-24 flex-col justify-between gap-3 rounded-xl bg-muted p-4">
-              <span className="text-xl nums">{formatMoney(t.minor)}</span>
+            <div key={t.label} className="flex min-h-24 min-w-0 flex-col justify-between gap-3 rounded-xl bg-muted p-4">
+              <span title={formatMoney(t.minor)} className="truncate text-xl nums">{formatMoneyFit(t.minor)}</span>
               <span className="truncate text-xs text-muted-foreground">{t.label}</span>
             </div>
           ))}
@@ -179,7 +179,7 @@ export function InvoiceDetailBody({ invoice, lk, actions, inSheet = false }: { i
           ].map((t) => (
             <div key={t.label} className="grid gap-0.5">
               <span className="text-xs text-muted-foreground">{t.label}</span>
-              <AnimatedNumber value={t.minor} format={(n) => formatMoney(Math.round(n))} className="text-base nums" />
+              <AnimatedNumber value={t.minor} format={(n) => formatMoneyFit(Math.round(n))} className="text-base nums" />
             </div>
           ))}
           {paid > 0 && paid < invoice.totalMinor ? (

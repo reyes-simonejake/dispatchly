@@ -5,6 +5,8 @@ import { useNavigate } from "react-router";
 import { api } from "@/api";
 import { queries } from "@/api/queries";
 import type { AppNotification, NotificationKind } from "@/api/types";
+import { EmptyState } from "@/components/states/states";
+import { Skeleton } from "@/components/ui/skeleton";
 import { iconButtonClass } from "@/components/common/icon-button";
 import { RelativeTime } from "@/components/relative-time";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -114,13 +116,16 @@ export function Notifications() {
           </button>
         </div>
         {query.isPending ? (
-          <p className="px-2.5 py-6 text-sm text-muted-foreground">Loading…</p>
+          <div role="status" className="grid gap-2 px-1 py-2">
+            <span className="sr-only">Loading your updates</span>
+            {[0, 1, 2].map((i) => (
+              <Skeleton key={i} className="h-14 rounded-xl" style={{ opacity: 1 - i * 0.25 }} />
+            ))}
+          </div>
         ) : query.isError ? (
-          <p className="px-2.5 py-6 text-sm text-muted-foreground">We couldn’t load your updates. We’ll try again in a minute.</p>
+          <EmptyState size="compact" icon={AlertCircle} title="We couldn’t load your updates" description="Check your internet connection. We will try again in a minute." />
         ) : query.data.length === 0 ? (
-          <p className="px-2.5 py-6 text-sm text-muted-foreground">
-            You’re up to date. Overdue replies, overdue invoices and finished jobs show up here.
-          </p>
+          <EmptyState size="compact" icon={Bell} title="You’re up to date" description="Overdue replies, overdue invoices and finished jobs show up here." />
         ) : (
           <ul className="flex max-h-[26rem] flex-col overflow-y-auto">
             {query.data.map((n) => (

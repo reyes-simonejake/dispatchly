@@ -4,7 +4,7 @@ import { PersonAvatar } from "@/components/common/person-avatar";
 import { InvoiceStatusLabel } from "@/components/status";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
-import { formatDay, formatMoney } from "@/lib/format";
+import { formatDay, formatMoney, formatMoneyFit } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { balanceOf, daysBetween, isOutstanding, paidOf } from "./shared";
 
@@ -76,8 +76,10 @@ export function InvoiceRow({
             <span className="hidden w-28 shrink-0 sm:block">
               <InvoiceStatusLabel status={invoice.status} />
             </span>
-            <span className="grid w-24 shrink-0 justify-items-end text-sm nums">
-              {formatMoney(invoice.totalMinor)}
+            <span className="grid w-28 shrink-0 justify-items-end text-sm nums">
+              <span title={formatMoney(invoice.totalMinor)} className="max-w-full truncate">
+                {formatMoneyFit(invoice.totalMinor)}
+              </span>
               {part ? (
                 <span aria-label={`${Math.round((paidOf(invoice) / invoice.totalMinor) * 100)}% paid`} className="mt-1 block h-1 w-16 overflow-hidden rounded-full bg-current/15">
                   <span className="block h-full rounded-full bg-current transition-[width] duration-500" style={{ width: `${(paidOf(invoice) / invoice.totalMinor) * 100}%` }} />

@@ -26,6 +26,11 @@ const dayMonthYear = new Intl.DateTimeFormat(LOCALE, { day: "numeric", month: "s
 export const formatMoney = (minor: Money) => money.format(minor / 100);
 /** For KPI tiles: ₱1,284 stays exact, ₱12,940 becomes ₱12.9K so tiles never overflow. */
 export const formatMoneyKpi = (minor: Money) => (Math.abs(minor) >= 1_000_000 ? moneyCompact : moneyWhole).format(minor / 100);
+/**
+ * Exact pesos and centavos until the figure gets too wide for a table cell or tile (₱10M and up),
+ * then compact ("₱9.9B"). Pair it with a title or tooltip carrying `formatMoney` so nothing is lost.
+ */
+export const formatMoneyFit = (minor: Money) => (Math.abs(minor) >= 1_000_000_000 ? moneyCompact : money).format(minor / 100);
 /** Whole pesos: "₱12,940". */
 export const formatMoneyWhole = (minor: Money) => moneyWhole.format(Math.round(minor / 100));
 /** Chart axes and bar labels: "₱0", "₱850", "₱13K". */

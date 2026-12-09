@@ -38,13 +38,13 @@ function JobCard({ job, isNext, onAdvance, pending }: JobCardProps) {
   return (
     <li
       className={cn(
-        "surface-card flex flex-col gap-4 p-5",
+        "surface-card flex min-w-0 flex-col gap-4 p-5",
         job.status === "IN_PROGRESS" && "ring-2 ring-ink",
         finished && "bg-card/60",
       )}
     >
       <div className="flex items-start justify-between gap-3">
-        <div className="grid gap-0.5">
+        <div className="grid min-w-0 gap-0.5">
           <span className="text-2xl font-normal tracking-[-0.02em] nums">
             {formatTime(job.startsAt)} to {formatTime(job.endsAt)}
           </span>
@@ -52,16 +52,20 @@ function JobCard({ job, isNext, onAdvance, pending }: JobCardProps) {
         </div>
         <JobStatusLabel status={job.status} />
       </div>
-      <div className="grid gap-0.5">
-        <span className="font-medium">{job.customerName}</span>
+      <div className="grid min-w-0 gap-0.5">
+        <span className="line-clamp-2 font-medium break-words" title={job.customerName}>
+          {job.customerName}
+        </span>
         <a
           href={`https://www.openstreetmap.org/search?query=${encodeURIComponent(job.address)}`}
           target="_blank"
           rel="noreferrer"
-          className="inline-flex items-center gap-1.5 self-start rounded-sm text-sm text-muted-foreground underline-offset-4 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50 [&_svg]:size-4"
+          className="inline-flex max-w-full items-start gap-1.5 self-start rounded-sm text-sm text-muted-foreground underline-offset-4 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50 [&_svg]:size-4"
         >
-          <MapPin className="shrink-0" aria-hidden />
-          {job.address}
+          <MapPin className="mt-0.5 shrink-0" aria-hidden />
+          <span className="line-clamp-3 min-w-0 break-all" title={job.address}>
+            {job.address}
+          </span>
         </a>
       </div>
       {job.status === "IN_PROGRESS" ? (
@@ -138,7 +142,7 @@ function TodayScreen() {
       <header className="flex max-w-xl flex-col gap-1">
         <p className="text-sm text-muted-foreground">{formatWeekday(today)}</p>
         <h1 className="text-[1.75rem] leading-tight font-normal tracking-[-0.02em] sm:text-[2rem]">
-          {query.data ? (upcoming.length === 0 ? "You’re all done for today" : `${upcoming.length} ${upcoming.length === 1 ? "job" : "jobs"} to go`) : "Today"}
+          {query.data ? (query.data.length === 0 ? "Nothing booked for today" : upcoming.length === 0 ? "You’re all done for today" : `${upcoming.length} ${upcoming.length === 1 ? "job" : "jobs"} to go`) : "Today"}
         </h1>
       </header>
       <QueryView
@@ -160,7 +164,7 @@ function TodayScreen() {
         }
       >
         {(jobs) => (
-          <ol className="flex max-w-xl flex-col gap-3" aria-label="Today’s jobs">
+          <ol className="flex w-full max-w-xl min-w-0 flex-col gap-3" aria-label="Today’s jobs">
             {jobs.map((job) => (
               <JobCard
                 key={job.id}

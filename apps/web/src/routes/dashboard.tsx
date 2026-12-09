@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { ArrowDownRight, ArrowUpRight, Banknote, BriefcaseBusiness, CalendarCheck2, Inbox, LayoutDashboard, Timer } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, Banknote, BriefcaseBusiness, CalendarCheck2, HardHat, Inbox, Timer } from "lucide-react";
 import type { ComponentType, ReactNode } from "react";
 import { Link, useSearchParams } from "react-router";
 import { queries } from "@/api/queries";
@@ -56,7 +56,7 @@ function BigMoney({ minor, className }: { minor: number; className?: string }) {
  */
 function Delta({ value, lowerIsBetter = false, previousLabel }: { value: PeriodValue | { current: number | null; previous: number | null }; lowerIsBetter?: boolean; previousLabel: string }) {
   const { current, previous } = value;
-  if (current === null || previous === null || previous === 0) return <span className="text-xs text-muted-foreground">No earlier numbers to compare yet</span>;
+  if (current === null || previous === null || previous === 0) return <span className="text-xs text-muted-foreground">Nothing to compare yet</span>;
   const change = (current - previous) / Math.abs(previous);
   if (Math.abs(change) < 0.005) return <span className="text-xs text-muted-foreground">Same as {previousLabel}</span>;
   const up = change > 0;
@@ -104,6 +104,15 @@ function KpiTile({ label, info, icon: Icon, value, context, delta, highlight = f
   );
 }
 
+/** A KPI value that does not exist yet: a muted dash that reads "No data yet", never 0, NaN or a misleading 0%. */
+function NoValue() {
+  return (
+    <span role="img" aria-label="No data yet" className="text-muted-foreground/70">
+      —
+    </span>
+  );
+}
+
 /** The lead inbox at a glance: how many wait, how many are late, which city, one action. */
 function OpenLeadsCard({ summary, lk }: { summary: DashboardSummary; lk: Lookups }) {
   const scope = useScope();
@@ -132,6 +141,8 @@ function OpenLeadsCard({ summary, lk }: { summary: DashboardSummary; lk: Lookups
         </p>
         {late > 0 ? (
           <Status tone="actNow" label={`${late} waited more than ${TARGET_MIN} min`} className="justify-self-start" />
+        ) : summary.openLeads === 0 && summary.leadSources.length === 0 ? (
+          <Status tone="normal" label="No inquiries yet" />
         ) : (
           <Status tone="done" label={`Everyone heard back within ${TARGET_MIN} min`} />
         )}
@@ -147,7 +158,7 @@ function OpenLeadsCard({ summary, lk }: { summary: DashboardSummary; lk: Lookups
         {leads.isPending ? (
           <Skeleton className="h-28 rounded-xl" />
         ) : cities.length === 0 ? (
-          <p className="rounded-xl bg-muted p-3 text-sm text-muted-foreground">Nobody is waiting in any city.</p>
+          <p className="rounded-xl bg-muted p-3 text-sm text-muted-foreground">{summary.leadSources.length === 0 ? "Inquiries will show here by city as they arrive." : "Nobody is waiting in any city."}</p>
         ) : (
           <ul className="grid gap-1">
             {cities.slice(0, 5).map((c) => (
@@ -191,7 +202,7 @@ function CrewCard({ summary, lk }: { summary: DashboardSummary; lk: Lookups }) {
       }
     >
       {rows.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No team members in this city yet.</p>
+        <EmptyState size="panel" icon={HardHat} title="No one on the team yet" description="Add your cleaners and partner teams to see how busy each person is this week." action={<LinkButton to="/staff">Go to team</LinkButton>} />
       ) : (
         <ul className="crew-list grid gap-x-8 gap-y-4">
           {rows.map((r) => (
@@ -257,6 +268,8 @@ function Bento({ summary, updating = false }: { summary: DashboardSummary; updat
   const prev = summary.previousPeriodLabel;
   const period = summary.periodLabel.toLowerCase();
   const m = summary.medianFirstResponseMinutes;
+  const fresh = isEmpty(summary);
+  const noLeads = fresh || (summary.openLeads === 0 && summary.leadToBooking.current === 0 && summary.leadToBooking.previous === null);
   return (
     <div aria-busy={updating} className={cn("bento grid gap-4 transition-opacity duration-(--duration-base)", updating && "opacity-60")}>
       <div className="min-w-0 [grid-area:leads]">
@@ -269,8 +282,8 @@ function Bento({ summary, updating = false }: { summary: DashboardSummary; updat
           label="Money earned"
           icon={Banknote}
           info={`What all finished jobs were worth in the ${period}, paid or not. Higher is better. The chip compares it with ${prev}.`}
-          value={<BigMoney minor={summary.revenueMinor.current} />}
-          context="From finished jobs"
+          value={fresh ? <NoValue /> : <BigMoney minor={summary.revenueMinor.current} />}
+          context={fresh ? "Fills in after your first finished job" : "From finished jobs"}
           to="/jobs?seg=done"
           linkLabel="see the finished jobs"
           delta={<Delta value={summary.revenueMinor} previousLabel={prev} />}
@@ -279,8 +292,8 @@ function Bento({ summary, updating = false }: { summary: DashboardSummary; updat
           label="Jobs finished"
           icon={BriefcaseBusiness}
           info={`How many cleanings your team finished in the ${period}. Higher is better. The chip compares it with ${prev}.`}
-          value={<AnimatedNumber value={summary.jobsCompleted.current} format={(n) => String(Math.round(n))} />}
-          context={`In the ${period}`}
+          value={fresh ? <NoValue /> : <AnimatedNumber value={summary.jobsCompleted.current} format={(n) => String(Math.round(n))} />}
+          context={fresh ? "Counts every cleaning your team finishes" : summary.jobsCompleted.current === 0 ? `None finished in the ${period}` : `In the ${period}`}
           to="/jobs?seg=done"
           linkLabel="see the finished jobs"
           delta={<Delta value={summary.jobsCompleted} previousLabel={prev} />}
@@ -289,8 +302,8 @@ function Bento({ summary, updating = false }: { summary: DashboardSummary; updat
           label="People who booked"
           icon={CalendarCheck2}
           info={`Out of everyone who asked about a cleaning, how many went on to book. Higher is better. The chip compares it with ${prev}.`}
-          value={<AnimatedNumber value={summary.leadToBooking.current * 100} format={(n) => `${Math.round(n)}%`} />}
-          context="Asked, then booked a job"
+          value={noLeads ? <NoValue /> : <AnimatedNumber value={summary.leadToBooking.current * 100} format={(n) => `${Math.round(n)}%`} />}
+          context={noLeads ? "Shows once people start asking" : "Asked, then booked a job"}
           to="/leads?seg=closed"
           linkLabel="see inquiries that were answered"
           delta={<Delta value={summary.leadToBooking} previousLabel={prev} />}
@@ -301,12 +314,12 @@ function Bento({ summary, updating = false }: { summary: DashboardSummary; updat
           info={`How long a new customer usually waits for your first reply. Aim for under ${TARGET_MIN} minutes; shorter is better. The chip compares it with ${prev}.`}
           value={
             m.current === null ? (
-              <span className="text-muted-foreground">No replies yet</span>
+              <NoValue />
             ) : (
               <AnimatedNumber value={m.current} format={(n) => <>{Math.round(n)}<span className="ml-1 text-[0.5em] text-muted-foreground">min</span></>} label={`${m.current} minutes`} />
             )
           }
-          context={m.current !== null && m.current > TARGET_MIN ? `Slower than the ${TARGET_MIN} min goal` : `Goal: under ${TARGET_MIN} min`}
+          context={m.current === null ? "Shows after your first reply" : m.current > TARGET_MIN ? `Slower than the ${TARGET_MIN} min goal` : `Goal: under ${TARGET_MIN} min`}
           to="/leads?seg=overdue"
           linkLabel="see people waiting too long"
           delta={<Delta lowerIsBetter value={m} previousLabel={prev} />}
@@ -367,7 +380,9 @@ function DashboardScreen() {
         title={`${greeting(new Date(now).getHours())}, ${firstName}`}
         description={
           query.data
-            ? query.data.leadsBreachingSla > 0
+            ? isEmpty(query.data)
+              ? `Nothing has happened in ${where} yet. These numbers fill in as inquiries and jobs come in.`
+              : query.data.leadsBreachingSla > 0
               ? `${query.data.leadsBreachingSla} ${query.data.leadsBreachingSla === 1 ? "person has" : "people have"} waited more than ${TARGET_MIN} minutes for a reply in ${where}. Start there.`
               : `Everyone in ${where} has heard back within ${TARGET_MIN} minutes. Numbers below are for the ${query.data.periodLabel}.`
             : `How things are going in ${where}.`
@@ -382,16 +397,8 @@ function DashboardScreen() {
       <QueryView
         query={query}
         what="your dashboard"
-        isEmpty={isEmpty}
         loading={<DashboardSkeleton />}
-        empty={
-          <EmptyState
-            icon={LayoutDashboard}
-            title="Nothing to show yet"
-            description="Numbers show up here once customers start asking and jobs get done."
-            action={<LinkButton to="/leads">Go to inquiries</LinkButton>}
-          />
-        }
+        empty={null}
       >
         {(s) => <Bento summary={s} updating={query.isPlaceholderData} />}
       </QueryView>

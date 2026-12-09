@@ -1,10 +1,11 @@
+import type { ComponentProps } from "react";
 import { Link } from "react-router";
 import { Button } from "@/components/ui/button";
 
-/** Secondary pill that navigates; used for empty-state next steps. */
-export function LinkButton({ to, children }: { to: string; children: string }) {
+/** A pill that navigates; used for empty-state next steps. Secondary by default; pass `variant="default"` for the one primary step. */
+export function LinkButton({ to, children, variant = "secondary", size }: { to: string; children: string; variant?: ComponentProps<typeof Button>["variant"]; size?: ComponentProps<typeof Button>["size"] }) {
   return (
-    <Button asChild variant="secondary" className="h-10 rounded-full px-4">
+    <Button asChild variant={variant} size={size} className="h-10 rounded-full px-4">
       <Link to={to}>{children}</Link>
     </Button>
   );

@@ -1,8 +1,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ClipboardList, Download, MapPin, Plus, X } from "lucide-react";
+import { ClipboardList, Download, MapPin, Plus, SearchX, X } from "lucide-react";
 import { useMemo, useState } from "react";
-import { useSearchParams } from "react-router";
 import { useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
 import type { z } from "zod";
@@ -23,7 +22,7 @@ import { DetailList, DetailSection, DetailSheet, QuickAction } from "@/component
 import { SelectField } from "@/components/forms/fields";
 import { FormSheet } from "@/components/forms/form-sheet";
 import { LinkButton } from "@/components/link-button";
-import { EmptyState, QueryView, TableSkeleton } from "@/components/states/states";
+import { EmptyState, EmptyStrip, QueryView, TableSkeleton } from "@/components/states/states";
 import { JOB_STATUS, JobStatusLabel } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
@@ -33,6 +32,7 @@ import { downloadCsv } from "@/lib/csv";
 import { CSV_CURRENCY, formatDate, formatDateTime, formatMoney, formatTime, moneyForCsv } from "@/lib/format";
 import { type Lookups, useLookups } from "@/lib/lookups";
 import { useScope, useSession } from "@/lib/session";
+import { useNewParam } from "@/lib/use-new-param";
 import { useNow } from "@/lib/use-now";
 import { RouteGate, ScreenHeader } from "./route-gate";
 
@@ -136,7 +136,7 @@ function makeColumns(lk: Lookups, opts: { crew: boolean; showCity: boolean }, ac
           h.accessor((j) => j.priceMinor ?? 0, {
             id: "price",
             header: "Price",
-            meta: { label: "Price", width: "7rem", priority: 2, align: "right" as const },
+            meta: { label: "Price", width: "8.5rem", priority: 2, align: "right" as const },
             sortFn: "basic",
             cell: (c) => <MoneyCell minor={c.row.original.priceMinor} />,
           }),
@@ -367,6 +367,20 @@ function JobsTable({ jobs }: { jobs: Job[] }) {
       <>
         <JobsHeader onExport={() => exportCsv(windowed)} viewToggle={viewToggle} />
         <div className="grid gap-4">
+          {windowed.length === 0 ? (
+            <EmptyStrip
+              icon={SearchX}
+              title={url.q || crewFilter || from ? "No jobs match." : "No jobs on the board."}
+              description={url.q || crewFilter || from ? "Nothing fits the search or filters you chose." : "Jobs from last week to two weeks ahead show up here."}
+              action={
+                url.q || crewFilter || from ? (
+                  <Button variant="secondary" className="h-9 rounded-full px-4" onClick={url.clearFilters}>
+                    Clear filters
+                  </Button>
+                ) : undefined
+              }
+            />
+          ) : null}
           <div className="flex flex-wrap items-center gap-2">
             {toolbar}
             <p className="ml-auto text-xs text-muted-foreground">{from ? "Jobs in the week you picked." : "Jobs from last week to two weeks ahead."} Drag a card, or press Space on it, to move it.</p>
@@ -437,14 +451,7 @@ function JobsTable({ jobs }: { jobs: Job[] }) {
 
 function JobsHeader({ onExport, viewToggle }: { onExport?: () => void; viewToggle?: React.ReactNode }) {
   const { persona } = useSession();
-  const [params, setParams] = useSearchParams();
-  // ?new=1 (from ⌘K "Add an inquiry" / "Book a job") opens the form straight away.
-  const [addingLocal, setAddingLocal] = useState(false);
-  const adding = addingLocal || params.get("new") === "1";
-  const setAdding = (o: boolean) => {
-    setAddingLocal(o);
-    if (!o && params.has("new")) setParams((p) => (p.delete("new"), p), { replace: true });
-  };
+  const [adding, setAdding] = useNewParam();
   const canBook = persona.role === "ADMIN" || persona.role === "CITY_MANAGER";
   return (
     <>
@@ -494,7 +501,8 @@ function JobsScreen() {
           icon={ClipboardList}
           title={isCrew ? "No jobs for you yet" : "No jobs yet"}
           description={isCrew ? "When your manager books you for a cleaning, it shows up here and on your Today page." : "A job appears here once a customer agrees to a price and you book it for a cleaner."}
-          action={isCrew ? <LinkButton to="/today">Go to Today</LinkButton> : <LinkButton to="/leads">Go to inquiries</LinkButton>}
+          action={isCrew ? <LinkButton to="/today">Go to Today</LinkButton> : <LinkButton to="/jobs?new=1" variant="default">Book a job</LinkButton>}
+          secondary={isCrew ? undefined : <LinkButton to="/leads">Go to inquiries</LinkButton>}
         />,
       )}
     >

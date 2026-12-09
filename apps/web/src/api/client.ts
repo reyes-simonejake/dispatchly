@@ -4,12 +4,22 @@ import type { MockScenario } from "./types";
 /** An HTTP failure with the status kept, so screens can tell 403 from 500. */
 export class ApiError extends Error {
   readonly status: number;
-  constructor(status: number, message: string) {
+  /** The API's problem `code`, e.g. "session_stale", when it sent one. */
+  readonly code?: string;
+  constructor(status: number, message: string, code?: string) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    if (code !== undefined) this.code = code;
   }
 }
+
+/**
+ * 401 with token_expired or session_stale (role, cities or active state changed after sign-in):
+ * the token is no good and must not be retried. There is no refresh token until Phase 2, so the
+ * user signs in again.
+ */
+export const isSessionEnded = (error: unknown) => error instanceof ApiError && error.status === 401 && (error.code === "token_expired" || error.code === "session_stale");
 
 export const isForbidden = (error: unknown) => error instanceof ApiError && (error.status === 403 || error.status === 401);
 
@@ -64,14 +74,16 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
   }
 
   if (!response.ok) {
+    let code: string | undefined;
     let message = response.status >= 500 ? "Something went wrong on our side." : "That didn’t work.";
     try {
-      const body = (await response.json()) as { title?: unknown };
+      const body = (await response.json()) as { title?: unknown; code?: unknown };
       if (typeof body.title === "string") message = body.title;
+      if (typeof body.code === "string") code = body.code;
     } catch {
       // Body was not JSON; keep the generic message.
     }
-    throw new ApiError(response.status, message);
+    throw new ApiError(response.status, message, code);
   }
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
