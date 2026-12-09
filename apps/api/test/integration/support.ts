@@ -53,8 +53,11 @@ export async function cleanup(owner: PrismaClient): Promise<void> {
   await owner.quote.deleteMany({ where });
   await owner.lead.deleteMany({ where });
   await owner.address.deleteMany({ where });
-  await owner.$executeRaw`UPDATE "customers" SET "mergedIntoId" = NULL WHERE "companyId" IN (${F.company}::uuid, ${F.otherCompany}::uuid)`;
-  await owner.customer.deleteMany({ where });
+  // merged customers point at their survivor: unlinking is blocked by trigger, so delete them with triggers off
+  await owner.$transaction([
+    owner.$executeRaw`SET LOCAL session_replication_role = replica`,
+    owner.$executeRaw`DELETE FROM "customers" WHERE "companyId" IN (${F.company}::uuid, ${F.otherCompany}::uuid)`,
+  ]);
   await owner.refreshToken.deleteMany({ where });
   await owner.userService.deleteMany({ where });
   await owner.userCity.deleteMany({ where });

@@ -1,0 +1,91 @@
+import { Body, Controller, Get, HttpCode, Param, Post, Query, Res } from "@nestjs/common";
+import { ApiBearerAuth, ApiCreatedResponse, ApiOkResponse, ApiResponse, ApiTags } from "@nestjs/swagger";
+import {
+  AddCustomerNoteInput,
+  CreateCustomerInput,
+  Customer,
+  CustomerDetail,
+  CustomerListQuery,
+  CustomerNote,
+  FindOrCreateCustomerResult,
+  MergeCustomersInput,
+  MergeCustomersResult,
+  PageQuery,
+  paged,
+  TimelineItem,
+  Uuid,
+} from "@dispatchly/shared";
+import type { Response } from "express";
+import { CityScoped, Roles } from "../auth/decorators.js";
+import { Audited, AuditExempt } from "../common/audited.js";
+import { problemResponse, zodToOpenApi } from "../common/openapi.js";
+import { CustomersService } from "./customers.service.js";
+
+/**
+ * Customer database. Subcontractors have no access (role guard here, RLS in Postgres). Out-of-scope ids are 404,
+ * not 403, so a hand-crafted id never confirms that a customer exists in another city.
+ * STAFF can read (their own leads' customers and their city) but see `lifetimeValueMinor` as 0 because invoices are
+ * hidden from them by RLS.
+ */
+@ApiTags("customers")
+@ApiBearerAuth()
+@Roles("ADMIN", "CITY_MANAGER", "STAFF")
+@Controller("customers")
+export class CustomersController {
+  constructor(private readonly customers: CustomersService) {}
+
+  @Get()
+  @ApiOkResponse({ description: "A page of customers by name. Merged customers are not listed.", schema: zodToOpenApi(paged(Customer)) })
+  list(@Query({ schema: CustomerListQuery }) query: CustomerListQuery) {
+    return this.customers.list(query);
+  }
+
+  /** Find an existing customer by phone, then email, or create one. 201 when created, 200 when matched (nothing is overwritten). */
+  @Roles("ADMIN", "CITY_MANAGER")
+  @CityScoped({ from: "body", key: "cityId" })
+  @AuditExempt() // the service audits creation itself; a match changes nothing and writes nothing
+  @Post()
+  @ApiCreatedResponse({ description: "Created, or matched an existing customer (200).", schema: zodToOpenApi(FindOrCreateCustomerResult) })
+  @ApiResponse({ status: 403, ...problemResponse("Wrong city, or the contact belongs to a customer outside your cities.") })
+  @ApiResponse({ status: 422, ...problemResponse("`invalid_phone`, `invalid_email` or `invalid_name`.") })
+  async create(@Body({ schema: CreateCustomerInput }) body: CreateCustomerInput, @Res({ passthrough: true }) res: Response) {
+    const result = await this.customers.findOrCreate(body);
+    res.status(result.created ? 201 : 200);
+    return result;
+  }
+
+  /** Merge a duplicate into the survivor. Managers and admins only. Moves leads, quotes, bookings, jobs, invoices, addresses and notes. No undo. */
+  @Roles("ADMIN", "CITY_MANAGER")
+  @Audited({ entity: "customer_merge", action: "UPDATE" })
+  @Post("merge")
+  @HttpCode(200)
+  @ApiOkResponse({ description: "Rows moved to the survivor, by kind.", schema: zodToOpenApi(MergeCustomersResult) })
+  @ApiResponse({ status: 403, ...problemResponse("A customer is outside your cities.") })
+  @ApiResponse({ status: 404, ...problemResponse("A customer does not exist.") })
+  @ApiResponse({ status: 422, ...problemResponse("`same_customer` or `customer_not_live` (already merged or deleted).") })
+  merge(@Body({ schema: MergeCustomersInput }) body: MergeCustomersInput) {
+    return this.customers.merge(body);
+  }
+
+  @Get(":id")
+  @ApiOkResponse({ description: "The customer with first-touch attribution, notes and open leads.", schema: zodToOpenApi(CustomerDetail) })
+  @ApiResponse({ status: 404, ...problemResponse("No such customer in your scope.") })
+  get(@Param("id", { schema: Uuid }) id: string) {
+    return this.customers.get(id);
+  }
+
+  @Get(":id/timeline")
+  @ApiOkResponse({ description: "Unified timeline, newest first (up to 100 most recent entries per source).", schema: zodToOpenApi(paged(TimelineItem)) })
+  @ApiResponse({ status: 404, ...problemResponse("No such customer in your scope.") })
+  timeline(@Param("id", { schema: Uuid }) id: string, @Query({ schema: PageQuery }) q: PageQuery) {
+    return this.customers.timeline(id, q.page, q.pageSize);
+  }
+
+  @Audited({ entity: "customer_note", action: "CREATE" })
+  @Post(":id/notes")
+  @ApiCreatedResponse({ description: "The note.", schema: zodToOpenApi(CustomerNote) })
+  @ApiResponse({ status: 404, ...problemResponse("No such customer in your scope.") })
+  addNote(@Param("id", { schema: Uuid }) id: string, @Body({ schema: AddCustomerNoteInput }) body: AddCustomerNoteInput) {
+    return this.customers.addNote(id, body);
+  }
+}
