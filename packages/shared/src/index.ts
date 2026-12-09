@@ -12,3 +12,8 @@ export * from "./money.js";
 export * from "./invoice.js";
 export * from "./leads.js";
 export * from "./entities.js";
+export * from "./auth.js";
+export * from "./routing.js";
+export * from "./intake.js";
+export * from "./inbox.js";
+export * from "./customers.js";
