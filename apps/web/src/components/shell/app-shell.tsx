@@ -49,8 +49,8 @@ function CrewTabBar() {
               to={item.path}
               className={({ isActive }) =>
                 cn(
-                  "flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-full text-xs font-medium text-muted-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50 [&_svg]:size-5",
-                  isActive && "bg-ink text-ink-foreground",
+                  "nav-pill flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-full text-xs font-medium text-muted-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/40 [&_svg]:size-5",
+                  isActive && "active text-primary-foreground",
                 )
               }
             >

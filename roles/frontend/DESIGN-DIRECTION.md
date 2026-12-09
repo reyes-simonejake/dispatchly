@@ -1,6 +1,6 @@
 # Dispatchly: design direction
 
-> **Palette decision (user, 2026-12-10).** The inspo-derived palette (black, lime, cool blue-grey) is retired. Dispatchly now has its own palette: a deep **lagoon teal** primary and a warm **apricot** secondary on a warm stone canvas, with a muted status set. The old "three colours only" rule is relaxed. Tokens live in `apps/web/src/index.css`; contrast is checked by `apps/web/scripts/contrast.mjs`.
+> **Palette decision (user, 2026-12-10, second pass).** The inspo-derived palette (black, lime, cool blue-grey) is retired, and the first original palette (muted Lagoon + Apricot) was judged too dull. Dispatchly now uses **Aqua Jewel + Coral Glow**: a luminous emerald-to-aqua primary with deep ink-teal text, a hot coral counterpart, a mint-and-apricot aurora under frosted glass, gradients and tinted glow on key surfaces only, and colour that answers the pointer. The old "three colours only" rule stays relaxed. Tokens live in `apps/web/src/index.css`; contrast (every gradient endpoint included) is checked by `apps/web/scripts/contrast.mjs`.
 
 Source: the 8 reference shots in `roles/frontend/inspo/`. They inform structure and craft only (layout, spacing, hierarchy); **their colours are not used.** **Take the qualities, never copy a shot.** One reference uses a real company's brand (the invoices shot); nothing of its branding may appear in Dispatchly.
 
@@ -20,7 +20,7 @@ Source: the 8 reference shots in `roles/frontend/inspo/`. They inform structure 
 
 - **Low-contrast grey text** (Cargo, Logistica). We must pass WCAG AA: body text ≥ 4.5:1.
 - **Decorative hero renders** (3D trucks, containers, buildings). We have no product image to show; real data is the hero.
-- **Gradient/glass backgrounds** (Logistica, Fluxa frame). Calm solid canvas only.
+- **Gradient/glass backgrounds as decoration** (Logistica, Fluxa frame). Ours is an aurora that carries the palette, under glass that keeps text crisp.
 - **Perfect data.** Real names are long, lists have 300 rows, values are empty. Design for truncation, pagination, empty and error states.
 - **Mouse-only interactions.** Everything reachable by keyboard; ⌘K for everything.
 
@@ -28,52 +28,66 @@ Source: the 8 reference shots in `roles/frontend/inspo/`. They inform structure 
 
 A light, quiet workspace where **only what needs action is coloured**. An owner glancing at the dashboard should see the one red overdue number and the one highlighted campaign, and nothing else shouting.
 
-### Colour: Lagoon + Apricot
+### Colour: Aqua Jewel + Coral Glow
 
-**Rationale.** Dispatchly runs cleaning crews: the feeling is fresh, trustworthy and clean, with a little warmth. Deep lagoon teal reads as clean water and calm competence without being the default SaaS blue, and it is not in any of the reference shots. Apricot is its warm complement: the colour of a sunlit room, used sparingly so the teal stays the voice of the product. The canvas is a warm stone with a green-grey undertone, cards are near-white, and text is a deep tint of the primary hue (`#112B29`), never pure black.
+**Rationale.** Dispatchly runs cleaning crews: fresh, clean, warm. The first palette was correct but dull (a deep muted teal on near-flat stone, colour only in tiny chips, nothing reacting to the pointer). The fix is both hue and behaviour: a vivid emerald-aqua primary that glows (dark ink-teal text on it, never white), a hot coral counterpart for the one thing to look at, and surfaces that carry a little colour (an aurora canvas, mint-tinted hover washes, gradient hairlines on featured cards). It deliberately avoids the inspo look (no black + lime, no cool blue-grey) and the AI look (no purple-to-blue gradient, no default Tailwind blue/indigo). A cyan-leaning variant was tried and rejected: it drifted toward the cool fintech look and lost the warm pairing with coral.
 
 **Roles**
 | Role | Use | Never |
 |---|---|---|
-| **Primary** teal `#0E6B66` (dark `#46B8AD`) | The main action, selection, active nav (deeper `ink` `#0B4541`), the one key data point, focus ring | Large washes, status meaning |
-| **Secondary** apricot `#F4D9BF`, strong `#A9541C` (dark `#E5A47A`) | Secondary buttons, the now-line, the second chart series (hatched), warm avatars, highlights | Body text on the soft fill without the `secondary-foreground` ink, status meaning |
-| **Canvas / surfaces** stone `#EEEDE7`, card `#FFFFFF`, muted `#E6E8E1` | Page, cards, inputs and inactive pills | Cool blue-grey, pure white page |
-| **Ink levels** `foreground #112B29`, `ink-muted #475C59`, `ink-subtle #556966` | Text, supporting text, hints and placeholders | Pure black, grey below 4.5:1 |
-| **Destructive** `#B0342A` | Delete buttons, always behind a confirm dialog that names the item | Anything that is not destructive |
+| **Primary** jewel aqua: gradient `#28DCC2` > `#0CC2AB` > `#00A596`, text `#02241F` (dark `#5AF2DA` > `#2EE6C8` > `#14C4AC`, same text). Flat mark `#007A6F` (dark `#2EE6C8`) | The main action (`fill-primary`), active nav pill, selection, the one key data point, chart fill | Large flat washes, status meaning, white text on it |
+| **Ink** deep teal `#06655B` (gradient `#087F72` > `#045048`, white text; dark = the primary jewel) | Selected pills and segments, inverse bars, the "you are here" anchor | Body text colour |
+| **Secondary** coral glow: gradient `#FFA067` > `#FF6A4D`, text `#3B1005`; text-safe `#952E07` (dark `#FFA98A`) | The notification badge, the hero KPI icon, the now-line, the second chart series (hatched), warm avatars | Small text on light surfaces unless `secondary-strong`, status meaning |
+| **Mint wash** `accent-soft` `#D2F6EE` (dark `#0F3D3F`) | Hover and selected washes, "new" row flash, in-progress chip | A fourth hue |
+| **Canvas** aurora: base `#E9F1EE`, mint glow top right, coral-apricot glow bottom left, grain; cards are frosted white | Page | Cool blue-grey, flat grey |
+| **Ink levels** `foreground #0A2926`, `ink-muted #3F5A56`, `ink-subtle #4E6B66` | Text | Pure black, grey below 4.5:1 |
+| **Destructive** `#C0281C` | Delete buttons, always behind a confirm dialog that names the item | Anything not destructive |
 
-**Status set.** A muted set used only as a dot or a small tinted chip, always with an icon and a word. Colour is never the only signal, and a status is never a large fill.
+**Status set (semantic, a little crisper).** A dot or tinted chip with a hairline inset ring, always an icon and a word; colour is never the only signal.
 | Meaning | Token | Treatment |
 |---|---|---|
-| Late, breached, overdue | `status-late` (coral red) | Soft red chip + alert icon + word ("Late", "Waiting 4 m") |
-| At risk, pending, unpaid | `status-risk` (amber) | Soft amber chip + clock icon + word |
-| Done, paid | `status-done` (leaf green, a different hue from the teal) | Soft green chip + check icon + word |
-| In progress | `status-progress` (primary tint) | Soft teal chip + timer icon + word |
+| Late, breached, overdue | `status-late` (coral red `#A8231A` on `#FFE1DB`) | Soft red chip + alert icon + word |
+| At risk, pending, unpaid | `status-risk` (amber `#7A4600` on `#FFEAB8`) | Soft amber chip + clock icon + word |
+| Done, paid | `status-done` (leaf green `#12662F` on `#D4F5DC`, clearly a different hue from the aqua) | Soft green chip + check icon + word |
+| In progress | `status-progress` (`#00695F` on `#CDF5EC`) | Soft aqua chip + timer icon + word |
 | Neutral, closed, draft | `status-neutral` (grey) | Grey text + icon, no chip |
-| Selected / active | `ink` (deep primary) | Solid pill or row |
-KPI deltas follow the same set (better = done chip, worse = late chip). At most the top three late rows in a list get the red chip; the rest read quieter.
+KPI deltas follow the same set. At most the top three late rows get the red chip.
 
-**Charts.** Five desaturated hues, validated with the dataviz validator for lightness band, chroma floor, colour-blind separation and 3:1 against the card, light and dark:
-`chart-1` teal `#008E82`, `chart-2` clay `#CC6B3C`, `chart-3` slate blue `#4A74B8`, `chart-4` ochre `#A68A00`, `chart-5` plum `#A0508F` (dark: `#1FA89B #DD7A48 #5E91E0 #B49718 #B86AA8`).
-- Assign hues in this fixed order, never cycled. 4 cities use chart-1..4. 6 services use chart-1..5 and fold the sixth into "Other" (grey `chart-muted`) or small multiples.
-- A highlighted bar is `primary`; the rest are `chart-muted`. The second series is the clay hue with hatching, so it also reads in greyscale.
-- Status colours are never reused as series colours.
+**Charts.** Five vivid, harmonious hues validated with the dataviz validator (lightness band, chroma floor, CVD separation, 3:1 on the card), light `#00A396 #F0603A #2F7FD6 #B88300 #C2449A`, dark `#10B098 #EA6A42 #4A8AEA #C09418 #C852A8`. Fixed order, never cycled. The primary series fills with a top-to-bottom aqua gradient; the second series is coral with hatching so it also reads in greyscale. Pointing at a bar or series dims the rest and glows the hovered one.
 
-**Dark mode** is designed, not inverted: deep teal-black canvas (`#0A1413`), card `#111E1D`, text `#E6EFED`, primary lifted to `#46B8AD` with dark text, status chips on dark tinted backgrounds with light text. Same hues, adjusted for contrast.
+**Dark mode** is designed, not dimmed: deep navy-teal base (`#04141A`, card `#0C2227`), a teal aurora with a faint ember glow bottom left, luminous aqua primary with dark text, coral for warm accents. This is where the palette is at its best.
 
-**Contrast.** Every pairing is computed by `node apps/web/scripts/contrast.mjs` (WCAG 2.x, glass composited over the worst point of the canvas wash). Body text 4.5:1, large text and UI 3:1, in both themes. A failing pair is fixed by changing the shade. Add a token, never a hex, in a component.
+**Gradient rules.** Only on: the primary button and nav pill (`--primary-gradient`), ink fills (`--ink-gradient`, applied to every `bg-ink`), the coral badge (`--secondary-gradient`), the hero tile wash (`--hero-wash`), chart fills, avatar rings (`--avatar-ring`), and the hairline of featured and hovered cards (`--edge-gradient`). Gradient text (`text-gradient`) on one or two hero numbers per screen at most, with a plain ink fallback; both ends must pass 4.5:1. Text sits on a gradient only if the contrast script passes at every endpoint. No purple, no rainbow, no gradient on body surfaces or text blocks.
+
+**Glow rules.** Tinted shadows only (`--glow-primary`, `--glow-secondary`, `--glow-ink`, `--glow-card`), on primary buttons, the active nav pill, the hovered or featured card and the hovered chart bar. Never on text, never neon outlines, never more than one glow colour per element.
+
+**Interaction rules.** All motion is 150 to 250ms ease-out; the lift and pop use `--spring`, nothing else bounces. Every state also changes colour, so reduced motion keeps the feedback and drops only movement and scale.
+| Element | Hover | Press | Selected / focus |
+|---|---|---|---|
+| Primary / ink / coral button | Lifts 1px, brightens, glow grows | Settles, dims slightly | Two-tone focus ring (aqua halo + ink or white line) |
+| Outline / ghost button | Mint wash, aqua border, aqua text | Deeper wash | Same ring |
+| Table row | Mint wash and a 3px aqua edge on the first cell | n/a | Selected: deeper wash, solid edge |
+| Card (KPI, job card) | Lifts 3px, tinted glow, gradient hairline fades in, wash | Lifts 1px | Ring |
+| Rail / tab nav | Icon scales, mint wash | Icon shrinks | Gradient pill springs in behind the icon |
+| Segmented tabs | Text darkens | n/a | Pill slides to the selection (ink gradient + glow) |
+| Checkbox | Aqua border, wash | n/a | Check pops with a spring |
+| Chart bar / series | Others dim to 40%, hovered bar glows | n/a | Same via keyboard |
+| Number that changed | n/a | n/a | A mint flash behind it (colour only) |
+
+**Contrast.** Every pairing, every gradient endpoint, the hover washes and the focus ring line are computed by `node apps/web/scripts/contrast.mjs` (WCAG 2.x, glass composited over the worst point of the aurora). Body text 4.5:1, large text and UI 3:1, both themes. Add a token, never a hex in a component.
 
 ### Tokens (hex values: see `apps/web/src/index.css`, the single source)
-Primary: `primary`, `primary-foreground`, `accent-strong` (primary as text), `accent-soft` (tint), `ink`, `ink-foreground`. Secondary: `secondary`, `secondary-foreground`, `secondary-strong`, `secondary-soft`. Surfaces: `canvas` (`background`), `surface` (`card`), `muted`, `accent` (hover), `border`, `input`, `ring`, `row-*`. Text: `foreground`, `ink-muted`, `ink-subtle`. Status: `status-{late,risk,done,progress,neutral}` with `-soft` and `-dot`. Charts: `chart-1..5`, `chart-muted`, `chart-grid`, `hatch-stripe`. Overlays: `scrim`, glass and smoke tokens. Shadows: `glass-shadow`, `elevation-pop`, both tinted with the primary hue.
+Primary: `primary`, `primary-foreground`, `accent-strong` (primary as text), `accent-soft` (tint), `ink`, `ink-foreground`. Secondary: `secondary`, `secondary-foreground`, `secondary-strong`, `secondary-soft`. Surfaces: `canvas` (`background`), `surface` (`card`), `muted`, `accent` (hover), `border`, `input`, `ring`, `row-*`. Text: `foreground`, `ink-muted`, `ink-subtle`. Status: `status-{late,risk,done,progress,neutral}` with `-soft` and `-dot`. Charts: `chart-1..5`, `chart-muted`, `chart-grid`, `hatch-stripe`. Overlays: `scrim`, glass and smoke tokens. Gradients: `primary-gradient` (+ `-hover`), `secondary-gradient`, `ink-gradient`, `text-gradient`, `edge-gradient`, `hero-wash`, `avatar-ring`. Glow and interaction: `glow-primary` (+ `-hover`), `glow-secondary`, `glow-ink`, `glow-card`, `hover-wash`, `press-wash`, `edge-hover`, `spring`, `ring-outer`. Shadows: `glass-shadow`, `elevation-pop`, tinted with the primary hue. Utilities: `fill-primary`, `fill-secondary`, `fill-ink`, `surface-interactive`, `featured`, `text-gradient`, `nav-pill`.
 
 - **Radius:** cards 22px · inputs and buttons 12px · pills 999px.
 - **Type:** Geist (or Inter) · display 40/44 light · H1 28 medium · KPI number 36 regular with tabular numerals · body 14 · label 12 medium. Units at 60% size, muted.
-- **Elevation:** none on cards; one soft shadow only for popovers, menus and dragged items.
-- **Motion:** 150–200ms ease-out; only for state changes (row selected, card dragged, number updated).
+- **Elevation:** cards sit flat on the glass; interactive cards lift 3px with a tinted glow on hover. Popovers, menus and dragged items use the pop shadow.
+- **Motion:** 150–250ms ease-out for state changes and hover, a spring only for the button lift, card lift, nav pill and checkbox pop. Respect `prefers-reduced-motion` (colour only).
 
 ## Anti-slop rules (generic AI-looking UI is a failure)
 
 Never ship any of these:
-- Purple/blue gradients, gradient text, glows, neon borders. (A very quiet frosted-glass surface with a solid fallback is allowed; see `index.css`.) No lime, no neon, no generic blue-500/indigo.
+- Purple or blue gradients, a rainbow, neon borders, glows on text, gradient on body surfaces. (Allowed, with limits in the Gradient and Glow rules above: aqua and coral gradients on key surfaces, tinted shadows, gradient text on at most two hero numbers, frosted glass with a solid fallback.) No lime, no neon, no generic blue-500/indigo.
 - Default shadcn look left untouched (default radius, default slate palette, default card shadow). Every primitive is themed to our tokens.
 - Emoji as icons or decoration. One icon set only (Lucide), one stroke width (1.5), one size scale.
 - Three identical feature cards in a row with an icon in a coloured circle.

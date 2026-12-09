@@ -43,7 +43,7 @@ const DEFAULT_ICON: Record<Tone, LucideIcon> = {
   closed: CircleSlash,
 };
 
-const CHIP = "h-6 rounded-full pr-2.5 pl-1.5 text-xs font-medium";
+const CHIP = "h-6 rounded-full pr-2.5 pl-1.5 text-xs font-medium ring-1 ring-current/15 ring-inset";
 const TONE: Record<Tone, string> = {
   actNow: `${CHIP} bg-status-late-soft text-status-late`,
   atRisk: `${CHIP} bg-status-risk-soft text-status-risk`,

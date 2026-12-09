@@ -4,20 +4,20 @@ import { cn } from "cn"
 import { Slot } from "radix-ui"
 
 const buttonVariants = cva(
-  "group/button inline-flex shrink-0 items-center justify-center rounded-lg border border-transparent bg-clip-padding text-sm font-medium whitespace-nowrap transition-all outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 active:not-aria-[haspopup]:scale-[0.98] motion-reduce:active:scale-100 disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+  "group/button inline-flex shrink-0 items-center justify-center rounded-lg border border-transparent bg-clip-padding text-sm font-medium whitespace-nowrap outline-none select-none focus-visible:ring-3 focus-visible:ring-ring/40 active:not-aria-[haspopup]:scale-[0.98] motion-reduce:active:scale-100 disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-foreground hover:bg-[color-mix(in_oklch,var(--primary),var(--foreground)_10%)]",
+        default: "fill-primary",
         outline:
-          "border-border bg-card hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground",
-        ink: "bg-ink text-ink-foreground hover:bg-ink/85",
+          "border-border bg-card shadow-xs transition-[background-color,border-color,box-shadow,color,translate] hover:border-(--edge-hover) hover:bg-accent-soft hover:text-accent-strong hover:shadow-(--glow-card) active:bg-(--press-wash) aria-expanded:bg-accent-soft aria-expanded:text-accent-strong",
+        ink: "fill-ink",
         secondary:
-          "bg-secondary text-secondary-foreground hover:bg-[color-mix(in_oklch,var(--secondary),var(--foreground)_5%)] aria-expanded:bg-secondary aria-expanded:text-secondary-foreground",
+          "fill-secondary",
         ghost:
           // Tint with the text colour (not the near-white muted fill) so the hover and pressed
           // states stay visible on white glass in light mode and on smoked glass in dark mode.
-          "hover:bg-foreground/10 hover:text-foreground active:bg-foreground/15 aria-expanded:bg-foreground/10 aria-expanded:text-foreground dark:hover:bg-foreground/14 dark:active:bg-foreground/20 dark:aria-expanded:bg-foreground/14",
+          "transition-colors hover:bg-(--hover-wash) hover:text-accent-strong active:bg-(--press-wash) aria-expanded:bg-(--hover-wash) aria-expanded:text-accent-strong",
         destructive:
           // Muted red, always behind a confirm dialog that names the item.
           "bg-destructive text-destructive-foreground hover:bg-destructive/90",

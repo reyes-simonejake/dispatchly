@@ -32,7 +32,7 @@ function RailLink({ item }: { item: NavItem }) {
             aria-current={active ? "page" : undefined}
             className={iconButtonClass(
               "md",
-              active ? "bg-ink text-ink-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground",
+              active ? "nav-pill text-primary-foreground" : "nav-pill text-muted-foreground hover:bg-(--hover-wash) hover:text-accent-strong",
             )}
           >
             <item.icon aria-hidden />
@@ -72,7 +72,7 @@ function ThemeGroup() {
                     }}
                     className={iconButtonClass(
                       "md",
-                      on ? "bg-background text-foreground ring-1 ring-border ring-inset" : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                      on ? "bg-accent-soft text-accent-strong ring-1 ring-(--edge-hover) ring-inset" : "text-muted-foreground hover:bg-(--hover-wash) hover:text-accent-strong",
                     )}
                   >
                     <Icon aria-hidden />

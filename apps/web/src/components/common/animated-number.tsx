@@ -12,6 +12,7 @@ export function AnimatedNumber({ value, format, label, className }: { value: num
   const [shown, setShown] = useState(value);
   const from = useRef(value);
   const raf = useRef(0);
+  const el = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
     const start = from.current;
@@ -19,6 +20,14 @@ export function AnimatedNumber({ value, format, label, className }: { value: num
       from.current = value;
       raf.current = requestAnimationFrame(() => setShown(value));
       return () => cancelAnimationFrame(raf.current);
+    }
+    // A soft mint flash behind the number says "this just changed" (colour only, so it also runs with reduced motion).
+    const node = el.current;
+    if (node) {
+      node.classList.remove("number-flash");
+      void node.offsetWidth;
+      node.classList.add("number-flash");
+      node.addEventListener("animationend", () => node.classList.remove("number-flash"), { once: true });
     }
     const t0 = performance.now();
     const step = (t: number) => {
@@ -33,7 +42,7 @@ export function AnimatedNumber({ value, format, label, className }: { value: num
   }, [value]);
 
   return (
-    <span className={className} style={{ fontVariantNumeric: "tabular-nums" }}>
+    <span ref={el} className={className} style={{ fontVariantNumeric: "tabular-nums" }}>
       <span aria-hidden>{format(shown)}</span>
       <span className="sr-only">{label ?? format(value)}</span>
     </span>
