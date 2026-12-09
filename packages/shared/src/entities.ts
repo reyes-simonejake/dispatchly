@@ -244,7 +244,7 @@ export const Session = z.object({
 });
 export type Session = z.infer<typeof Session>;
 
-/** Owner: backend. Body of `POST /auth/login` (Phase 2; not served yet). `totp` is required for enrolled admins. */
+/** Owner: backend. Body of `POST /auth/login`. `companySlug` picks the company (the server may default it). `totp` is reserved: enrolled 2FA accounts are refused until verification ships (code `totp_not_supported`). */
 export const LoginInput = z.object({
   companySlug: z.string().trim().min(1).max(80).optional(),
   email: z.string().trim().toLowerCase().max(254).pipe(z.email()),
