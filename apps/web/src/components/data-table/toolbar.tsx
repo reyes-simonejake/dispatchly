@@ -61,7 +61,7 @@ export function SegmentTabs({ segments, value, onChange, label }: { segments: Se
           {s.count === undefined ? null : (
             <span
               aria-hidden
-              className="grid h-[1.125rem] min-w-[1.125rem] place-items-center rounded-full bg-card px-1.5 text-[11px] leading-none text-foreground transition-colors nums in-data-[state=on]:bg-ink-foreground in-data-[state=on]:text-ink"
+              className="grid h-[1.125rem] min-w-[1.125rem] place-items-center rounded-full bg-card px-1.5 text-[11px] leading-none text-foreground transition-colors nums in-data-[state=on]:bg-ink-foreground/20 in-data-[state=on]:text-ink-foreground"
             >
               {s.count}
             </span>

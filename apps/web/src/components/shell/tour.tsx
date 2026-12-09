@@ -82,7 +82,7 @@ export function Tour({ open, onClose }: { open: boolean; onClose: () => void }) 
       <div
         aria-hidden
         className="pointer-events-none fixed rounded-[1.25rem] ring-2 ring-foreground transition-[top,left,width,height] duration-(--duration-base) ease-(--ease-out-soft) motion-reduce:transition-none"
-        style={{ top: rect.top - pad, left: rect.left - pad, width: rect.width + pad * 2, height: rect.height + pad * 2, boxShadow: "0 0 0 9999px var(--scrim-strong)" }}
+        style={{ top: rect.top - pad, left: rect.left - pad, width: rect.width + pad * 2, height: rect.height + pad * 2, boxShadow: "0 0 0 9999px rgb(15 18 25 / 0.45)" }}
       />
       <div
         ref={cardRef}

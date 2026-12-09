@@ -32,7 +32,7 @@ function RailLink({ item }: { item: NavItem }) {
             aria-current={active ? "page" : undefined}
             className={iconButtonClass(
               "md",
-              active ? "bg-ink text-ink-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground",
+              active ? "bg-ink text-ink-foreground" : "text-muted-foreground hover:bg-secondary hover:text-foreground",
             )}
           >
             <item.icon aria-hidden />
@@ -72,7 +72,7 @@ function ThemeGroup() {
                     }}
                     className={iconButtonClass(
                       "md",
-                      on ? "bg-background text-foreground ring-1 ring-border ring-inset" : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                      on ? "bg-background text-foreground ring-1 ring-border ring-inset" : "text-muted-foreground hover:bg-secondary hover:text-foreground",
                     )}
                   >
                     <Icon aria-hidden />
@@ -121,7 +121,7 @@ export function Rail({ onOpenPalette, onShortcuts, onTour }: { onOpenPalette: ()
                 <DropdownMenuTrigger
                   aria-label="Help"
                   data-tour="help"
-                  className={iconButtonClass("md", "text-muted-foreground hover:bg-muted hover:text-foreground data-[state=open]:bg-muted")}
+                  className={iconButtonClass("md", "text-muted-foreground hover:bg-secondary hover:text-foreground data-[state=open]:bg-secondary")}
                 >
                   <CircleHelp aria-hidden />
                 </DropdownMenuTrigger>

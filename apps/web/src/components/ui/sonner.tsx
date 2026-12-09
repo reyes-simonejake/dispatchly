@@ -45,7 +45,7 @@ const Toaster = ({ ...props }: ToasterProps) => {
           description: "text-muted-foreground! text-[0.8125rem]! leading-snug!",
           icon: "m-0! size-5! [&_svg]:size-5!",
           actionButton: "h-8! rounded-full! bg-ink! px-3.5! text-xs! font-medium! text-ink-foreground! transition-[opacity,scale] hover:opacity-90 active:scale-[0.97]",
-          cancelButton: "h-8! rounded-full! bg-muted! px-3.5! text-xs! font-medium! text-foreground!",
+          cancelButton: "h-8! rounded-full! bg-secondary! px-3.5! text-xs! font-medium! text-foreground!",
           closeButton: "bg-card! border-border!",
         },
       }}
