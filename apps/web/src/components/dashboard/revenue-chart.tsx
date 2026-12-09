@@ -14,10 +14,10 @@ import { Card } from "./card";
 
 const DAY = 86_400_000;
 const weekConfig = {
-  paidMinor: { label: "Paid", color: "var(--foreground)" },
-  unpaidMinor: { label: "Unpaid", color: "var(--primary)" },
+  paidMinor: { label: "Paid", color: "var(--primary)" },
+  unpaidMinor: { label: "Unpaid", color: "var(--chart-2)" },
 } satisfies ChartConfig;
-const cityConfig = { revenueMinor: { label: "Earned", color: "var(--foreground)" } } satisfies ChartConfig;
+const cityConfig = { revenueMinor: { label: "Earned", color: "var(--chart-muted)" } } satisfies ChartConfig;
 type Series = keyof typeof weekConfig;
 
 const axisMoney = (v: number) => formatMoneyAxis(v);
@@ -109,7 +109,7 @@ function TooltipCard({ title, rows, total, footer }: { title: string; rows: Arra
 }
 
 function LegendToggle({ series, hidden, onToggle }: { series: Series; hidden: boolean; onToggle: () => void }) {
-  const swatch = series === "paidMinor" ? "bg-foreground" : "hatch-accent";
+  const swatch = series === "paidMinor" ? "bg-primary" : "hatch-accent";
   return (
     <button
       type="button"
@@ -177,11 +177,11 @@ function WeekChart({ summary }: { summary: DashboardSummary }) {
         <BarChart data={rows} margin={{ top: 4, right: 0, left: 0, bottom: 0 }} barCategoryGap="28%" accessibilityLayer={false} {...focus.chart}>
           <defs>
             <pattern id="hatch-unpaid" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-              <rect width="6" height="6" fill="var(--primary)" />
-              <rect width="1.5" height="6" fill="#111111" fillOpacity={0.28} />
+              <rect width="6" height="6" fill="var(--chart-2)" />
+              <rect width="1.5" height="6" fill="var(--hatch-stripe)" />
             </pattern>
           </defs>
-          <CartesianGrid vertical={false} strokeDasharray="0" stroke="var(--border)" />
+          <CartesianGrid vertical={false} strokeDasharray="0" stroke="var(--chart-grid)" />
           <XAxis dataKey="label" tickLine={false} axisLine={false} tickMargin={8} fontSize={11} />
           <YAxis tickLine={false} axisLine={false} width={44} tickFormatter={axisMoney} fontSize={11} />
           <ChartTooltip
@@ -268,7 +268,7 @@ function CityChart({ summary, lk }: { summary: DashboardSummary; lk: Lookups }) 
         {...focus.container}
       >
         <BarChart data={cities} margin={{ top: 20, right: 0, left: 0, bottom: 0 }} barCategoryGap="28%" accessibilityLayer={false} {...focus.chart}>
-          <CartesianGrid vertical={false} stroke="var(--border)" />
+          <CartesianGrid vertical={false} stroke="var(--chart-grid)" />
           <XAxis dataKey="name" tickLine={false} axisLine={false} tickMargin={8} fontSize={11} interval={0} />
           <YAxis tickLine={false} axisLine={false} width={44} tickFormatter={axisMoney} fontSize={11} />
           <ChartTooltip
@@ -280,7 +280,7 @@ function CityChart({ summary, lk }: { summary: DashboardSummary; lk: Lookups }) 
               return (
                 <TooltipCard
                   title={c.name}
-                  rows={[{ label: share ? `Earned · ${Math.round((c.revenueMinor / share) * 100)}% of all` : "Earned", value: c.revenueMinor, swatch: c.cityId === top ? "dot-accent" : "bg-foreground" }]}
+                  rows={[{ label: share ? `Earned · ${Math.round((c.revenueMinor / share) * 100)}% of all` : "Earned", value: c.revenueMinor, swatch: c.cityId === top ? "dot-accent" : "bg-chart-muted" }]}
                   footer={canScope && cities.length > 1 ? "Click to show only this city" : "Click to see its jobs"}
                 />
               );
@@ -291,11 +291,8 @@ function CityChart({ summary, lk }: { summary: DashboardSummary; lk: Lookups }) 
             {cities.map((c, i) => (
               <Cell
                 key={c.cityId}
-                fill={c.cityId === top ? "var(--primary)" : "var(--foreground)"}
+                fill={c.cityId === top ? "var(--primary)" : "var(--chart-muted)"}
                 fillOpacity={focus.active === null || focus.active === i ? 1 : 0.4}
-                stroke={c.cityId === top ? "var(--foreground)" : undefined}
-                strokeOpacity={0.7}
-                strokeWidth={c.cityId === top ? 1.5 : 0}
               />
             ))}
             <LabelList dataKey="revenueMinor" position="top" offset={6} formatter={(v: unknown) => axisMoney(Number(v))} className="fill-foreground text-[11px]" />
@@ -315,7 +312,7 @@ export function RevenueChartCard({ summary, lk }: { summary: DashboardSummary; l
     <Card
       labelledBy="revenue-chart"
       title="Money coming in"
-      info="What finished jobs earned. Dark is money already paid; striped lime is billed but not paid yet. Taller bars are better. Click a bar to dig in."
+      info="What finished jobs earned. Teal is money already paid; striped apricot is billed but not paid yet. Taller bars are better. Click a bar to dig in."
       description={view === "week" ? `Each week for the last ${summary.revenueByWeek.length} weeks.` : `Each city, ${summary.periodLabel}.`}
       className="h-full"
       action={
