@@ -31,7 +31,13 @@ const PRISMA_TO_SQLSTATE: Record<string, string> = {
 };
 
 /** Business-rule triggers in prisma/migrations/*_invariants raise check_violation with these messages. */
-const TRIGGER_RULES: Array<{ pattern: RegExp; code: string; detail: string }> = [
+const TRIGGER_RULES: Array<{ pattern: RegExp; code: string; detail: string; status?: 409 | 422 }> = [
+  { pattern: /phone number is not valid/i, code: "invalid_phone", detail: "Enter a valid phone number.", status: 422 },
+  { pattern: /email is not valid/i, code: "invalid_email", detail: "Enter a valid email address.", status: 422 },
+  { pattern: /name must be/i, code: "invalid_name", detail: "Enter a name between 1 and 120 characters.", status: 422 },
+  { pattern: /message is too long/i, code: "message_too_long", detail: "The message is too long.", status: 422 },
+  { pattern: /attribution value|64-character|fingerprint/i, code: "invalid_request", detail: "The request contains a value that is not allowed.", status: 422 },
+  { pattern: /first-touch attribution is immutable/i, code: "first_touch_immutable", detail: "A customer's first source cannot be changed." },
   {
     pattern: /incomplete checklist/i,
     code: "job_checklist_incomplete",
@@ -105,9 +111,10 @@ export function mapDatabaseError(err: unknown): MappedDbError | null {
       }
       // A trigger: the change is not allowed in the record's current state.
       const rule = TRIGGER_RULES.find((r) => r.pattern.test(message));
+      const status = rule?.status ?? 409;
       return {
-        status: 409,
-        title: "Conflict",
+        status,
+        title: status === 422 ? "Unprocessable Content" : "Conflict",
         detail: rule?.detail ?? "This change is not allowed in the record's current state.",
         code: rule?.code ?? "state_conflict",
       };
@@ -121,6 +128,20 @@ export function mapDatabaseError(err: unknown): MappedDbError | null {
     case "42501":
       // RLS WITH CHECK failure or a privilege the app role lacks (e.g. updating append-only audit_logs).
       return { status: 403, title: "Forbidden", detail: "You are not allowed to make this change.", code: "forbidden" };
+    case "22023": {
+      const code = /unknown city or service/i.test(message)
+        ? "unknown_city_or_service"
+        : /pick two different customers/i.test(message)
+          ? "same_customer"
+          : /both customers must be live/i.test(message)
+            ? "customer_not_live"
+            : "invalid_request";
+      return { status: 422, title: "Unprocessable Content", detail: "The request refers to something that is not available.", code };
+    }
+    case "P0002":
+      return { status: 404, title: "Not Found", detail: "The record does not exist or you cannot access it.", code: "not_found" };
+    case "P0429":
+      return { status: 429, title: "Too Many Requests", detail: "Too many submissions. Try again later.", code: "too_many_requests" };
     case "40001":
     case "40P01":
       return { status: 503, title: "Service Unavailable", detail: "The request conflicted with another one. Try again.", code: "retry" };
