@@ -128,19 +128,16 @@ test.describe("?data=hostile: long text is cut and the full text is one hover aw
       await page.goto(`${path}?data=hostile`);
       const cell = page.getByRole("main").getByText(FULL).locator("visible=true").first();
       await expect(cell).toBeVisible();
-      const cut = await cell.evaluate((el) => el.scrollWidth > el.clientWidth);
-      expect(cut, "the name is cut with an ellipsis").toBe(true);
+      // Poll: the table column widths settle after the first paint, so a single early measurement can be flaky.
+      await expect.poll(() => cell.evaluate((el) => el.scrollWidth > el.clientWidth), { message: "the name is cut with an ellipsis" }).toBe(true);
       // Hover the first letters: the inquiry row's action buttons cover the right part of the name on hover (defect D2).
       await cell.hover({ position: { x: 8, y: 6 } });
       await expect(page.getByRole("tooltip").getByText(FULL)).toBeVisible();
     });
   }
 
-  // Defect: the invoice number "# INV-LIVE-1796634312807" is cut with an ellipsis on the invoice list and has no
-  // title or tooltip, so the full number cannot be read. See handoffs/2026-12-10-qa-to-frontend-visual-defects.md (D1).
-  // Known defect D2 (test.fail: turns red the day it is fixed, then drop test.fail): on Inquiries, the call / message / give buttons that appear on row hover are drawn over the Person
-  // cell (name and service line), not at the row's right end.
-  test.fail("/leads: row hover actions do not cover the person's name", async ({ page }) => {
+  // D2 (fixed): on Inquiries, the call / message / give buttons shown on row hover must not cover the Person cell.
+  test("/leads: row hover actions do not cover the person's name", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto("/leads?data=normal");
     const row = page.getByRole("main").getByRole("row").nth(2);
@@ -155,15 +152,16 @@ test.describe("?data=hostile: long text is cut and the full text is one hover aw
     expect(overlaps, "row actions sit on top of the name").toBe(false);
   });
 
-  test.fail("/invoices: a cut invoice number keeps its full text in a title or tooltip", async ({ page }) => {
+  // D1 (fixed): the invoice number is cut with an ellipsis; the shared Truncate component shows the full text in a tooltip on hover.
+  test("/invoices: a cut invoice number shows its full text in a tooltip on hover", async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 800 });
     await page.goto("/invoices?data=hostile");
     const num = page.getByRole("main").getByText("# INV-LIVE-1796634312807").locator("visible=true").first();
     await expect(num).toBeVisible();
     const cut = await num.evaluate((el) => el.scrollWidth > el.clientWidth);
     expect(cut).toBe(true);
-    const title = await num.evaluate((el) => el.getAttribute("title") ?? el.closest("[title]")?.getAttribute("title") ?? "");
-    expect(title).toContain("INV-LIVE-1796634312807");
+    await num.hover();
+    await expect(page.getByRole("tooltip").getByText("# INV-LIVE-1796634312807")).toBeVisible();
   });
 
   test("/customers: a huge lifetime value stays inside its cell and keeps the full amount in title", async ({ page }) => {
@@ -178,9 +176,8 @@ test.describe("?data=hostile: long text is cut and the full text is one hover aw
 });
 
 test.describe("jobs board on a phone", () => {
-  // Known defect D3 (test.fail: turns red the day it is fixed, then drop test.fail): at 360px the board cards are
-  // about 15px wider than their column and leave the screen, so the price is cut ("₱14,800.0").
-  test.fail("every card stays inside its column and the viewport", async ({ page }) => {
+  // D3 (fixed): at 360px the board cards used to be wider than their column and cut the price.
+  test("every card stays inside its column and the viewport", async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 740 });
     await page.goto("/jobs?view=board");
     await expect(page.getByRole("main").getByRole("listitem").first()).toBeVisible();
@@ -197,9 +194,8 @@ test.describe("jobs board on a phone", () => {
 
 test.describe("Today on a phone", () => {
   test.use({ persona: "staff" });
-  // Known defect D4 (test.fail: turns red the day it is fixed, then drop test.fail): at 360px a time range wraps and
-  // leaves "AM" or "PM" alone on the second line ("8:00 AM to 10:00 / AM").
-  test.fail("a job's time range does not leave AM or PM alone on a line", async ({ page }) => {
+  // D4 (fixed): at 360px a time range used to wrap and leave "AM" or "PM" alone on the second line.
+  test("a job's time range does not leave AM or PM alone on a line", async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 740 });
     await page.goto("/today");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(/jobs? to go/);
