@@ -26,7 +26,7 @@ export function ScopeSwitcher() {
   const cities = reference.data?.cities ?? [];
   const current = cityScope === null ? "All cities" : (cities.find((c) => c.id === cityScope)?.name ?? "Your city");
   const pin = (
-    <span className="grid size-8 place-items-center rounded-full bg-secondary [&_svg]:block [&_svg]:size-4">
+    <span className="grid size-8 place-items-center rounded-full bg-muted [&_svg]:block [&_svg]:size-4">
       <MapPin aria-hidden />
     </span>
   );

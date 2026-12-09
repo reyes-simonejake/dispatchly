@@ -112,7 +112,7 @@ export function RowActions({ label, children }: { label: string; children: React
     // biome-ignore lint: stops the row-click handler, not an interactive element itself
     <div className="flex justify-end" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
       <DropdownMenu>
-        <DropdownMenuTrigger aria-label={`More actions for ${label}`} className={iconButtonClass("sm", "text-muted-foreground hover:bg-secondary hover:text-foreground data-[state=open]:bg-secondary")}>
+        <DropdownMenuTrigger aria-label={`More actions for ${label}`} className={iconButtonClass("sm", "text-muted-foreground hover:bg-muted hover:text-foreground data-[state=open]:bg-muted")}>
           <MoreHorizontal aria-hidden />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-52">

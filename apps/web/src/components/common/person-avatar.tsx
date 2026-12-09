@@ -22,7 +22,7 @@ const TINT = {
   3: "bg-(--avatar-3) text-(--avatar-3-foreground)",
 } as const;
 
-/** Initials avatar in ink tints only (three-colour rule; no photos of real people). */
+/** Initials avatar in teal and apricot tints (no photos of real people). */
 export function PersonAvatar({ name, size = "md", className }: { name: string; size?: keyof typeof SIZE; className?: string }) {
   return (
     <span
