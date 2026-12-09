@@ -88,9 +88,22 @@ export const EnvSchema = z
         const reason = weakSecretReason(secret);
         if (reason) ctx.addIssue({ code: "custom", message: reason });
       }),
+    /**
+     * Keyed hash (HMAC-SHA256) pepper for refresh tokens at rest, and the root of the intake fingerprint key.
+     * Same strength rule as the access secret, in every environment, and it must differ from it.
+     */
+    JWT_REFRESH_SECRET: z
+      .string({ error: "is required" })
+      .max(512)
+      .superRefine((secret, ctx) => {
+        const reason = weakSecretReason(secret);
+        if (reason) ctx.addIssue({ code: "custom", message: reason });
+      }),
+    /** Refresh token lifetime in days (default 7, at most 30). A refresh token is single-use and rotates. */
+    JWT_REFRESH_TTL_DAYS: z.coerce.number().int().min(1).max(30).default(7),
     JWT_ISSUER: z.string().min(1).default("dispatchly-api"),
     JWT_AUDIENCE: z.string().min(1).default("dispatchly-web"),
-    /** Access token lifetime in seconds (default 10 minutes, at most 15; SEC-10). Used by the Phase 2 login endpoint. */
+    /** Access token lifetime in seconds (default 10 minutes, at most 15; SEC-10). Used by POST /auth/login and /auth/refresh. */
     JWT_ACCESS_TTL_SECONDS: z.coerce.number().int().min(60).max(900).default(600),
     /**
      * Express `trust proxy` (SEC-15): how req.ip is derived for logging and the Phase 2 IP rate limit. Default 0 =
@@ -108,11 +121,38 @@ export const EnvSchema = z
         }
         return parsed;
       }),
+    /**
+     * Redis for BullMQ (routing, SLA timers). Required, no default: the API refuses to boot without it instead of
+     * quietly doing queued work inline. Hosted Redis must use TLS (rediss://).
+     */
+    REDIS_URL: z
+      .string({ error: "is required" })
+      .min(1, "is required")
+      .refine((v) => /^rediss?:\/\//.test(v), "must be a redis:// or rediss:// URL"),
+    /** Run the queue workers inside this process. Set false to run the API without consuming jobs. */
+    QUEUE_WORKER_ENABLED: z
+      .enum(["true", "false"])
+      .default("true")
+      .transform((v) => v === "true"),
+    /** Company used by POST /auth/login when the body has no companySlug (single-tenant demos). Optional. */
+    LOGIN_DEFAULT_COMPANY_SLUG: z
+      .string()
+      .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "must be a lowercase slug")
+      .max(63)
+      .optional(),
     /** Serve Swagger UI and the OpenAPI JSON at /docs. Defaults to on ONLY when NODE_ENV=development. */
     OPENAPI_ENABLED: z
       .enum(["true", "false"])
       .optional()
       .transform((v) => (v === undefined ? undefined : v === "true")),
+  })
+  .superRefine((env, ctx) => {
+    if (env.JWT_REFRESH_SECRET === env.JWT_ACCESS_SECRET) {
+      ctx.addIssue({ code: "custom", path: ["JWT_REFRESH_SECRET"], message: "must differ from JWT_ACCESS_SECRET" });
+    }
+    if (env.NODE_ENV === "production" && !env.REDIS_URL.startsWith("rediss://")) {
+      ctx.addIssue({ code: "custom", path: ["REDIS_URL"], message: "must use TLS (rediss://) in production" });
+    }
   })
   .transform((env) => ({ ...env, OPENAPI_ENABLED: env.OPENAPI_ENABLED ?? env.NODE_ENV === "development" }));
 
