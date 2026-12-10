@@ -82,7 +82,7 @@ export function WeekGrid({ jobs, weekStart, people, onOpenDay }: { jobs: Job[]; 
                                 <Link
                                   to={`/jobs?open=${j.id}`}
                                   className={cn(
-                                    "flex h-7 min-w-0 items-center gap-1 pointer-coarse:h-11 rounded-md px-1.5 text-[11px] outline-none transition-[translate,box-shadow] hover:-translate-y-px hover:shadow-pop focus-visible:ring-3 focus-visible:ring-ring/50",
+                                    "relative flex h-7 min-w-0 items-center gap-1 pointer-coarse:h-11 rounded-md px-1.5 text-[11px] outline-none transition-[translate,box-shadow] hover:-translate-y-px hover:shadow-pop focus-visible:ring-3 focus-visible:ring-ring/50",
                                     TONE[j.status],
                                     clash && "outline-2 outline-offset-1 outline-dashed outline-foreground",
                                   )}

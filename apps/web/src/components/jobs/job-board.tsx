@@ -102,7 +102,7 @@ function DraggableCard({ job, lk, now, onOpen }: { job: Job; lk: Lookups; now: n
       onKeyDown={onKeyDown}
       onClick={onOpen}
       aria-roledescription="movable job"
-      className={cn("cursor-grab touch-none rounded-xl outline-none focus-visible:ring-3 focus-visible:ring-ring/50 active:cursor-grabbing", isDragging && "opacity-35")}
+      className={cn("relative cursor-grab touch-none rounded-xl outline-none focus-visible:ring-3 focus-visible:ring-ring/50 active:cursor-grabbing", isDragging && "opacity-35")}
     >
       {/* One spoken sentence that starts with the visible name; the card itself is for the eyes. */}
       <span className="sr-only">{`${job.customerName}, ${lk.service(job.serviceId)}, ${formatWhen(job.startsAt, now)}. ${JOB_STATUS[job.status].label}.`}</span>
