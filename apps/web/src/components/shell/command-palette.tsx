@@ -35,7 +35,9 @@ export function CommandPalette({ open, onOpenChange, onShortcuts, onTour }: Comm
   // Only fetched while the palette is open; usually already cached by the lists.
   const customers = useQuery({ ...queries.customers(scope), enabled: open && isManager });
   const leads = useQuery({ ...queries.leads(scope), enabled: open && isManager });
-  const waiting = (leads.data ?? []).filter((l) => l.status === "NEW" && l.assigneeId === null).slice(0, 6);
+  const people = customers.data?.items ?? [];
+  const inquiries = leads.data?.items ?? [];
+  const waiting = inquiries.filter((l) => l.status === "NEW" && l.assigneeId === null).slice(0, 6);
   const { setTheme } = useTheme();
   const navigate = useNavigate();
   const [typed, setTyped] = useState("");
@@ -77,14 +79,18 @@ export function CommandPalette({ open, onOpenChange, onShortcuts, onTour }: Comm
           {isManager ? (
             <>
               <CommandGroup heading="Do something">
-                <CommandItem value="do add an inquiry new lead" onSelect={run(() => navigate("/leads?new=1"))}>
-                  <Plus aria-hidden />
-                  Add an inquiry
-                </CommandItem>
-                <CommandItem value="do book a job new" onSelect={run(() => navigate("/jobs?new=1"))}>
-                  <CalendarPlus aria-hidden />
-                  Book a job
-                </CommandItem>
+                {__USE_MOCKS__ ? (
+                  <>
+                    <CommandItem value="do add an inquiry new lead" onSelect={run(() => navigate("/leads?new=1"))}>
+                      <Plus aria-hidden />
+                      Add an inquiry
+                    </CommandItem>
+                    <CommandItem value="do book a job new" onSelect={run(() => navigate("/jobs?new=1"))}>
+                      <CalendarPlus aria-hidden />
+                      Book a job
+                    </CommandItem>
+                  </>
+                ) : null}
                 {waiting.map((l) => (
                   <CommandItem key={l.id} value={`do assign give ${l.customerName}`} onSelect={run(() => navigate(`/leads?open=${l.id}`))}>
                     <UserRoundPlus aria-hidden />
@@ -106,10 +112,10 @@ export function CommandPalette({ open, onOpenChange, onShortcuts, onTour }: Comm
             ))}
           </CommandGroup>
           <CommandSeparator />
-          {isManager && customers.data?.length ? (
+          {isManager && people.length ? (
             <>
               <CommandGroup heading="Customers">
-                {customers.data.map((c) => (
+                {people.map((c) => (
                   <CommandItem key={c.id} value={`customer find ${c.name} ${c.phone}`} onSelect={run(() => navigate(`/customers?open=${c.id}`))}>
                     <BookUser aria-hidden />
                     <span>{c.name}</span>
@@ -120,10 +126,10 @@ export function CommandPalette({ open, onOpenChange, onShortcuts, onTour }: Comm
               <CommandSeparator />
             </>
           ) : null}
-          {isManager && leads.data?.length ? (
+          {isManager && inquiries.length ? (
             <>
               <CommandGroup heading="Inquiries">
-                {leads.data.slice(0, 40).map((l) => (
+                {inquiries.slice(0, 40).map((l) => (
                   <CommandItem key={l.id} value={`inquiry ${l.customerName} ${l.phone}`} onSelect={run(() => navigate(`/leads?open=${l.id}`))}>
                     <Inbox aria-hidden />
                     {l.customerName}
@@ -133,6 +139,8 @@ export function CommandPalette({ open, onOpenChange, onShortcuts, onTour }: Comm
               <CommandSeparator />
             </>
           ) : null}
+          {__USE_MOCKS__ ? (
+          <>
           <CommandGroup heading="See the app as">
             {personas
               .filter((p) => p.id !== persona.id)
@@ -152,6 +160,8 @@ export function CommandPalette({ open, onOpenChange, onShortcuts, onTour }: Comm
               ))}
           </CommandGroup>
           <CommandSeparator />
+          </>
+          ) : null}
           <CommandGroup heading="Look">
             {THEMES.map(({ value, label, icon: Icon }) => (
               <CommandItem key={value} value={`theme switch to ${label} mode`} onSelect={run(() => setTheme(value))}>
@@ -167,11 +177,15 @@ export function CommandPalette({ open, onOpenChange, onShortcuts, onTour }: Comm
               Keyboard shortcuts
               <CommandShortcut>?</CommandShortcut>
             </CommandItem>
-            <CommandItem value="help tour show me around" onSelect={run(onTour)}>
-              <Compass aria-hidden />
-              Show me around
-            </CommandItem>
+            {__USE_MOCKS__ ? (
+              <CommandItem value="help tour show me around" onSelect={run(onTour)}>
+                <Compass aria-hidden />
+                Show me around
+              </CommandItem>
+            ) : null}
           </CommandGroup>
+          {__USE_MOCKS__ ? (
+          <>
           <CommandSeparator />
           <CommandGroup heading="Practice views">
             {SCENARIOS.map((s) => (
@@ -182,6 +196,8 @@ export function CommandPalette({ open, onOpenChange, onShortcuts, onTour }: Comm
               </CommandItem>
             ))}
           </CommandGroup>
+          </>
+          ) : null}
         </CommandList>
       </Command>
     </CommandDialog>

@@ -42,13 +42,25 @@ export const NAV: readonly NavItem[] = [
   { id: "settings", path: "/settings", icon: Settings, group: "utility", labels: { ADMIN: "Settings" }, description: "Your business details, cities and reply-time goal." },
 ];
 
-export const navFor = (role: Role) => NAV.filter((item) => item.labels[role]);
-export const canAccess = (role: Role, id: RouteId) => Boolean(NAV.find((item) => item.id === id)?.labels[role]);
+/** With a real API only these screens have endpoints so far; the demo mock has all of them. */
+export const isConnected = (id: RouteId) => __USE_MOCKS__ || id === "leads" || id === "customers";
+/** The real API also lets a cleaner read their own inquiries and their customers. */
+const REAL_ONLY: Partial<Record<RouteId, Partial<Record<Role, string>>>> = { leads: { STAFF: "My inquiries" }, customers: { STAFF: "Customers" } };
+const labelsOf = (item: NavItem) => (__USE_MOCKS__ ? item.labels : { ...item.labels, ...REAL_ONLY[item.id] });
+
+export const canAccess = (role: Role, id: RouteId) => {
+  const item = NAV.find((i) => i.id === id);
+  return Boolean(item && labelsOf(item)[role]);
+};
+export const navFor = (role: Role) => NAV.filter((item) => isConnected(item.id) && labelsOf(item)[role]);
 export const navItem = (id: RouteId) => NAV.find((item) => item.id === id) as NavItem;
-export const labelFor = (item: NavItem, role: Role) => item.labels[role] ?? item.labels.ADMIN ?? item.id;
+export const labelFor = (item: NavItem, role: Role) => labelsOf(item)[role] ?? item.labels.ADMIN ?? item.id;
 
 /** Crew roles land on a phone-first "today" view; managers on the dashboard. */
-export const homePath = (role: Role) => (role === "STAFF" || role === "SUBCONTRACTOR" ? "/today" : "/dashboard");
+export const homePath = (role: Role) => {
+  if (!__USE_MOCKS__) return "/leads";
+  return role === "STAFF" || role === "SUBCONTRACTOR" ? "/today" : "/dashboard";
+};
 
 export const ROLE_LABEL: Record<Role, string> = {
   ADMIN: "Owner",

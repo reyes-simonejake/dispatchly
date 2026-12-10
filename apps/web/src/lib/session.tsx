@@ -1,7 +1,10 @@
+import type { LoginResponse, Session as ApiSession } from "@dispatchly/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, type ReactNode, use, useCallback, useEffect, useMemo, useState } from "react";
-import { getRequestContext, setRequestContext } from "@/api/client";
+import { getRequestContext, onSignedOut, setRequestContext, type SignOutReason } from "@/api/client";
+import { crm } from "@/api/crm";
 import { queries } from "@/api/queries";
+import { ROLE_LABEL } from "@/lib/nav";
 import type { QueryScope } from "@/api/queries";
 import type { MockScenario, Persona } from "@/api/types";
 
@@ -16,6 +19,8 @@ interface Session {
   /** The city an admin is looking at (null = all). Managers are always their own city. */
   cityScope: string | null;
   setCityScope: (cityId: string | null) => void;
+  /** Real sign-in only. */
+  signOut?: () => void;
 }
 
 const SessionContext = createContext<Session | null>(null);
@@ -30,7 +35,7 @@ interface SessionProviderProps {
  * Demo session: which persona the app acts as, and which mock scenario is active.
  * Real auth replaces the persona half of this in a later phase.
  */
-export function SessionProvider({ children, fallback }: SessionProviderProps) {
+function DemoSessionProvider({ children, fallback }: SessionProviderProps) {
   const queryClient = useQueryClient();
   const personasQuery = useQuery(queries.personas());
   const [personaId, setPersonaIdState] = useState(() => getRequestContext().personaId);
@@ -77,6 +82,70 @@ export function SessionProvider({ children, fallback }: SessionProviderProps) {
 
   if (!value) return fallback(personasQuery.isError ? "error" : "loading", () => void personasQuery.refetch());
   return <SessionContext value={value}>{children}</SessionContext>;
+}
+
+/** The signed-in user in the shape the screens already use. */
+function toPersona({ user, allCities }: ApiSession): Persona {
+  const onlyCity = !allCities && user.cityIds.length === 1 ? (user.cityIds[0] ?? null) : null;
+  return { id: user.id, name: user.name, role: user.role, cityId: onlyCity, title: ROLE_LABEL[user.role] };
+}
+
+interface RealProviderProps {
+  children: ReactNode;
+  /** The sign-in screen, shown until there is a session. */
+  signIn: (notice: SignOutReason | null, onSignedIn: (res: LoginResponse) => void) => ReactNode;
+}
+
+/** Real session: lives in memory with the tokens, so nothing about it survives a reload. */
+function RealSessionProvider({ children, signIn }: RealProviderProps) {
+  const queryClient = useQueryClient();
+  const [session, setSession] = useState<ApiSession | null>(null);
+  const [notice, setNotice] = useState<SignOutReason | null>(null);
+  const [cityScope, setCityScope] = useState<string | null>(null);
+
+  const clear = useCallback(
+    (reason: SignOutReason | null) => {
+      // Nothing from the last account stays in memory.
+      queryClient.clear();
+      setCityScope(null);
+      setNotice(reason);
+      setSession(null);
+    },
+    [queryClient],
+  );
+  useEffect(() => {
+    onSignedOut(clear);
+    return () => onSignedOut(null);
+  }, [clear]);
+
+  const value = useMemo<Session | null>(() => {
+    if (!session) return null;
+    const persona = toPersona(session);
+    return {
+      persona,
+      personas: [],
+      setPersonaId: () => {},
+      scenario: "live",
+      setScenario: () => {},
+      cityScope: persona.cityId ?? cityScope,
+      setCityScope,
+      signOut: () => {
+        void crm.auth.logout().catch(() => {});
+        clear(null);
+      },
+    };
+  }, [session, cityScope, clear]);
+
+  if (!value) return signIn(notice, (res) => setSession(res.session));
+  return <SessionContext value={value}>{children}</SessionContext>;
+}
+
+export function SessionProvider({ children, fallback, signIn }: SessionProviderProps & RealProviderProps) {
+  return __USE_MOCKS__ ? (
+    <DemoSessionProvider fallback={fallback}>{children}</DemoSessionProvider>
+  ) : (
+    <RealSessionProvider signIn={signIn}>{children}</RealSessionProvider>
+  );
 }
 
 export function useSession(): Session {

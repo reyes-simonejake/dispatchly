@@ -66,7 +66,8 @@ export function Notifications() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
-  const enabled = persona.role === "ADMIN" || persona.role === "CITY_MANAGER";
+  // No notifications endpoint yet, so the bell is demo-only.
+  const enabled = __USE_MOCKS__ && (persona.role === "ADMIN" || persona.role === "CITY_MANAGER");
   const query = useQuery({ ...queries.notifications(scope), enabled });
   const unread = query.data?.filter((n) => !n.read).length ?? 0;
 
