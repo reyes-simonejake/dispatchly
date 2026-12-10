@@ -81,6 +81,8 @@ export function SegmentTabs({
       type="single"
       value={value}
       onValueChange={(v) => v && onChange(v)}
+      // A group of toggle buttons (Radix would call it a radio group).
+      role="group"
       aria-label={label}
       spacing={0}
       onScroll={measureFade}
