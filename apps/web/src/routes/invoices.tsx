@@ -1,14 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
-import { BellRing, ChevronLeft, ChevronRight, Download, Plus, ReceiptText } from "lucide-react";
+import { BellRing, Download, Plus, ReceiptText } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { queries } from "@/api/queries";
 import type { Invoice } from "@/api/types";
-import { iconButtonClass } from "@/components/common/icon-button";
 import { SwitchPanel } from "@/components/common/switch-panel";
 import { bulkButtonClass } from "@/components/data-table/cells";
 import { FilterSelect, SearchInput, SegmentTabs } from "@/components/data-table/toolbar";
 import { matches, useTableUrlState } from "@/components/data-table/url-state";
+import { PageRange, Pager } from "@/components/data-table/pager";
 import { DetailSheet } from "@/components/detail-sheet";
 import { CreateInvoiceSheet } from "@/components/invoices/create-invoice-sheet";
 import { type DetailActions, InvoiceDetailBody, useCopy } from "@/components/invoices/invoice-detail";
@@ -202,21 +202,9 @@ function InvoicesWorkspace({ invoices }: { invoices: Invoice[] }) {
               </ul>
             )}
             </SwitchPanel>
-            <div className="mt-auto flex items-center justify-between gap-3 px-2 pt-3">
-              <p className="text-sm text-muted-foreground nums" aria-live="polite">
-                {filtered.length === 0 ? "0 invoices" : `Showing ${page * PAGE + 1}–${Math.min(filtered.length, page * PAGE + PAGE)} of ${filtered.length}`}
-              </p>
-              <nav aria-label="Invoice pages" className="flex items-center gap-1">
-                <button type="button" aria-label="Previous page" disabled={page === 0} onClick={() => setPage(page - 1)} className={iconButtonClass("sm", "size-9 hover:bg-muted")}>
-                  <ChevronLeft aria-hidden />
-                </button>
-                <span className="px-1 text-sm nums">
-                  {page + 1} / {pageCount}
-                </span>
-                <button type="button" aria-label="Next page" disabled={page >= pageCount - 1} onClick={() => setPage(page + 1)} className={iconButtonClass("sm", "size-9 hover:bg-muted")}>
-                  <ChevronRight aria-hidden />
-                </button>
-              </nav>
+            <div className="mt-auto flex min-h-14 flex-wrap items-center justify-between gap-3 px-2 pt-3">
+              <PageRange from={page * PAGE + 1} to={Math.min(filtered.length, page * PAGE + PAGE)} total={filtered.length} noun="invoices" />
+              <Pager label="Invoice pages" pageIndex={page} pageCount={pageCount} onPageChange={setPage} />
             </div>
           </div>
           <div className="hidden rounded-2xl bg-white/[0.06] p-5 shadow-[inset_1px_1px_0_rgb(255_255_255/0.06)] xl:block">
