@@ -32,6 +32,7 @@ export class LeadWorker implements OnApplicationBootstrap, OnModuleDestroy {
     this.connection.on("error", (err: Error) => this.log.warn(`Redis worker error: ${err.name}`));
     this.worker = new Worker(LEAD_QUEUE, (job: Job) => this.processor.handle(job.name, job.data), {
       connection: this.connection,
+      prefix: this.config.QUEUE_PREFIX,
       concurrency: 4,
     });
     this.worker.on("failed", (job, err) => this.log.warn(`job ${job?.name ?? "?"} ${job?.id ?? "?"} failed (attempt ${job?.attemptsMade ?? "?"}): ${err.name}`));

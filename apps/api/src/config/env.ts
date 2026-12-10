@@ -158,6 +158,11 @@ export const EnvSchema = z
       .enum(["true", "false"])
       .default("true")
       .transform((v) => v === "true"),
+    /** BullMQ key prefix. Change it to keep two deployments or test runs apart on one Redis. */
+    QUEUE_PREFIX: z
+      .string()
+      .regex(/^[A-Za-z0-9_-]{1,64}$/, "must be 1-64 letters, digits, dash or underscore")
+      .default("bull"),
     /** Company used by POST /auth/login when the body has no companySlug (single-tenant demos). Optional. */
     LOGIN_DEFAULT_COMPANY_SLUG: z
       .string()
