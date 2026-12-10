@@ -73,6 +73,28 @@ export class DbContextService {
     );
   }
 
+  /**
+   * Every company id, for boot-time work that has no company yet (the SLA sweeper). Calls only
+   * app_system_company_ids(), which refuses every role except SYSTEM; sets no app.company_id, so every table stays
+   * closed. Never reachable from a request.
+   */
+  listCompanyIds(): Promise<string[]> {
+    if (this.als.getStore()) throw new Error("Nested DB context: company listing cannot run inside a request transaction");
+    const roleSql = setLocalRoleSql(this.config.DB_APP_ROLE);
+    const timeoutMs = String(this.config.DB_TX_TIMEOUT_MS);
+    return this.prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRawUnsafe(roleSql);
+        await tx.$executeRaw`SELECT set_config('app.role', 'SYSTEM', true),
+          set_config('statement_timeout', ${timeoutMs}, true),
+          set_config('idle_in_transaction_session_timeout', ${timeoutMs}, true)`;
+        const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT t.id::text AS id FROM app_system_company_ids() AS t(id)`;
+        return rows.map((r) => r.id);
+      },
+      { timeout: this.config.DB_TX_TIMEOUT_MS, maxWait: 5_000 },
+    );
+  }
+
   /** Trusted server work for one company (webhooks, workers, public intake). Never call with a client-chosen company. */
   runAsSystem<T>(companyId: string, work: (tx: Tx) => Promise<T>): Promise<T> {
     return this.run(systemContext(companyId), work);
