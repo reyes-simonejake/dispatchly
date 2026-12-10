@@ -15,7 +15,7 @@ export interface Segment {
  * gives arrow-key movement; the active segment is solid ink, drawn as one indicator
  * that slides between items (transform only) instead of jumping.
  */
-export function SegmentTabs({ segments, value, onChange, label }: { segments: Segment[]; value: string; onChange: (v: string) => void; label: string }) {
+export function SegmentTabs({ segments, value, onChange, label, className }: { segments: Segment[]; value: string; onChange: (v: string) => void; label: string; className?: string }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const [indicator, setIndicator] = useState<{ x: number; w: number } | null>(null);
   useLayoutEffect(() => {
@@ -38,7 +38,7 @@ export function SegmentTabs({ segments, value, onChange, label }: { segments: Se
       onValueChange={(v) => v && onChange(v)}
       aria-label={label}
       spacing={0}
-      className="relative h-9 max-w-full shrink-0 gap-0.5 overflow-x-auto rounded-full bg-muted p-1 [scrollbar-width:none]"
+      className={cn("relative h-9 max-w-full shrink-0 gap-0.5 overflow-x-auto rounded-full bg-muted p-1 [scrollbar-width:none]", className)}
     >
       {indicator ? (
         <span
