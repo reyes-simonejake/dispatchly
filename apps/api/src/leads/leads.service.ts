@@ -164,6 +164,27 @@ export class LeadsService {
     return this.detail(tx, id, principal, now);
   }
 
+  /** A manager confirms that an email-only match really is that customer (SEC-20). Idempotent. */
+  async verifyMatch(id: string, principal: Principal, now: Date = new Date()): Promise<LeadDetail> {
+    const tx = this.db.tx;
+    const lead = await tx.lead.findFirst({ where: { id, deletedAt: null }, select: { companyId: true, cityId: true } });
+    if (!lead) throw notFound();
+    // Compare-and-set, so two managers at once write one timeline entry.
+    const cleared = await tx.lead.updateMany({ where: { id, matchUnverified: true }, data: { matchUnverified: false } });
+    if (cleared.count === 1) {
+      const actor = await tx.user.findFirst({ where: { id: principal.userId }, select: { name: true } });
+      await insertLeadEvent(tx, { companyId: lead.companyId, cityId: lead.cityId, leadId: id, kind: "NOTE", text: `Identity confirmed by ${actor?.name ?? "a manager"}.`, actorId: principal.userId });
+    }
+    await this.audit.record({
+      action: "UPDATE",
+      entity: "lead",
+      entityId: id,
+      cityId: lead.cityId,
+      ...(cleared.count === 1 ? { before: { matchUnverified: true }, after: { matchUnverified: false } } : { after: { matchAlreadyConfirmed: true } }),
+    });
+    return this.detail(tx, id, principal, now);
+  }
+
   /** The assignee (or a manager) records first contact: stops the SLA clock. Idempotent: a second call changes nothing. */
   async recordContact(id: string, input: RecordContactInput, principal: Principal, now: Date = new Date()): Promise<LeadDetail> {
     const tx = this.db.tx;

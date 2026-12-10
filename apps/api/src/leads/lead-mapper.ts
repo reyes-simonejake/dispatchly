@@ -27,6 +27,7 @@ export const LEAD_LIST_SELECT = {
   slaDueAt: true,
   firstContactAt: true,
   slaBreachedAt: true,
+  matchUnverified: true,
   assignee: { select: { name: true } },
   service: { select: { name: true } },
   city: { select: { name: true } },
@@ -80,6 +81,7 @@ function source(row: LeadListRow): LeadSource {
 export function toInboxLead(row: LeadListRow, now: Date, role = "ADMIN"): InboxLead {
   return InboxLead.parse({
     id: row.id,
+    matchUnverified: row.matchUnverified,
     customerName: row.name,
     phone: row.phone,
     email: row.email,

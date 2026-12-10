@@ -51,6 +51,18 @@ export class LeadsController {
     return this.leads.reassign(id, body, principal);
   }
 
+  /** Clears `matchUnverified`: a manager confirmed who the person is. Calling it again changes nothing. */
+  @Roles("ADMIN", "CITY_MANAGER")
+  @Audited({ entity: "lead", action: "UPDATE" })
+  @Post(":id/verify-match")
+  @HttpCode(200)
+  @ApiOkResponse({ description: "The updated lead (`matchUnverified: false`).", schema: zodToOpenApi(LeadDetail) })
+  @ApiResponse({ status: 403, ...problemResponse("Managers and admins only.") })
+  @ApiResponse({ status: 404, ...problemResponse("No such lead in your scope.") })
+  verifyMatch(@Param("id", { schema: Uuid }) id: string, @CurrentPrincipal() principal: Principal) {
+    return this.leads.verifyMatch(id, principal);
+  }
+
   /** First contact made. Stops the SLA clock. Calling it again changes nothing. */
   @Audited({ entity: "lead", action: "UPDATE" })
   @Post(":id/contact")

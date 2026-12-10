@@ -61,7 +61,7 @@ export class CustomersController {
   @Post("merge")
   @HttpCode(200)
   @ApiOkResponse({ description: "Rows moved to the survivor, by kind.", schema: zodToOpenApi(MergeCustomersResult) })
-  @ApiResponse({ status: 403, ...problemResponse("A customer is outside your cities.") })
+  @ApiResponse({ status: 403, ...problemResponse("`forbidden`: a customer, or any record of the duplicate, is outside your cities. Ask an admin to merge.") })
   @ApiResponse({ status: 404, ...problemResponse("A customer does not exist.") })
   @ApiResponse({ status: 422, ...problemResponse("`same_customer` or `customer_not_live` (already merged or deleted).") })
   merge(@Body({ schema: MergeCustomersInput }) body: MergeCustomersInput) {

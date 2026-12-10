@@ -36,6 +36,12 @@ export const InboxLead = Lead.omit({ events: true }).extend({
   cityName: z.string(),
   sla: LeadSla,
   routingExplanation: z.string().nullable(),
+  /**
+   * The website form linked this lead to a customer by email only (the phone differs): confirm who you are talking
+   * to. The API always sends it; optional so existing client fixtures still type-check.
+   * A manager clears it with `POST /leads/:id/verify-match`.
+   */
+  matchUnverified: z.boolean().optional(),
 });
 export type InboxLead = z.infer<typeof InboxLead>;
 
