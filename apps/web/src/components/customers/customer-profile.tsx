@@ -90,7 +90,7 @@ function Tags({ customer }: { customer: Customer }) {
               type="button"
               aria-label={`Remove ${t}`}
               onClick={() => tags.mutate({ customer, tags: current.filter((x) => x !== t), removed: t })}
-              className="grid size-5 place-items-center rounded-full text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 [&_svg]:size-3"
+              className="relative grid size-5 place-items-center rounded-full pointer-coarse:after:absolute pointer-coarse:after:-inset-3 text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 [&_svg]:size-3"
             >
               <X aria-hidden />
             </button>
@@ -113,7 +113,7 @@ function Tags({ customer }: { customer: Customer }) {
             <button
               type="button"
               onClick={() => setAdding(true)}
-              className="inline-flex h-7 items-center gap-1 rounded-full border border-dashed border-muted-foreground/50 px-2.5 text-xs text-muted-foreground outline-none transition-colors hover:border-foreground hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 [&_svg]:size-3.5"
+              className="inline-flex h-7 items-center gap-1 rounded-full border pointer-coarse:h-11 border-dashed border-muted-foreground/50 px-2.5 text-xs text-muted-foreground outline-none transition-colors hover:border-foreground hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 [&_svg]:size-3.5"
             >
               <Plus aria-hidden />
               Add label
@@ -125,7 +125,7 @@ function Tags({ customer }: { customer: Customer }) {
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="text-xs text-muted-foreground">Ideas:</span>
           {SUGGESTED.map((s) => (
-            <button key={s} type="button" onClick={() => add(s)} className="h-6 rounded-full bg-muted px-2.5 text-xs text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50">
+            <button key={s} type="button" onClick={() => add(s)} className="h-6 rounded-full bg-muted px-2.5 pointer-coarse:h-11 text-xs text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50">
               {s}
             </button>
           ))}
@@ -194,6 +194,7 @@ function Timeline({ customerId }: { customerId: string }) {
     <div className="grid min-w-0 gap-4">
       <SegmentTabs
         label="Show in history"
+        noun={["entry", "entries"]}
         value={group}
         onChange={(v) => {
           setGroup(v as keyof typeof GROUPS);

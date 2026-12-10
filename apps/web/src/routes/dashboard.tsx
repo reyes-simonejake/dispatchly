@@ -165,7 +165,7 @@ function OpenLeadsCard({ summary, lk }: { summary: DashboardSummary; lk: Lookups
               <li key={c.id}>
                 <Link
                   to={`/leads?q=${encodeURIComponent(c.name)}`}
-                  className="flex h-10 items-center gap-3 rounded-lg px-3 text-sm outline-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
+                  className="flex h-10 items-center gap-3 rounded-lg px-3 pointer-coarse:h-11 text-sm outline-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
                 >
                   <span className="min-w-0 flex-1 truncate">{c.name}</span>
                   <span className="text-muted-foreground nums">{c.open} waiting</span>

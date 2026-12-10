@@ -90,7 +90,7 @@ function Composer({ lead, editing }: { lead: InboxLead; editing: boolean }) {
               form.setValue("message", fill(t.body, lead), { shouldDirty: true });
               form.setFocus("message");
             }}
-            className="inline-flex h-7 items-center rounded-full border border-border bg-card px-3 text-xs outline-none transition-[background-color,scale] hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 active:scale-[0.98]"
+            className="inline-flex h-7 items-center rounded-full pointer-coarse:h-11 border border-border bg-card px-3 text-xs outline-none transition-[background-color,scale] hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 active:scale-[0.98]"
           >
             {t.label || "Untitled"}
           </button>
@@ -182,7 +182,7 @@ function PracticeSkip({ lead }: { lead: InboxLead }) {
     onSettled: () => Promise.all(["leads", "notifications"].map((k) => queryClient.invalidateQueries({ queryKey: [persona.id, k] }))),
   });
   return (
-    <Button variant="ghost" size="sm" className="justify-self-start" disabled={skip.isPending} onClick={() => skip.mutate()}>
+    <Button variant="ghost" size="sm" className="h-auto min-h-9 justify-self-start py-1.5 text-left whitespace-normal" disabled={skip.isPending} onClick={() => skip.mutate()}>
       <Timer aria-hidden />
       Practice: skip to the end of the reply time
     </Button>

@@ -32,7 +32,7 @@ export function DetailSheet({ open, onOpenChange, title, subtitle, avatarName, s
           <div className="flex items-center gap-4">
             {avatarName ? <PersonAvatar name={avatarName} size="xl" /> : null}
             <div className="grid min-w-0 gap-1">
-              <SheetTitle className="truncate" title={typeof title === "string" ? title : undefined}>
+              <SheetTitle className="line-clamp-2 break-words" title={typeof title === "string" ? title : undefined}>
                 {title}
               </SheetTitle>
               <SheetDescription className="line-clamp-2 break-words" title={typeof subtitle === "string" ? subtitle : undefined}>
@@ -112,7 +112,7 @@ export function QuickAction({ href, label, children }: { href: string; label: st
           href={href}
           aria-label={label}
           onClick={onClick}
-          className="group/qa relative grid size-10 place-items-center rounded-full bg-card text-foreground shadow-xs ring-1 ring-border transition-[background-color,color,translate,scale,box-shadow] duration-(--duration-base) ease-(--ease-out-soft) outline-none hover:-translate-y-0.5 hover:bg-ink hover:text-ink-foreground hover:shadow-pop focus-visible:ring-3 focus-visible:ring-ring/50 active:translate-y-0 active:scale-90 motion-reduce:transition-colors motion-reduce:hover:translate-y-0 motion-reduce:active:scale-100 [&_svg]:block [&_svg]:size-4"
+          className="group/qa relative grid size-10 place-items-center pointer-coarse:size-11 rounded-full bg-card text-foreground shadow-xs ring-1 ring-border transition-[background-color,color,translate,scale,box-shadow] duration-(--duration-base) ease-(--ease-out-soft) outline-none hover:-translate-y-0.5 hover:bg-ink hover:text-ink-foreground hover:shadow-pop focus-visible:ring-3 focus-visible:ring-ring/50 active:translate-y-0 active:scale-90 motion-reduce:transition-colors motion-reduce:hover:translate-y-0 motion-reduce:active:scale-100 [&_svg]:block [&_svg]:size-4"
         >
           <span
             aria-hidden
@@ -148,7 +148,7 @@ export function RecordNav({ index, count, noun, onStep }: { index: number; count
     return () => document.removeEventListener("keydown", onKey);
   }, [index, count, onStep]);
   if (index < 0 || count < 2) return null;
-  const btn = "grid size-8 place-items-center rounded-full border border-border bg-card outline-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-40 [&_svg]:size-4";
+  const btn = "grid size-8 place-items-center pointer-coarse:size-11 rounded-full border border-border bg-card outline-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-40 [&_svg]:size-4";
   return (
     <div className="flex items-center gap-2 pr-10 text-xs text-muted-foreground">
       <button type="button" className={btn} aria-label={`Previous ${noun}`} aria-keyshortcuts="k" disabled={index === 0} onClick={() => onStep(-1)}>

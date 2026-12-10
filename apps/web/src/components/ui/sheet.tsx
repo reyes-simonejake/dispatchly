@@ -70,7 +70,7 @@ function SheetContent({
           <SheetPrimitive.Close data-slot="sheet-close" asChild>
             <Button
               variant="ghost"
-              className="absolute top-5 right-5 grid size-10 place-items-center rounded-full p-0 [&_svg]:block [&_svg:not([class*='size-'])]:size-5"
+              className="absolute top-5 right-5 grid size-10 place-items-center pointer-coarse:size-11 rounded-full p-0 [&_svg]:block [&_svg:not([class*='size-'])]:size-5"
             >
               <XIcon />
               <span className="sr-only">Close</span>
