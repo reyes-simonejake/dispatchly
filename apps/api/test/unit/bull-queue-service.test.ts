@@ -78,7 +78,7 @@ describe("BullQueueService (BullMQ mocked)", () => {
     await q.enqueueRoute({ companyId: co, leadId: lead });
     await q.enqueueRoute({ companyId: co, leadId: lead });
     expect(queueCtor).toHaveBeenCalledTimes(1);
-    await q.onModuleDestroy();
+    await q.onApplicationShutdown();
     expect(close).toHaveBeenCalled();
   });
 });

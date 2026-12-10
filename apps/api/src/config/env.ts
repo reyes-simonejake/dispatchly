@@ -19,6 +19,18 @@ export function weakSecretReason(secret: string): string | null {
   return null;
 }
 
+/**
+ * Pure. Why a TOTP_ENCRYPTION_KEY is unacceptable, or null. It must be the canonical base64 of exactly 32 random bytes
+ * (AES-256). The returned text never contains the key.
+ */
+export function weakTotpKeyReason(value: string): string | null {
+  const generate = "generate one with: openssl rand -base64 32";
+  const bytes = Buffer.from(value, "base64");
+  if (bytes.length !== 32 || bytes.toString("base64") !== value) return `must be the base64 of exactly 32 random bytes (${generate})`;
+  if (new Set(bytes).size < 16) return `has too little variety to be random (${generate})`;
+  return null;
+}
+
 /** Express's named subnets for `trust proxy`. */
 const PROXY_SUBNETS = new Set(["loopback", "linklocal", "uniquelocal"]);
 const IpOrCidr = z.union([z.ipv4(), z.ipv6(), z.cidrv4(), z.cidrv6()]);
@@ -99,6 +111,18 @@ export const EnvSchema = z
         const reason = weakSecretReason(secret);
         if (reason) ctx.addIssue({ code: "custom", message: reason });
       }),
+    /**
+     * AES-256-GCM key for the 2FA secrets in users.totpSecretEnc. Optional: without it, accounts with 2FA enrolled
+     * cannot sign in (401 totp_not_supported); the second factor is never skipped. A key that is set but weak stops boot.
+     */
+    TOTP_ENCRYPTION_KEY: z
+      .string()
+      .max(128)
+      .superRefine((key, ctx) => {
+        const reason = weakTotpKeyReason(key);
+        if (reason) ctx.addIssue({ code: "custom", message: reason });
+      })
+      .optional(),
     /** Refresh token lifetime in days (default 7, at most 30). A refresh token is single-use and rotates. */
     JWT_REFRESH_TTL_DAYS: z.coerce.number().int().min(1).max(30).default(7),
     JWT_ISSUER: z.string().min(1).default("dispatchly-api"),
@@ -134,6 +158,11 @@ export const EnvSchema = z
       .enum(["true", "false"])
       .default("true")
       .transform((v) => v === "true"),
+    /** BullMQ key prefix. Change it to keep two deployments or test runs apart on one Redis. */
+    QUEUE_PREFIX: z
+      .string()
+      .regex(/^[A-Za-z0-9_-]{1,64}$/, "must be 1-64 letters, digits, dash or underscore")
+      .default("bull"),
     /** Company used by POST /auth/login when the body has no companySlug (single-tenant demos). Optional. */
     LOGIN_DEFAULT_COMPANY_SLUG: z
       .string()
@@ -149,6 +178,9 @@ export const EnvSchema = z
   .superRefine((env, ctx) => {
     if (env.JWT_REFRESH_SECRET === env.JWT_ACCESS_SECRET) {
       ctx.addIssue({ code: "custom", path: ["JWT_REFRESH_SECRET"], message: "must differ from JWT_ACCESS_SECRET" });
+    }
+    if (env.TOTP_ENCRYPTION_KEY !== undefined && [env.JWT_ACCESS_SECRET, env.JWT_REFRESH_SECRET].includes(env.TOTP_ENCRYPTION_KEY)) {
+      ctx.addIssue({ code: "custom", path: ["TOTP_ENCRYPTION_KEY"], message: "must differ from the JWT secrets" });
     }
     if (env.NODE_ENV === "production" && !env.REDIS_URL.startsWith("rediss://")) {
       ctx.addIssue({ code: "custom", path: ["REDIS_URL"], message: "must use TLS (rediss://) in production" });

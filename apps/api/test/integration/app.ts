@@ -5,14 +5,15 @@ import { configureApp } from "../../src/setup-app.js";
 import { APP_CONFIG, type AppConfig } from "../../src/config/config.module.js";
 import { DB_URL, F, randomSecret } from "./support.js";
 
-/** Boots the real AppModule against the real (test) database, the way main.ts does, minus Redis. */
+/** Boots the real AppModule against the real (test) database, the way main.ts does. No Redis unless a test asks for a worker. */
 export async function bootApp(
   customise: (b: TestingModuleBuilder) => TestingModuleBuilder = (b) => b,
   env: Record<string, string> = {},
 ): Promise<{ app: INestApplication; config: AppConfig; close: () => Promise<void> }> {
   Object.assign(process.env, {
     NODE_ENV: "test",
-    DATABASE_URL: DB_URL!,
+    // SEC-08: CI and local runs may point the API under test at the least-privileged login; fixtures stay on the owner.
+    DATABASE_URL: process.env.API_DATABASE_URL || DB_URL!,
     JWT_ACCESS_SECRET: randomSecret(),
     JWT_REFRESH_SECRET: randomSecret(),
     REDIS_URL: "redis://localhost:6379",

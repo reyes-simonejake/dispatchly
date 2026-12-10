@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger, type OnModuleDestroy } from "@nestjs/common";
+import { Inject, Injectable, Logger, type OnApplicationShutdown } from "@nestjs/common";
 import { Queue } from "bullmq";
 import { Redis } from "ioredis";
 import { APP_CONFIG, type AppConfig } from "../config/config.module.js";
@@ -33,7 +33,7 @@ export const DEFAULT_JOB_OPTIONS = {
  * Workers use their own connection (maxRetriesPerRequest null) in LeadWorker.
  */
 @Injectable()
-export class BullQueueService implements QueuePort, OnModuleDestroy {
+export class BullQueueService implements QueuePort, OnApplicationShutdown {
   private readonly log = new Logger(BullQueueService.name);
   private connection: Redis | null = null;
   private queue: Queue | null = null;
@@ -44,7 +44,7 @@ export class BullQueueService implements QueuePort, OnModuleDestroy {
     if (!this.queue) {
       this.connection = new Redis(this.config.REDIS_URL, { lazyConnect: true, maxRetriesPerRequest: 2, connectTimeout: 3_000, enableReadyCheck: true });
       this.connection.on("error", (err: Error) => this.log.warn(`Redis producer error: ${err.name}`));
-      this.queue = new Queue(LEAD_QUEUE, { connection: this.connection, defaultJobOptions: DEFAULT_JOB_OPTIONS });
+      this.queue = new Queue(LEAD_QUEUE, { connection: this.connection, prefix: this.config.QUEUE_PREFIX, defaultJobOptions: DEFAULT_JOB_OPTIONS });
       this.queue.on("error", (err: Error) => this.log.warn(`Queue error: ${err.name}`));
     }
     return this.queue;
@@ -94,7 +94,8 @@ export class BullQueueService implements QueuePort, OnModuleDestroy {
     }
   }
 
-  async onModuleDestroy(): Promise<void> {
+  /** Closed on application shutdown, i.e. AFTER the worker drained: an in-flight job can still schedule its follow-up. */
+  async onApplicationShutdown(): Promise<void> {
     await this.queue?.close().catch(() => undefined);
     this.connection?.disconnect();
   }

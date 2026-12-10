@@ -48,6 +48,11 @@ export async function cleanup(owner: PrismaClient): Promise<void> {
     owner.$executeRaw`DELETE FROM "audit_logs" WHERE "companyId" IN (${F.company}::uuid, ${F.otherCompany}::uuid)`,
     owner.$executeRaw`DELETE FROM "lead_routing_decisions" WHERE "companyId" IN (${F.company}::uuid, ${F.otherCompany}::uuid)`,
   ]);
+  // messages are append-only: same trigger-off path, before the rows they point at.
+  await owner.$transaction([
+    owner.$executeRaw`SET LOCAL session_replication_role = replica`,
+    owner.$executeRaw`DELETE FROM "messages" WHERE "companyId" IN (${F.company}::uuid, ${F.otherCompany}::uuid)`,
+  ]);
   await owner.leadEvent.deleteMany({ where });
   await owner.customerNote.deleteMany({ where });
   await owner.quote.deleteMany({ where });

@@ -19,7 +19,7 @@ pnpm --filter @dispatchly/api dev          # builds, then watches; http://localh
 | `start` | `node dist/main.js` |
 | `typecheck` / `lint` | `tsc --noEmit` / `oxlint` |
 | `test` | unit + HTTP tests (Vitest + SWC). No Postgres, Redis or Docker needed |
-| `test:integration` | RLS tests against a migrated Postgres at `DATABASE_URL` (`test/integration/*.int.test.ts`) |
+| `test:integration` | `test/integration/*.int.test.ts` against a migrated Postgres at `DATABASE_URL` (owner, for fixtures) and a Redis 7 at `REDIS_URL`. `API_DATABASE_URL` (optional) runs the API under test as `dispatchly_api`. `SKIP_REDIS_TESTS=true` only where Redis cannot run (use `pnpm --filter`, turbo does not pass it) |
 
 ## Endpoints (Phase 0)
 
@@ -56,6 +56,8 @@ process at boot with the variable names (never the values). Empty values (`FOO=`
 | `JWT_ACCESS_SECRET` | yes | | In EVERY environment: ≥ 32 chars, ≥ 10 distinct chars, no placeholder (`change-me`, `example`, ...). `openssl rand -base64 48` |
 | `DB_APP_ROLE` | no | `dispatchly_app` | Role assumed with `SET LOCAL ROLE` in every transaction |
 | `DB_TX_TIMEOUT_MS` | no | `10000` | 1000-30000. Prisma tx timeout and Postgres statement/idle-in-tx timeout. Cannot be disabled |
+| `TOTP_ENCRYPTION_KEY` | no | unset | Base64 of 32 random bytes (`openssl rand -base64 32`); weak values stop boot. Unset: accounts with 2FA cannot sign in |
+| `QUEUE_PREFIX` | no | `bull` | BullMQ key prefix |
 | `JWT_ISSUER` / `JWT_AUDIENCE` | no | `dispatchly-api` / `dispatchly-web` | |
 | `JWT_ACCESS_TTL_SECONDS` | no | `600` | 60-900 |
 | `CORS_ORIGINS` | no | empty | Comma-separated origins |

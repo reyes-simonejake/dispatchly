@@ -70,7 +70,7 @@ describe("POST /auth/login", () => {
     expect(r.body.code).toBe("invalid_credentials");
   });
 
-  it("refuses an account with 2FA enrolled instead of skipping the factor", async () => {
+  it("refuses a 2FA account whose stored secret cannot be read, instead of skipping the factor", async () => {
     await owner.$executeRaw`UPDATE "users" SET "totpSecretEnc" = 'enc:v1:xxxx' WHERE "id" = ${F.mgrB}::uuid`;
     const r = await login(emailOf("Max Manager B"));
     expect(r.status).toBe(401);
