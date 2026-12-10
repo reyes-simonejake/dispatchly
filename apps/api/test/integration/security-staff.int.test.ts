@@ -26,7 +26,6 @@ async function signIn(who: string, name: string) {
 
 const SECRET = "performance-concern-reason";
 const MERGE_SECRET = "complaint-about-colleague-reason";
-let mine: string;
 let moved: string;
 let theirs: string;
 let customer: string;
@@ -42,7 +41,7 @@ beforeAll(async () => {
   customer = (await post("mgrA", "/customers", { name: "Teresa Villanueva", phone: "0917 700 0001", cityId: F.cityA }).expect(201)).body.customer.id;
   otherCustomer = (await post("mgrA", "/customers", { name: "Other Person", phone: "0917 700 0002", cityId: F.cityA }).expect(201)).body.customer.id;
   const base = { companyId: F.company, cityId: F.cityA, serviceId: F.svcRegular, channel: "DIRECT" as const, status: "ASSIGNED" as const, slaDueAt: new Date(Date.now() + 600_000) };
-  mine = (await owner.lead.create({ data: { ...base, name: "Mine", phone: "0917 700 0001", customerId: customer, assigneeId: F.staffA1 } })).id;
+  await owner.lead.create({ data: { ...base, name: "Mine", phone: "0917 700 0001", customerId: customer, assigneeId: F.staffA1 } });
   moved = (await owner.lead.create({ data: { ...base, name: "Moved", phone: "0917 700 0003", assigneeId: F.staffA2 } })).id;
   theirs = (await owner.lead.create({ data: { ...base, name: "Theirs", phone: "0917 700 0002", customerId: otherCustomer, assigneeId: F.staffA2, matchUnverified: true } })).id;
   await owner.leadRoutingDecision.create({
