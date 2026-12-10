@@ -85,8 +85,8 @@ describe("loadConfig fails closed (SEC-06)", () => {
     const strong = { ...base, JWT_ACCESS_SECRET: randomBytes(24).toString("hex"), JWT_REFRESH_SECRET: randomBytes(24).toString("hex"), REDIS_URL: "rediss://cache.example.test:6379" };
     expect(loadConfig({ ...strong, NODE_ENV: "development" }).OPENAPI_ENABLED).toBe(true);
     expect(loadConfig({ ...strong, NODE_ENV: "test" }).OPENAPI_ENABLED).toBe(false);
-    expect(loadConfig({ ...strong, NODE_ENV: "production" }).OPENAPI_ENABLED).toBe(false);
-    expect(loadConfig({ ...strong, NODE_ENV: "production", OPENAPI_ENABLED: "true" }).OPENAPI_ENABLED).toBe(true);
+    expect(loadConfig({ ...strong, NODE_ENV: "production", TRUST_PROXY: "1" }).OPENAPI_ENABLED).toBe(false);
+    expect(loadConfig({ ...strong, NODE_ENV: "production", TRUST_PROXY: "1", OPENAPI_ENABLED: "true" }).OPENAPI_ENABLED).toBe(true);
     expect(loadConfig({ ...strong, NODE_ENV: "development", OPENAPI_ENABLED: "false" }).OPENAPI_ENABLED).toBe(false);
     expect(() => loadConfig({ ...strong, OPENAPI_ENABLED: "yes" })).toThrow(/OPENAPI_ENABLED/);
   });
@@ -152,7 +152,7 @@ describe("JWT_REFRESH_SECRET, REDIS_URL and queue settings (Phase 2)", () => {
 
   it("requires TLS to Redis in production only", () => {
     expect(() => loadConfig({ ...base, NODE_ENV: "production", REDIS_URL: "redis://cache.example.test:6379" })).toThrow(/REDIS_URL: must use TLS/);
-    expect(loadConfig({ ...base, NODE_ENV: "production", REDIS_URL: "rediss://cache.example.test:6379" }).NODE_ENV).toBe("production");
+    expect(loadConfig({ ...base, NODE_ENV: "production", TRUST_PROXY: "1", REDIS_URL: "rediss://cache.example.test:6379" }).NODE_ENV).toBe("production");
     expect(loadConfig({ ...base, NODE_ENV: "development" }).REDIS_URL).toBe("redis://localhost:6379");
   });
 
@@ -177,5 +177,23 @@ describe("JWT_REFRESH_SECRET, REDIS_URL and queue settings (Phase 2)", () => {
   it("validates the default login company slug", () => {
     expect(loadConfig({ ...base, LOGIN_DEFAULT_COMPANY_SLUG: "lumbayan-demo" }).LOGIN_DEFAULT_COMPANY_SLUG).toBe("lumbayan-demo");
     expect(() => loadConfig({ ...base, LOGIN_DEFAULT_COMPANY_SLUG: "Bad Slug" })).toThrow(/LOGIN_DEFAULT_COMPANY_SLUG/);
+  });
+});
+
+describe("SEC-26: TRUST_PROXY in production", () => {
+  const prod = () => ({
+    NODE_ENV: "production",
+    DATABASE_URL: "postgresql://unit@localhost:5432/none",
+    JWT_ACCESS_SECRET: randomBytes(32).toString("base64url"),
+    JWT_REFRESH_SECRET: randomBytes(32).toString("base64url"),
+    REDIS_URL: "rediss://cache.example.test:6379",
+  });
+  it("must be stated", () => {
+    expect(() => loadConfig(prod())).toThrow(/TRUST_PROXY: must be set in production/);
+    expect(loadConfig({ ...prod(), TRUST_PROXY: "1" }).TRUST_PROXY).toBe(1);
+    expect(loadConfig({ ...prod(), TRUST_PROXY: "0" }).TRUST_PROXY).toBe(0);
+  });
+  it("defaults to 0 elsewhere", () => {
+    expect(loadConfig({ ...prod(), NODE_ENV: "development" }).TRUST_PROXY).toBe(0);
   });
 });

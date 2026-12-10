@@ -130,14 +130,17 @@ export const EnvSchema = z
     /** Access token lifetime in seconds (default 10 minutes, at most 15; SEC-10). Used by POST /auth/login and /auth/refresh. */
     JWT_ACCESS_TTL_SECONDS: z.coerce.number().int().min(60).max(900).default(600),
     /**
-     * Express `trust proxy` (SEC-15): how req.ip is derived for logging and the Phase 2 IP rate limit. Default 0 =
+     * Express `trust proxy` (SEC-15): how req.ip is derived for logging and the Phase 2 IP rate limit. Unset = 0 =
      * no proxy, req.ip is the socket address and X-Forwarded-For is ignored. Behind exactly one platform proxy
      * (Render/Fly) set 1. Never `true`.
+     * SEC-26: production has no default. Behind a proxy, 0 would put every visitor in one rate-limit bucket, so
+     * the operator must state the value (0 is accepted when it is stated: the API is reached directly).
      */
     TRUST_PROXY: z
       .string()
-      .default("0")
+      .optional()
       .transform((v, ctx) => {
+        if (v === undefined) return undefined;
         const parsed = parseTrustProxy(v);
         if (parsed === null) {
           ctx.addIssue({ code: "custom", message: "must be a hop count 0-5 or a comma-separated list of proxy IPs/CIDRs (loopback, linklocal, uniquelocal allowed); never true" });
@@ -187,8 +190,11 @@ export const EnvSchema = z
     if (env.NODE_ENV === "production" && !env.REDIS_URL.startsWith("rediss://")) {
       ctx.addIssue({ code: "custom", path: ["REDIS_URL"], message: "must use TLS (rediss://) in production" });
     }
+    if (env.NODE_ENV === "production" && env.TRUST_PROXY === undefined) {
+      ctx.addIssue({ code: "custom", path: ["TRUST_PROXY"], message: "must be set in production: the number of proxies in front of the API (1 on one platform proxy, 0 only if there is none)" });
+    }
   })
-  .transform((env) => ({ ...env, OPENAPI_ENABLED: env.OPENAPI_ENABLED ?? env.NODE_ENV === "development" }));
+  .transform((env) => ({ ...env, TRUST_PROXY: env.TRUST_PROXY ?? 0, OPENAPI_ENABLED: env.OPENAPI_ENABLED ?? env.NODE_ENV === "development" }));
 
 export type AppConfig = z.infer<typeof EnvSchema>;
 
