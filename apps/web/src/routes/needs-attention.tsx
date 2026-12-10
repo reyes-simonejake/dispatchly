@@ -3,6 +3,7 @@ import { useNavigate } from "react-router";
 import type { DashboardSummary } from "@/api/types";
 import { DateCell, IdCell, Missing, MoneyCell, NumberCell, RowActions, TextCell } from "@/components/data-table/cells";
 import { NeedsYouList } from "@/components/dashboard/needs-you-list";
+import { SourcesList } from "@/components/dashboard/sources-list";
 import { PageRange, Pager } from "@/components/data-table/pager";
 import { EmptyState, ErrorState } from "@/components/states/states";
 import { Status } from "@/components/status";
@@ -137,43 +138,58 @@ export function NeedsAttentionTable() {
 
 export function LeadSourcesTable({ rows }: { rows: DashboardSummary["leadSources"] }) {
   const sorted = [...rows].sort((a, b) => b.revenueMinor - a.revenueMinor);
+  const page = useUrlPage(sorted, "source", PAGE_SIZE);
   if (sorted.length === 0)
     return <EmptyState size="panel" icon={Megaphone} title="No inquiries in this period" description="Once people ask about a cleaning, you will see which ad or referral brought them and what each booking cost." />;
   return (
-    <MiniTable
-      caption="Where customers found us, last 30 days"
-      head={[
-        { label: "How they found us" },
-        { label: "Asked", align: "right", width: "5.5rem" },
-        { label: "Booked", align: "right", width: "5.5rem" },
-        { label: "Booked %", align: "right", width: "6rem" },
-        { label: "Ad cost", align: "right", width: "7rem" },
-        { label: "Ad cost per booking", align: "right", width: "9.5rem" },
-        { label: "Earned", align: "right", width: "8rem" },
-      ]}
-    >
-      {sorted.map((r) => (
-        <tr key={`${r.channel}-${r.campaign}`} className="h-14 [&>td]:border-b [&>td]:border-border [&>td]:px-3 last:[&>td]:border-b-0">
-          <td>
-            <TextCell strong primary={CHANNEL[r.channel]} secondary={r.campaign ?? "No ad"} />
-          </td>
-          <td className="text-right">
-            <NumberCell value={r.leads} />
-          </td>
-          <td className="text-right">
-            <NumberCell value={r.booked} />
-          </td>
-          <td className="text-right nums">{r.leads ? formatPercent(r.booked / r.leads) : <Missing label="No inquiries" align="right" />}</td>
-          <td className="text-right">{r.spendMinor === null ? <span className="text-muted-foreground">Free</span> : <MoneyCell minor={r.spendMinor} />}</td>
-          <td className="text-right nums">
-            {r.spendMinor === null ? <Missing label="No ad cost" align="right" /> : r.booked ? formatMoney(Math.round(r.spendMinor / r.booked)) : <span className="font-medium">No bookings yet</span>}
-          </td>
-          <td className="text-right">
-            <MoneyCell minor={r.revenueMinor} />
-          </td>
-        </tr>
-      ))}
-    </MiniTable>
+    // The table needs about 52rem for its seven columns; narrower cards get the list.
+    <div className="@container grid gap-3">
+      <div className="@[52rem]:hidden">
+        <SourcesList rows={page.rows} filler={page.filler} />
+      </div>
+      <div className="hidden @[52rem]:block">
+        <MiniTable
+          caption="Where customers found us, last 30 days"
+          head={[
+            { label: "How they found us" },
+            { label: "Asked", align: "right", width: "4.5rem" },
+            { label: "Booked", align: "right", width: "5rem" },
+            { label: "Booked %", align: "right", width: "5.5rem" },
+            { label: "Ad cost", align: "right", width: "7rem" },
+            { label: "Ad cost per booking", align: "right", width: "9.5rem" },
+            { label: "Earned", align: "right", width: "7.5rem" },
+          ]}
+        >
+          {page.rows.map((r) => (
+            <tr key={`${r.channel}-${r.campaign}`} className="h-14 [&>td]:border-b [&>td]:border-border [&>td]:px-3 last:[&>td]:border-b-0">
+              <td>
+                <TextCell strong primary={CHANNEL[r.channel]} secondary={r.campaign ?? "No ad"} />
+              </td>
+              <td className="text-right">
+                <NumberCell value={r.leads} />
+              </td>
+              <td className="text-right">
+                <NumberCell value={r.booked} />
+              </td>
+              <td className="text-right nums">{r.leads ? formatPercent(r.booked / r.leads) : <Missing label="No inquiries" align="right" />}</td>
+              <td className="text-right">{r.spendMinor === null ? <span className="text-muted-foreground">Free</span> : <MoneyCell minor={r.spendMinor} />}</td>
+              <td className="text-right nums">
+                {r.spendMinor === null ? <Missing label="No ad cost" align="right" /> : r.booked ? formatMoney(Math.round(r.spendMinor / r.booked)) : <span className="font-medium">No bookings yet</span>}
+              </td>
+              <td className="text-right">
+                <MoneyCell minor={r.revenueMinor} />
+              </td>
+            </tr>
+          ))}
+          {page.filler.map((r) => (
+            <tr key={`ghost-${r.channel}-${r.campaign}`} aria-hidden className="invisible h-14">
+              <td colSpan={7} />
+            </tr>
+          ))}
+        </MiniTable>
+      </div>
+      <ListFooter label="Source pages" page={page} />
+    </div>
   );
 }
 
