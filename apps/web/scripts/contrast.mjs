@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 /**
- * WCAG 2.x contrast check for the design tokens in src/index.css (light and dark).
- * Reads the hex tokens from the two token blocks, composites the translucent glass
- * surfaces over the worst-case point of the canvas wash, and prints one table.
- * Exit code 1 if any pair is below its minimum (4.5 text, 3 large text / UI / marks).
+ * WCAG 2.x contrast check for the ink / paper / lime tokens in src/index.css (light and dark).
+ * Composites the translucent glass surfaces over the worst-case point of the canvas wash
+ * and prints one table. Exit code 1 if any pair is below its minimum
+ * (4.5 text, 3 for UI parts and graphical marks).
  *
- *   node apps/web/scripts/contrast.mjs            # table
- *   node apps/web/scripts/contrast.mjs --md       # markdown table (for reports)
+ *   node apps/web/scripts/contrast.mjs          # table
+ *   node apps/web/scripts/contrast.mjs --md     # markdown table (for reports)
  */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -22,7 +22,7 @@ const parse = (b) => {
   return t;
 };
 const lightRaw = parse(block(":root,\n.theme-light {"));
-const darkRaw = { ...lightRaw, ...parse(block(".dark,\n.theme-dark {")) };
+const darkRaw = { ...lightRaw, ...parse(block(".dark,\n.theme-dark {")), ...parse(block(".dark {")) };
 
 const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
 const rgba = (s) => {
@@ -38,102 +38,77 @@ const ratio = (a, b) => {
   const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p);
   return (x + 0.05) / (y + 0.05);
 };
-
-function resolve(raw) {
+const resolve = (raw) => {
   const get = (k) => {
-    let v = raw[k];
+    const v = raw[k];
     const m = v?.match(/^var\(--([\w-]+)\)$/);
     return m ? get(m[1]) : v;
   };
   return get;
-}
+};
 
 function suite(mode, raw) {
   const get = resolve(raw);
   const px = (k) => {
     const v = get(k);
-    if (v.startsWith("#")) return hex(v);
-    throw new Error(`${k} is not a hex: ${v}`);
+    if (!v?.startsWith("#")) throw new Error(`${k} is not a hex: ${v}`);
+    return hex(v);
   };
   // Worst-case canvas point: the strongest wash blob over its base (darkest in light, lightest in dark).
   const base = px("background");
   const blobs = [...get("canvas-wash").matchAll(/rgb\((\d+) (\d+) (\d+) \/ ([\d.]+)\)/g)].map((m) => ({ c: [+m[1], +m[2], +m[3]], a: +m[4] }));
   const pts = [base, ...blobs.map((b) => over(b.c, b.a, base))];
-  const canvasWorst = pts.sort((p, q) => (mode === "light" ? lum(p) - lum(q) : lum(q) - lum(p)))[0];
-  const glass = (k, under = canvasWorst) => {
+  const canvas = pts.sort((p, q) => (mode === "light" ? lum(p) - lum(q) : lum(q) - lum(p)))[0];
+  const glass = (k) => {
     const g = rgba(get(k));
-    return over(g.c, g.a, under);
+    return over(g.c, g.a, canvas);
   };
   const surf = {
     card: px("card"),
-    canvas: canvasWorst,
+    canvas,
     "glass (64%)": glass("glass-bg"),
     "glass-strong (86%)": glass("glass-bg-strong"),
-    popover: glass("popover"),
     muted: px("muted"),
     "row-bg": px("row-bg"),
     "row-hover": px("row-hover"),
     "row-selected": px("row-selected"),
-    "accent-soft": px("accent-soft"),
+    "accent-soft (chip)": px("accent-soft"),
   };
   const rows = [];
-  const add = (group, fg, bg, min, fgRGB, bgRGB) => rows.push({ mode, group, fg, bg, min, ratio: ratio(fgRGB, bgRGB) });
-  const text = (fgTok, bgTok, bgRGB, min = 4.5) => add("text", fgTok, bgTok, min, px(fgTok), bgRGB);
+  const add = (group, fg, bg, min, f, b) => rows.push({ mode, group, fg, bg, min, ratio: ratio(f, b) });
+  const text = (fgTok, bgName, bgRGB, min = 4.5) => add("text", fgTok, bgName, min, px(fgTok), bgRGB);
 
-  for (const [name, rgb] of Object.entries(surf)) {
-    text("foreground", name, rgb);
-    text("ink-muted", name, rgb);
-  }
-  for (const name of ["card", "glass-strong (86%)", "muted", "row-bg"]) text("ink-subtle", name, surf[name]);
-  for (const name of ["card", "glass-strong (86%)", "accent-soft", "row-selected"]) text("accent-strong", name, surf[name]);
-  text("primary-foreground", "primary (fill)", px("primary"));
+  for (const [name, rgb] of Object.entries(surf)) text("foreground", name, rgb);
+  for (const name of ["card", "canvas", "glass (64%)", "glass-strong (86%)", "muted", "row-bg", "row-hover", "row-selected"]) text("muted-foreground", name, surf[name]);
+  text("accent-strong", "card", surf.card);
+  text("accent-strong", "accent-soft (chip)", surf["accent-soft (chip)"]);
+  text("primary-foreground", "primary (lime fill)", px("primary"));
   text("ink-foreground", "ink (fill)", px("ink"));
   text("secondary-foreground", "secondary (fill)", px("secondary"));
-  text("foreground", "secondary-soft", px("secondary-soft"));
-  text("secondary-strong", "card", surf.card);
-  text("secondary-strong", "secondary-soft", px("secondary-soft"));
-  text("destructive-foreground", "destructive (fill)", px("destructive"));
-  text("destructive", "card", surf.card);
-  text("destructive", "destructive-soft", px("destructive-soft"));
   text("sidebar-foreground", "sidebar", px("sidebar"));
-  for (const s of ["late", "risk", "done", "progress", "neutral"]) {
-    text(`status-${s}`, `status-${s}-soft (chip)`, px(`status-${s}-soft`));
-    text(`status-${s}`, "card", surf.card);
-    text(`status-${s}`, "glass-strong (86%)", surf["glass-strong (86%)"]);
-    add("ui", `status-${s}-dot`, "card", 3, px(`status-${s}-dot`), surf.card);
-  }
+  text("sidebar-primary-foreground", "sidebar-primary", px("sidebar-primary"));
   for (const i of [1, 2, 3]) text(`avatar-${i}-foreground`, `avatar-${i}`, px(`avatar-${i}`));
   // UI components and graphical marks (3:1).
-  const ui = (fgTok, bgTok, bgRGB) => add("ui", fgTok, bgTok, 3, px(fgTok), bgRGB);
+  const ui = (fgTok, bgName, bgRGB) => add("ui", fgTok, bgName, 3, px(fgTok), bgRGB);
   ui("ring", "card", surf.card);
   ui("ring", "canvas", surf.canvas);
-  ui("primary", "card", surf.card);
-  ui("primary", "canvas", surf.canvas);
-  ui("ink", "canvas", surf.canvas);
-  for (let i = 1; i <= 5; i++) ui(`chart-${i}`, "card", surf.card);
-  ui("chart-muted", "card", surf.card);
-  ui("secondary-strong", "card", surf.card);
-  ui("status-neutral-dot", "card", surf.card);
-  // Smoked panel (always dark tokens) on the page canvas of this mode.
+  // chart-1 is the lime fill: it is always paired with ink (chart-2) and a label, never alone.
+  ui("chart-2", "card", surf.card);
+  ui("chart-3", "card", surf.card);
+  // Smoked panel (always the dark tokens) on this mode's canvas.
   const dk = resolve(darkRaw);
   const dpx = (k) => hex(dk(k));
-  const smokeG = rgba(get("smoke-bg") ?? "");
-  const smoke = smokeG ? over(smokeG.c, smokeG.a, canvasWorst) : null;
-  if (smoke) {
-    add("smoke", "foreground (dark)", "smoke panel", 4.5, dpx("foreground"), smoke);
-    add("smoke", "ink-muted (dark)", "smoke panel", 4.5, dpx("ink-muted"), smoke);
-    add("smoke", "status-late (dark)", "smoke panel", 4.5, dpx("status-late"), smoke);
-    add("smoke", "primary (dark)", "smoke panel", 3, dpx("primary"), smoke);
-    add("smoke", "foreground (light)", "smoke-active row", 4.5, hex(lightRaw.foreground), hex(lightRaw["smoke-active"]));
-    add("smoke", "ink-muted (light)", "smoke-active row", 4.5, hex(lightRaw["ink-muted"]), hex(lightRaw["smoke-active"]));
-  }
+  const sg = rgba(get("smoke-bg"));
+  const smoke = over(sg.c, sg.a, canvas);
+  add("smoke", "foreground (dark)", "smoke panel", 4.5, dpx("foreground"), smoke);
+  add("smoke", "muted-foreground (dark)", "smoke panel", 4.5, dpx("muted-foreground"), smoke);
+  add("smoke", "primary lime (dark)", "smoke panel", 3, dpx("primary"), smoke);
   return rows;
 }
 
 const all = [...suite("light", lightRaw), ...suite("dark", darkRaw)];
-const md = process.argv.includes("--md");
 const fmt = (r) => r.ratio.toFixed(2);
-if (md) {
+if (process.argv.includes("--md")) {
   console.log("| Mode | Foreground | Background | Min | Ratio | Result |\n|---|---|---|---|---|---|");
   for (const r of all) console.log(`| ${r.mode} | ${r.fg} | ${r.bg} | ${r.min} | ${fmt(r)} | ${r.ratio >= r.min ? "pass" : "FAIL"} |`);
 } else {

@@ -17,7 +17,7 @@ function CustomersLink({ names, onShow }: { names: string[]; onShow: () => void 
     <button
       type="button"
       onClick={onShow}
-      className="inline-flex h-8 items-center gap-1 self-start rounded-full bg-muted pr-2 pl-3 text-sm outline-none transition-colors hover:bg-accent focus-visible:ring-3 focus-visible:ring-ring/50 nums [&_svg]:size-4"
+      className="inline-flex h-8 items-center gap-1 self-start rounded-full bg-secondary pr-2 pl-3 text-sm outline-none transition-colors hover:bg-accent focus-visible:ring-3 focus-visible:ring-ring/50 nums [&_svg]:size-4"
     >
       {count} {count === 1 ? "customer" : "customers"}
       <ChevronRight aria-hidden />
@@ -91,14 +91,14 @@ export function Summary({ invoices, now, onRemindOverdue, reminding, lk, onShow 
   const pick = (list: Invoice[], label: string, fill: string): Bucket => ({ label, minor: owed(list), names: list.map((i) => i.customerName), fill });
 
   const overdueBuckets = [
-    pick(overdue.filter((i) => age(i) <= 7), "Under a week late", "bg-status-late-dot/40"),
-    pick(overdue.filter((i) => age(i) > 7 && age(i) <= 21), "1–3 weeks late", "bg-status-late-dot/75"),
-    pick(overdue.filter((i) => age(i) > 21), "Over 3 weeks late", "bg-status-late-dot"),
+    pick(overdue.filter((i) => age(i) <= 7), "Under a week late", "bg-foreground/30"),
+    pick(overdue.filter((i) => age(i) > 7 && age(i) <= 21), "1–3 weeks late", "bg-foreground"),
+    pick(overdue.filter((i) => age(i) > 21), "Over 3 weeks late", "dot-accent"),
   ];
   const dueBuckets = [
-    pick(due30.filter((i) => inDays(i) <= 7), "This week", "bg-primary"),
-    pick(due30.filter((i) => inDays(i) > 7 && inDays(i) <= 14), "Next week", "bg-primary/60"),
-    pick(due30.filter((i) => inDays(i) > 14), "Later", "bg-primary/30"),
+    pick(due30.filter((i) => inDays(i) <= 7), "This week", "bg-foreground"),
+    pick(due30.filter((i) => inDays(i) > 7 && inDays(i) <= 14), "Next week", "bg-foreground/55"),
+    pick(due30.filter((i) => inDays(i) > 14), "Later", "bg-foreground/25"),
   ];
 
   // Collected per city: the top city is the one highlighted data point.
@@ -147,7 +147,7 @@ export function Summary({ invoices, now, onRemindOverdue, reminding, lk, onShow 
         >
           <div className="grid gap-2">
             <div role="img" aria-label={`Average ${avgDays ?? 0} days against 14-day terms`} className="relative h-2 rounded-full bg-muted">
-              <span className={cn("absolute inset-y-0 left-0 rounded-full", (avgDays ?? 0) > 14 ? "bg-status-late-dot" : "bg-primary")} style={{ width: `${Math.min(100, ((avgDays ?? 0) / 30) * 100)}%` }} />
+              <span className={cn("absolute inset-y-0 left-0 rounded-full", (avgDays ?? 0) > 14 ? "dot-accent" : "bg-foreground")} style={{ width: `${Math.min(100, ((avgDays ?? 0) / 30) * 100)}%` }} />
               <span aria-hidden className="absolute -inset-y-1 w-0.5 rounded-full bg-foreground/40" style={{ left: `${(14 / 30) * 100}%` }} />
             </div>
             <div className="relative h-4 text-xs text-muted-foreground">
@@ -170,7 +170,7 @@ export function Summary({ invoices, now, onRemindOverdue, reminding, lk, onShow 
               <Money minor={sum(paidRecent)} />
             </span>
           </div>
-          <span className="inline-flex h-7 items-center rounded-full bg-muted px-2.5 text-xs text-muted-foreground nums">{paidRecent.length} paid</span>
+          <span className="inline-flex h-7 items-center rounded-full bg-secondary px-2.5 text-xs text-muted-foreground nums">{paidRecent.length} paid</span>
         </div>
         <div className="grid grid-cols-3 gap-2">
           {byCity.map((c, i) => (
