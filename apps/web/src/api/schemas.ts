@@ -93,3 +93,19 @@ export type QuickJobForm = z.infer<typeof QuickJobForm>;
 
 export type CreateJobInput = Omit<NewJobForm, "date" | "time" | "price"> & { startsAt: string; priceMinor: number; endsAt?: string };
 export type CreateInvoiceInput = { customerName: string; cityId: string; totalMinor: number; termsDays: number; send: boolean };
+
+/**
+ * The public booking form. Same limits as the contract's PublicLeadInput; city and service ids are not
+ * checked as UUIDs here because the demo mock uses readable ids (the API checks them).
+ */
+export const BookingForm = z.object({
+  serviceId: z.string().min(1, "Choose the type of cleaning."),
+  cityId: z.string().min(1, "Choose your city."),
+  name: z.string().trim().min(2, "Enter your name.").max(120, "Keep your name under 120 letters."),
+  phone,
+  email: optionalEmail,
+  message: z.string().trim().max(2000, "Keep it under 2000 letters."),
+  /** Honeypot: people never see it, so anything in it is a robot. */
+  website: z.string().max(200),
+});
+export type BookingForm = z.infer<typeof BookingForm>;

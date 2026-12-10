@@ -48,6 +48,12 @@ export interface Lead {
   firstReplyAt: IsoDateTime | null;
   /** Things that happened to this inquiry, oldest first. Older records may not have any. */
   events?: LeadEvent[];
+  /** Mock only: what the booking form sent and who it belongs to. */
+  message?: string;
+  customerId?: string | null;
+  /** Mock only: when the reply time last ran out, and whether the demo timer watches this inquiry. */
+  breachedAt?: string;
+  watch?: boolean;
 }
 
 export type LeadEventKind = "ASSIGNED" | "REPLIED" | "STATUS" | "NOTE";
@@ -202,3 +208,10 @@ export interface Reference {
 
 /** Mock-only: lets anyone preview each screen state. */
 export type MockScenario = "live" | "empty" | "error" | "slow";
+
+/** What the public booking form needs to know about the business. */
+export interface WidgetConfig {
+  widgetKey: string;
+  cities: City[];
+  services: Service[];
+}

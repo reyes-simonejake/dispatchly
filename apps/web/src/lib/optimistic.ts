@@ -8,8 +8,13 @@ import { toast } from "sonner";
  */
 export async function patchLists<T>(queryClient: QueryClient, key: QueryKey, update: (rows: T[]) => T[]): Promise<() => void> {
   await queryClient.cancelQueries({ queryKey: key });
-  const snapshot = queryClient.getQueriesData<T[]>({ queryKey: key });
-  queryClient.setQueriesData<T[]>({ queryKey: key }, (old) => (Array.isArray(old) ? update(old) : old));
+  const snapshot = queryClient.getQueriesData<unknown>({ queryKey: key });
+  // Plain lists and paged `{ items, total }` lists are both patched; anything else (a single record) is left alone.
+  queryClient.setQueriesData<unknown>({ queryKey: key }, (old: unknown) => {
+    if (Array.isArray(old)) return update(old as T[]);
+    const items = (old as { items?: unknown } | undefined)?.items;
+    return Array.isArray(items) ? { ...(old as object), items: update(items as T[]) } : old;
+  });
   return () => {
     for (const [k, data] of snapshot) queryClient.setQueryData(k, data);
   };
