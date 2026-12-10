@@ -5,6 +5,7 @@ import type { Principal } from "../auth/principal.js";
 import { ProblemException } from "../common/problem-details.js";
 import { AuditService } from "../db/audit.service.js";
 import { DbContextService, type Tx } from "../db/db-context.service.js";
+import { insertLeadMessages } from "../messages/lead-notifications.js";
 import { QUEUE_PORT, type QueuePort } from "../queue/queue.port.js";
 import { type CandidateLog, ROUTING_RULE_VERSION } from "../routing/engine.js";
 import { insertDecision, insertLeadEvent, loadCandidates, lockCityRouting } from "../routing/lead-writes.js";
@@ -88,7 +89,7 @@ export class LeadsService {
         cities: { some: { cityId: lead.cityId } },
         services: { some: { serviceId: lead.serviceId } },
       },
-      select: { id: true, name: true },
+      select: { id: true, name: true, email: true },
     });
     if (!target) throw problem(422, "Unprocessable Content", "assignee_not_eligible", "That person does not cover this city and service.");
 
@@ -113,7 +114,7 @@ export class LeadsService {
     const actorName = actor?.name ?? "a manager";
     const text = `${prevName ? `Moved from ${prevName} to ${target.name}` : `Assigned to ${target.name}`} by ${actorName}. Reason: ${input.reason}`;
 
-    await insertDecision(tx, {
+    const decisionId = await insertDecision(tx, {
       companyId: lead.companyId,
       cityId: lead.cityId,
       leadId: lead.id,
@@ -145,6 +146,15 @@ export class LeadsService {
       before: { assigneeId: lead.assigneeId },
       after: { assigneeId: target.id },
       reason: input.reason,
+    });
+    await insertLeadMessages(tx, {
+      kind: "LEAD_REASSIGNED",
+      lead,
+      recipients: [target],
+      body: `${actorName} moved a lead to you.`,
+      occasion: decisionId,
+      actorId: principal.userId,
+      at: now,
     });
     if (restartClock) {
       await this.queue.scheduleSlaCheck({ companyId: lead.companyId, leadId: lead.id, dueAt: slaDueAt }).catch((err: Error) => {

@@ -279,9 +279,20 @@ describe("SLA breach (job: sla-check)", () => {
     expect(events[2]!.text).toContain("Notified: Mia Manager A");
     expect(queue.slaChecks).toEqual([{ companyId: F.company, leadId: lead.id, dueAt: after.slaDueAt }]);
 
+    const messages = await owner.message.findMany({ where: { leadId: lead.id }, orderBy: { kind: "asc" } });
+    expect(messages.map((m) => [m.kind, m.recipientUserId])).toEqual([
+      ["LEAD_REASSIGNED", out.assigneeId],
+      ["SLA_BREACH_ALERT", F.mgrA],
+    ]);
+    const alert = messages[1]!;
+    expect(alert).toMatchObject({ channel: "IN_APP", status: "SENT", recipientMasked: "mi***@fixture.test", cityId: F.cityA, actorId: null });
+    expect(alert.dedupeKey).toBe(`sla-alert:${lead.id}:${lead.slaDueAt!.getTime()}:${F.mgrA}`);
+    expect(JSON.stringify(messages)).not.toContain("mia.manager.a@");
+
     const again = (await processor.handle("sla-check", { companyId: F.company, leadId: lead.id, dueAtMs: lead.slaDueAt!.getTime() })) as { result: string; reason: string };
     expect(again).toMatchObject({ result: "skipped", reason: "not_due" });
     expect(await owner.leadRoutingDecision.count({ where: { leadId: lead.id } })).toBe(1);
+    expect(await owner.message.count({ where: { leadId: lead.id } })).toBe(2);
   });
 
   it("does nothing when first contact happened, or the lead is closed", async () => {
@@ -319,10 +330,25 @@ describe("SLA breach (job: sla-check)", () => {
     expect(after.slaDueAt!.getTime()).toBeGreaterThan(Date.now());
     const d = await owner.leadRoutingDecision.findFirstOrThrow({ where: { leadId: lead.id } });
     expect(d).toMatchObject({ kind: "ESCALATED", previousAssigneeId: F.staffA1, assigneeId: null });
+    // no manager left in the city, so the admin is alerted
+    const messages = await owner.message.findMany({ where: { leadId: lead.id } });
+    expect(messages.map((m) => [m.kind, m.recipientUserId])).toEqual([["SLA_BREACH_ALERT", F.admin]]);
   });
 });
 
 describe("safety-net sweep (job: sla-sweep)", () => {
+  it("alerts once about an overdue lead nobody can take, however often the sweep runs (dedupe key)", async () => {
+    await resetLeads();
+    await owner.$executeRaw`UPDATE "users" SET "leadCapacity" = 0 WHERE "companyId" = ${F.company}::uuid`;
+    await owner.$executeRaw`DELETE FROM "user_cities" WHERE "userId" = ${F.mgrA}::uuid`;
+    const lead = await owner.lead.create({
+      data: { companyId: F.company, cityId: F.cityA, serviceId: F.svcRegular, name: "Fixture Lead", phone: "0917 960 0009", channel: "DIRECT", createdAt: new Date(Date.now() - 40 * 60_000), slaDueAt: new Date(Date.now() - 25 * 60_000) },
+    });
+    for (let i = 0; i < 3; i++) await processor.handle("sla-sweep", { companyId: F.company });
+    expect(await owner.message.count({ where: { leadId: lead.id, kind: "SLA_BREACH_ALERT" } })).toBe(1);
+    expect(await owner.leadEvent.count({ where: { leadId: lead.id } })).toBeGreaterThan(0);
+  });
+
   it("picks up an overdue lead nobody scheduled and an unrouted one, exactly once", async () => {
     await resetLeads();
     const now = Date.now();

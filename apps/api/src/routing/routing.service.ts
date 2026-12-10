@@ -1,6 +1,7 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { AuditService } from "../db/audit.service.js";
 import { DbContextService, type Tx } from "../db/db-context.service.js";
+import { insertLeadMessages, slaAlertRecipients } from "../messages/lead-notifications.js";
 import { type CandidateRow, insertDecision, insertLeadEvent, loadCandidates, lockCityRouting } from "./lead-writes.js";
 import { type RouteDecision, routeLead, ROUTING_RULE_VERSION } from "./engine.js";
 
@@ -133,6 +134,10 @@ export class RoutingService {
         await insertLeadEvent(tx, { companyId: lead.companyId, cityId: lead.cityId, leadId: lead.id, kind: "STATUS", text: decision.explanation });
         await insertLeadEvent(tx, { companyId: lead.companyId, cityId: lead.cityId, leadId: lead.id, kind: "NOTE", text: this.managerNote(rows, "No one could take this lead. Manager attention needed.") });
       }
+      // Overdue with nobody to take it: tell the managers, once per deadline (the sweep comes back every minute).
+      if (lead.slaDueAt && lead.slaDueAt.getTime() <= now.getTime()) {
+        await this.alertManagers(tx, lead, "A lead has no owner and its response time has passed. Manager attention needed.", now);
+      }
       return { result: "escalated", leadId: lead.id, slaDueAt: lead.slaDueAt };
     }
 
@@ -179,6 +184,7 @@ export class RoutingService {
       await insertDecision(tx, this.row(lead, decision, previousId, elapsedMs));
       await tx.lead.update({ where: { id: lead.id }, data: { slaBreachedAt: now, slaDueAt: nextDue }, select: { id: true } });
       await insertLeadEvent(tx, { companyId: lead.companyId, cityId: lead.cityId, leadId: lead.id, kind: "NOTE", text: this.managerNote(rows, `No one else was available to take over from ${prevName}. Manager attention needed.`) });
+      await this.alertManagers(tx, lead, `${breachText} No one else was available to take over. Manager attention needed.`, now);
       await this.audit.record({ action: "UPDATE", entity: "lead", entityId: lead.id, cityId: lead.cityId, before: { slaDueAt: lead.slaDueAt?.toISOString() ?? null }, after: { slaBreached: true, escalated: true, slaDueAt: nextDue.toISOString() } });
       return { result: "escalated", leadId: lead.id, slaDueAt: nextDue };
     }
@@ -191,6 +197,16 @@ export class RoutingService {
     });
     await insertLeadEvent(tx, { companyId: lead.companyId, cityId: lead.cityId, leadId: lead.id, kind: "ASSIGNED", text: decision.explanation });
     await insertLeadEvent(tx, { companyId: lead.companyId, cityId: lead.cityId, leadId: lead.id, kind: "NOTE", text: this.managerNote(rows, `Reassigned from ${prevName} to ${decision.assigneeName}.`) });
+    await this.alertManagers(tx, lead, `${breachText} Reassigned to ${decision.assigneeName}.`, now);
+    const newOwner = await tx.user.findFirst({ where: { id: decision.assigneeId, companyId: lead.companyId }, select: { id: true, email: true } });
+    await insertLeadMessages(tx, {
+      kind: "LEAD_REASSIGNED",
+      lead,
+      recipients: newOwner ? [newOwner] : [],
+      body: `A lead was moved to you because ${prevName} did not make first contact in time. Please contact them now.`,
+      occasion: lead.slaDueAt!.getTime(),
+      at: now,
+    });
     await this.audit.record({
       action: "UPDATE",
       entity: "lead",
@@ -202,9 +218,15 @@ export class RoutingService {
     return { result: "assigned", leadId: lead.id, assigneeId: decision.assigneeId, slaDueAt: decision.slaDueAt!, kind: decision.kind };
   }
 
+  /** SLA_BREACH_ALERT to the city's managers, once per missed deadline. */
+  private async alertManagers(tx: Tx, lead: LeadState, body: string, now: Date): Promise<void> {
+    const recipients = await slaAlertRecipients(tx, lead.companyId, lead.cityId);
+    await insertLeadMessages(tx, { kind: "SLA_BREACH_ALERT", lead, recipients, body, occasion: lead.slaDueAt!.getTime(), at: now });
+  }
+
   /**
-   * The "notification record": a timeline note naming the city manager(s) who were told. Real SMS or email goes
-   * through the notifications queue in Phase 4; until then this note IS the record that the manager was notified.
+   * The timeline note naming the city manager(s). The record of what was sent is the `messages` table (SLA_BREACH_ALERT);
+   * real SMS or email goes through the notifications queue in Phase 4.
    */
   private managerNote(rows: CandidateRow[], what: string): string {
     const managers = rows.filter((r) => r.role === "CITY_MANAGER").map((r) => r.name);

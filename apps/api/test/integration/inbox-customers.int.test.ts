@@ -95,6 +95,10 @@ describe("POST /leads/:id/reassign", () => {
     const audit = await owner.auditLog.findFirstOrThrow({ where: { entity: "lead", entityId: leadA2, action: "OVERRIDE" } });
     expect(audit.actorId).toBe(F.mgrA);
     expect(audit.reason).toBe("Sol is on leave today");
+    // the new owner gets one in-app message, sent in the manager's name, without the free-text reason
+    const messages = await owner.message.findMany({ where: { leadId: leadA2 } });
+    expect(messages).toMatchObject([{ kind: "LEAD_REASSIGNED", channel: "IN_APP", recipientUserId: F.staffA3, actorId: F.mgrA, recipientMasked: "sk***@fixture.test" }]);
+    expect(messages[0]!.body).not.toContain("leave");
     expect(queue.slaChecks.some((c) => c.leadId === leadA2)).toBe(true);
     expect((await get("mgrA", `/leads/${leadA2}`)).body.sla.state).toBe("ON_TRACK");
   });
