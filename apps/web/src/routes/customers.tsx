@@ -1,14 +1,15 @@
+import type { Customer } from "@dispatchly/shared";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BookUser, Download, Mail, Phone, Plus } from "lucide-react";
 import { type ReactNode, useMemo } from "react";
 import { useForm } from "react-hook-form";
+import { useNavigate } from "react-router";
 import { toast } from "sonner";
 import type { z } from "zod";
-import { api } from "@/api";
+import { crm } from "@/api/crm";
 import { queries } from "@/api/queries";
 import { AddCustomerForm } from "@/api/schemas";
-import type { Customer } from "@/api/types";
 import { PersonAvatar } from "@/components/common/person-avatar";
 import { bulkButtonClass, DateCell, Missing, MoneyCell, NumberCell, RowActions, TextCell, Truncate } from "@/components/data-table/cells";
 import { DataTable } from "@/components/data-table/data-table";
@@ -25,6 +26,7 @@ import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { downloadCsv } from "@/lib/csv";
+import { possibleDuplicates } from "@/lib/duplicates";
 import { CSV_CURRENCY, formatDay, formatMoney, moneyForCsv } from "@/lib/format";
 import { type Lookups, useLookups } from "@/lib/lookups";
 import { useNewParam } from "@/lib/use-new-param";
@@ -33,8 +35,8 @@ import { useNow } from "@/lib/use-now";
 import { RouteGate, ScreenHeader } from "./route-gate";
 
 const DAY = 86_400_000;
-type Seg = "all" | "repeat" | "new" | "lapsed";
-function inSeg(c: Customer, seg: string, now: number) {
+type Seg = "all" | "repeat" | "new" | "lapsed" | "dup";
+function inSeg(c: Customer, seg: string, now: number, dups: ReadonlyMap<string, string[]>) {
   switch (seg as Seg) {
     case "repeat":
       return c.jobsCount >= 2;
@@ -42,13 +44,15 @@ function inSeg(c: Customer, seg: string, now: number) {
       return now - Date.parse(c.createdAt) <= 30 * DAY;
     case "lapsed":
       return c.lastJobAt !== null && now - Date.parse(c.lastJobAt) > 45 * DAY;
+    case "dup":
+      return dups.has(c.id);
     default:
       return true;
   }
 }
 
 const h = columnHelper<Customer>();
-function makeColumns(lk: Lookups, showCity: boolean, open: (c: Customer) => void) {
+function makeColumns(lk: Lookups, showCity: boolean, open: (c: Customer) => void, showMoney: boolean) {
   return [
     h.accessor("name", {
       header: "Customer",
@@ -66,7 +70,7 @@ function makeColumns(lk: Lookups, showCity: boolean, open: (c: Customer) => void
       cell: (c) => (c.row.original.email ? <Truncate className="text-sm">{c.row.original.email}</Truncate> : <Missing label="No email" />),
     }),
     h.accessor("jobsCount", { header: "Jobs", meta: { label: "Jobs", width: "5.5rem", priority: 3, align: "right" }, sortFn: "basic", cell: (c) => <NumberCell value={c.getValue()} /> }),
-    h.accessor("lifetimeValueMinor", { header: "Total spent", meta: { label: "Total spent", width: "9rem", align: "right" }, sortFn: "basic", cell: (c) => <MoneyCell minor={c.getValue()} /> }),
+    h.accessor("lifetimeValueMinor", { header: "Total spent", meta: { label: "Total spent", width: "9rem", align: "right" }, sortFn: "basic", cell: (c) => (showMoney ? <MoneyCell minor={c.getValue()} /> : <Missing label="Hidden" />) }),
     h.accessor((c) => c.lastJobAt ?? "", { id: "lastJobAt", header: "Last job", meta: { label: "Last job", width: "9rem" }, sortFn: "text", cell: (c) => <DateCell iso={c.row.original.lastJobAt} empty="No jobs yet" /> }),
     h.display({
       id: "actions",
@@ -106,10 +110,13 @@ function AddCustomerSheet({ open, onOpenChange }: { open: boolean; onOpenChange:
     defaultValues: { name: "", phone: "", email: "", cityId: persona.cityId ?? "" },
   });
   const { errors } = form.formState;
+  const navigate = useNavigate();
   const create = useMutation({
-    mutationFn: api.customers.create,
-    onSuccess: (c) => {
-      toast.success(`${c.name} added`);
+    mutationFn: crm.customers.create,
+    onSuccess: ({ customer, created, matchedBy }) => {
+      const view = { label: "Open", onClick: () => navigate(`/customers?open=${customer.id}`) };
+      if (created) toast.success(`${customer.name} added`, { action: view });
+      else toast(`${customer.name} is already a customer`, { description: `Same ${matchedBy === "EMAIL" ? "email" : "phone number"}, so no second record was made.`, action: view });
       form.reset();
       onOpenChange(false);
     },
@@ -158,16 +165,18 @@ function AddCustomerSheet({ open, onOpenChange }: { open: boolean; onOpenChange:
 }
 
 function CustomersTable({ customers }: { customers: Customer[] }) {
-  const { cityScope } = useSession();
+  const { cityScope, persona } = useSession();
   const lk = useLookups();
   const now = useNow();
   const url = useTableUrlState({ defaultSort: { id: "lastJobAt", desc: true } });
   const { setOpen } = url;
   const open = useMemo(() => (c: Customer) => setOpen(c.id), [setOpen]);
-  const columns = useMemo(() => makeColumns(lk, cityScope === null, open), [lk, cityScope, open]);
+  const showMoney = persona.role !== "STAFF";
+  const columns = useMemo(() => makeColumns(lk, cityScope === null, open, showMoney), [lk, cityScope, open, showMoney]);
+  const dups = useMemo(() => possibleDuplicates(customers), [customers]);
   const searched = useMemo(() => customers.filter((c) => matches(url.q, c.name, c.phone, c.email, lk.city(c.cityId))), [customers, url.q, lk]);
-  const rows = useMemo(() => searched.filter((c) => inSeg(c, url.segment, now)), [searched, url.segment, now]);
-  const labels: Record<Seg, string> = { all: "All", repeat: "Repeat", new: "New this month", lapsed: "Lapsed" };
+  const rows = useMemo(() => searched.filter((c) => inSeg(c, url.segment, now, dups)), [searched, url.segment, now, dups]);
+  const labels: Record<Seg, string> = { all: "All", repeat: "Repeat", new: "New this month", lapsed: "Lapsed", dup: "Possible duplicates" };
   const current = customers.find((c) => c.id === url.open);
 
   function exportCsv(list: Customer[]) {
@@ -203,7 +212,7 @@ function CustomersTable({ customers }: { customers: Customer[] }) {
             label="Show customers"
             value={url.segment}
             onChange={url.setSegment}
-            segments={(Object.keys(labels) as Seg[]).map((s) => ({ value: s, label: labels[s], count: searched.filter((c) => inSeg(c, s, now)).length }))}
+            segments={(Object.keys(labels) as Seg[]).map((s) => ({ value: s, label: labels[s], count: searched.filter((c) => inSeg(c, s, now, dups)).length }))}
           />
         }
         filters={<SearchInput value={url.q} onChange={url.setQ} placeholder="Search by name, phone or email…" />}
@@ -233,12 +242,23 @@ function CustomersTable({ customers }: { customers: Customer[] }) {
             </div>
             <div className="flex items-center justify-between text-sm">
               <span className="text-muted-foreground">Total spent</span>
-              <span className="nums">{formatMoney(c.lifetimeValueMinor)}</span>
+              <span className="nums">{showMoney ? formatMoney(c.lifetimeValueMinor) : "Hidden"}</span>
             </div>
           </div>
         )}
       />
-      <CustomerProfile customer={current} lk={lk} list={rows} onOpen={(id) => url.setOpen(id)} onClose={() => url.setOpen(null)} />
+      {url.open ? (
+        <CustomerProfile
+          customerId={url.open}
+          row={current}
+          lk={lk}
+          list={rows}
+          all={customers}
+          duplicates={dups.get(url.open) ?? []}
+          onOpen={(id) => url.setOpen(id)}
+          onClose={() => url.setOpen(null)}
+        />
+      ) : null}
     </>
   );
 }
@@ -280,7 +300,7 @@ function CustomersScreen() {
     <QueryView
       query={query}
       what="your customers"
-      isEmpty={(d) => d.length === 0}
+      isEmpty={(d) => d.items.length === 0}
       loading={withHeader(<TableSkeleton label="Loading customers" />)}
       wrap={withHeader}
       empty={withHeader(
@@ -293,7 +313,12 @@ function CustomersScreen() {
         />,
       )}
     >
-      {(rows) => <CustomersTable customers={rows} />}
+      {({ items, total }) => (
+        <>
+          <CustomersTable customers={items} />
+          {total > items.length ? <p className="px-1 text-xs text-muted-foreground">Showing {items.length} of {total} customers.</p> : null}
+        </>
+      )}
     </QueryView>
   );
 }

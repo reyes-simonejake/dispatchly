@@ -1,7 +1,9 @@
 import type { ReactNode } from "react";
 import { PageHeader } from "@/components/page-header";
-import { PermissionDenied } from "@/components/states/states";
-import { canAccess, labelFor, navItem, type RouteId } from "@/lib/nav";
+import { Link } from "react-router";
+import { EmptyState, PermissionDenied } from "@/components/states/states";
+import { Button } from "@/components/ui/button";
+import { canAccess, homePath, isConnected, labelFor, navItem, type RouteId } from "@/lib/nav";
 import { useSession } from "@/lib/session";
 
 /**
@@ -10,8 +12,25 @@ import { useSession } from "@/lib/session";
  */
 export function RouteGate({ routeId, children }: { routeId: RouteId; children: ReactNode }) {
   const { persona } = useSession();
-  if (canAccess(persona.role, routeId)) return children;
   const item = navItem(routeId);
+  if (!isConnected(routeId)) {
+    return (
+      <>
+        <PageHeader title={labelFor(item, "ADMIN")} />
+        <EmptyState
+          icon={item.icon}
+          title="Not connected yet"
+          description="This screen works in the demo. With your live account, only inquiries and customers are connected so far."
+          action={
+            <Button asChild>
+              <Link to={homePath(persona.role)}>Go to inquiries</Link>
+            </Button>
+          }
+        />
+      </>
+    );
+  }
+  if (canAccess(persona.role, routeId)) return children;
   return (
     <>
       <PageHeader title={labelFor(item, "ADMIN")} />

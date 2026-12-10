@@ -117,7 +117,7 @@ function NoValue() {
 function OpenLeadsCard({ summary, lk }: { summary: DashboardSummary; lk: Lookups }) {
   const scope = useScope();
   const now = useNow();
-  const leads = useQuery(queries.leads(scope));
+  const leads = useQuery(queries.demoLeads(scope));
   const open = (leads.data ?? []).filter((l: Lead) => l.status === "NEW" || l.status === "ASSIGNED");
   const late = summary.leadsBreachingSla;
   const cities = lk.cities

@@ -14,6 +14,7 @@ import type {
   Persona,
   Reference,
   StaffMember,
+  WidgetConfig,
 } from "./types";
 
 /** Passed through from TanStack Query so abandoned requests are cancelled. */
@@ -36,8 +37,10 @@ const post = (body: unknown): RequestInit => ({ method: "POST", body: JSON.strin
  */
 export const api = {
   demo: {
+    widget: ({ signal }: Opts = {}) => request<WidgetConfig>("/api/demo/widget", { signal }),
     personas: ({ signal }: Opts = {}) => request<Persona[]>("/api/demo/personas", { signal }),
     reset: () => request<void>("/api/demo/reset", { method: "POST" }),
+    expireReplyTime: (leadId: string) => request<void>(`/api/demo/leads/${encodeURIComponent(leadId)}/expire`, { method: "POST" }),
   },
   reference: ({ signal }: Opts = {}) => request<Reference>("/api/reference", { signal }),
   dashboard: {

@@ -141,10 +141,12 @@ export function Rail({ onOpenPalette, onShortcuts, onTour }: { onOpenPalette: ()
                 Keyboard shortcuts
                 <DropdownMenuShortcut>?</DropdownMenuShortcut>
               </DropdownMenuItem>
+              {__USE_MOCKS__ ? (
               <DropdownMenuItem onSelect={onTour}>
                 <Compass aria-hidden />
                 Show me around
               </DropdownMenuItem>
+              ) : null}
             </DropdownMenuContent>
           </DropdownMenu>
         </li>

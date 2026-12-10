@@ -1,11 +1,12 @@
 import { JobStatus, LeadStatus } from "@dispatchly/shared";
 import { delay, http, HttpResponse } from "msw";
 import { z } from "zod";
-import { PERSONA_HEADER, SCENARIO_HEADER } from "@/api/demo-headers";
 import { AddCustomerForm, AddLeadForm, AddStaffForm, CompanySettingsInput } from "@/api/schemas";
-import type { AppNotification, DashboardRange, DashboardSummary, Job, Lead, LeadEvent, MockScenario, Persona } from "@/api/types";
-import { advanceLive } from "./live";
+import type { AppNotification, DashboardRange, DashboardSummary, Job, Lead, LeadEvent, MockScenario } from "@/api/types";
+import { contractHandlers } from "./contract";
 import { getDb, resetDb, save } from "./db";
+import { type Ctx, guarded, inScope, MANAGERS, problem } from "./guard";
+import { recordManual } from "./routing";
 
 /**
  * Mock API. It enforces role and city scoping itself, the same way the real API
@@ -13,38 +14,6 @@ import { getDb, resetDb, save } from "./db";
  * `?cityId=` param narrows an admin's view; it can never widen a manager's scope.
  */
 
-type Ctx = { persona: Persona; scenario: MockScenario; cityId: string | null };
-type Params = Record<string, string | readonly string[] | undefined>;
-type Guarded = (ctx: Ctx, request: Request, params: Params) => Response | Promise<Response>;
-
-const problem = (status: number, title: string) => HttpResponse.json({ status, title }, { status });
-
-function scenarioOf(request: Request): MockScenario {
-  const value = request.headers.get(SCENARIO_HEADER);
-  return value === "empty" || value === "error" || value === "slow" ? value : "live";
-}
-
-/** Wraps a handler with persona lookup, latency, the error scenario and city scope. */
-function guarded(allowed: Persona["role"][] | "any", handler: Guarded) {
-  return async ({ request, params }: { request: Request; params: Params }) => {
-    const scenario = scenarioOf(request);
-    await delay(scenario === "slow" ? 2500 : 220 + Math.round(Math.random() * 180));
-    const persona = getDb().personas.find((p) => p.id === request.headers.get(PERSONA_HEADER));
-    if (!persona) return problem(401, "Please choose who you are to continue.");
-    if (allowed !== "any" && !allowed.includes(persona.role)) {
-      return problem(403, "You don’t have permission to see this.");
-    }
-    if (scenario === "error") return problem(500, "Something went wrong on our side.");
-    if (scenario === "live" && advanceLive(getDb())) save();
-    const requested = new URL(request.url).searchParams.get("cityId");
-    // Managers are pinned to their city whatever they ask for.
-    const cityId = persona.cityId ?? (requested && getDb().cities.some((c) => c.id === requested) ? requested : null);
-    return handler({ persona, scenario, cityId }, request, params);
-  };
-}
-
-const inScope = (ctx: Ctx, cityId: string) => ctx.cityId === null || ctx.cityId === cityId;
-const MANAGERS: Persona["role"][] = ["ADMIN", "CITY_MANAGER"];
 const DAY = 24 * 3600_000;
 
 function visibleJobs(ctx: Ctx): Job[] {
@@ -169,6 +138,10 @@ function buildNotifications(ctx: Ctx): AppNotification[] {
   for (const j of db.jobs.filter((j) => j.status === "DONE" && inScope(ctx, j.cityId) && Date.parse(j.endsAt) > now - DAY && Date.parse(j.endsAt) < now)) {
     items.push({ id: `done-${j.id}`, kind: "JOB_DONE", title: `Job done for ${j.customerName}`, body: `${j.reference} is finished. You can send the bill now.`, at: j.endsAt, href: `/jobs?open=${j.id}`, read: false });
   }
+  for (const l of db.leads.filter((l) => l.breachedAt && isOpenLead(l) && inScope(ctx, l.cityId))) {
+    const who = db.staff.find((p) => p.id === l.assigneeId)?.name ?? "a manager";
+    items.push({ id: `moved-${l.id}`, kind: "SLA_BREACH", title: `${l.customerName} was passed to ${who}`, body: "The first person did not make contact in time.", at: l.breachedAt as string, href: `/leads?open=${l.id}`, read: false });
+  }
   return items
     .map((n) => ({ ...n, read: db.readNotifications.includes(n.id) }))
     .sort((a, b) => b.at.localeCompare(a.at))
@@ -207,6 +180,8 @@ function list<T>(scenario: MockScenario, rows: T[]) {
 }
 
 export const handlers = [
+  ...contractHandlers,
+
   // Personas are public in the demo: the role switcher needs them before "login".
   http.get("/api/demo/personas", async () => {
     await delay(150);
@@ -305,12 +280,14 @@ export const handlers = [
       const parsed = AssignLeads.safeParse(await request.json());
       if (!parsed.success) return problem(400, "Pick at least one customer and who will look after them.");
       const targets = getDb().leads.filter((l) => parsed.data.ids.includes(l.id) && inScope(ctx, l.cityId));
-      const who = parsed.data.assigneeId ? (getDb().staff.find((p) => p.id === parsed.data.assigneeId)?.name ?? "someone") : null;
       for (const lead of targets) {
         if (lead.assigneeId === parsed.data.assigneeId) continue;
-        lead.assigneeId = parsed.data.assigneeId;
-        if (lead.status === "NEW" && parsed.data.assigneeId) lead.status = "ASSIGNED";
-        logLead(lead, "ASSIGNED", who ? `Handed to ${who}` : "Nobody is looking after this now", ctx.persona.name);
+        // Hand-overs go in the routing log too, so "why this person" stays true.
+        if (parsed.data.assigneeId) recordManual(getDb(), lead, parsed.data.assigneeId, "Handed over from the inbox list", ctx.persona.name);
+        else {
+          lead.assigneeId = null;
+          logLead(lead, "ASSIGNED", "Nobody is looking after this now", ctx.persona.name);
+        }
       }
       save();
       return HttpResponse.json({ updated: targets.length });

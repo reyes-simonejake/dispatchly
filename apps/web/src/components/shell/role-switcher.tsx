@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, FlaskConical, Monitor, Moon, RotateCcw, Sun } from "lucide-react";
+import { ChevronDown, FlaskConical, LogOut, Monitor, Moon, RotateCcw, Sun } from "lucide-react";
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
 import { api } from "@/api";
@@ -29,7 +29,7 @@ const THEME_ICON = { light: Sun, dark: Moon, system: Monitor } as const;
  * another role, mock scenario, reset) and the theme.
  */
 export function UserMenu() {
-  const { persona, personas, setPersonaId, scenario, setScenario } = useSession();
+  const { persona, personas, setPersonaId, scenario, setScenario, signOut } = useSession();
   const { theme, setTheme } = useTheme();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -74,6 +74,8 @@ export function UserMenu() {
           </span>
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
+        {__USE_MOCKS__ ? (
+          <>
         <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">See the app as</DropdownMenuLabel>
         <DropdownMenuRadioGroup value={persona.id} onValueChange={switchTo}>
           {personas.map((p) => (
@@ -86,6 +88,8 @@ export function UserMenu() {
           ))}
         </DropdownMenuRadioGroup>
         <DropdownMenuSeparator />
+          </>
+        ) : null}
         <DropdownMenuSub>
           <DropdownMenuSubTrigger>
             {(() => {
@@ -102,6 +106,8 @@ export function UserMenu() {
             </DropdownMenuRadioGroup>
           </DropdownMenuSubContent>
         </DropdownMenuSub>
+        {__USE_MOCKS__ ? (
+          <>
         <DropdownMenuSub>
           <DropdownMenuSubTrigger>
             <FlaskConical aria-hidden />
@@ -124,6 +130,16 @@ export function UserMenu() {
           <RotateCcw aria-hidden />
           Start practice data over
         </DropdownMenuItem>
+          </>
+        ) : (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={signOut}>
+              <LogOut aria-hidden />
+              Sign out
+            </DropdownMenuItem>
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );

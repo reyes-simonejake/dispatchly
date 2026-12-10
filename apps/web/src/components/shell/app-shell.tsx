@@ -104,7 +104,7 @@ export function AppShell() {
   useShortcutsKey(useCallback(() => setShortcutsOpen(true), []));
   // First visit on a desktop: a short tour, once. Skipping counts as seen.
   useEffect(() => {
-    if (isCrew || !shouldAutoStartTour() || window.matchMedia("(max-width: 767px)").matches) return;
+    if (!__USE_MOCKS__ || isCrew || !shouldAutoStartTour() || window.matchMedia("(max-width: 767px)").matches) return;
     const t = window.setTimeout(() => setTourOpen(true), 1200);
     return () => window.clearTimeout(t);
   }, [isCrew]);
@@ -145,7 +145,7 @@ export function AppShell() {
           >
             <Search aria-hidden />
           </button>
-          <div data-tour="updates" className="flex">
+          <div data-tour="updates" className="flex empty:hidden">
             <Notifications />
           </div>
           <UserMenu />

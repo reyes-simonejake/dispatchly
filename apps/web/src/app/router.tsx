@@ -1,8 +1,8 @@
 import type { ComponentType } from "react";
 import { createBrowserRouter } from "react-router";
-import { AppShell } from "@/components/shell/app-shell";
 import type { RouteId } from "@/lib/nav";
 import { AppError, HomeRedirect, ScreenError } from "./route-elements";
+import { SignedInApp } from "./session-gate";
 
 /** Route metadata: which nav item a route belongs to. */
 const handle = (routeId: RouteId) => ({ routeId });
@@ -11,8 +11,10 @@ const handle = (routeId: RouteId) => ({ routeId });
 const screen = (load: () => Promise<{ default: ComponentType }>) => async () => ({ Component: (await load()).default });
 
 export const router = createBrowserRouter([
+  // The public booking form: no sign-in, no app shell.
+  { path: "book", lazy: screen(() => import("@/routes/book")), errorElement: <AppError /> },
   {
-    element: <AppShell />,
+    element: <SignedInApp />,
     errorElement: <AppError />,
     children: [
       {
