@@ -47,8 +47,9 @@ export class CustomersController {
   @AuditExempt() // the service audits creation itself; a match changes nothing and writes nothing
   @Post()
   @ApiCreatedResponse({ description: "Created, or matched an existing customer (200).", schema: zodToOpenApi(FindOrCreateCustomerResult) })
-  @ApiResponse({ status: 403, ...problemResponse("Wrong city, or the contact belongs to a customer outside your cities.") })
+  @ApiResponse({ status: 403, ...problemResponse("`city_forbidden` (wrong city) or `customer_not_added` (ask an administrator).") })
   @ApiResponse({ status: 422, ...problemResponse("`invalid_phone`, `invalid_email` or `invalid_name`.") })
+  @ApiResponse({ status: 429, ...problemResponse("Too many creates were refused this hour. See Retry-After.") })
   async create(@Body({ schema: CreateCustomerInput }) body: CreateCustomerInput, @Res({ passthrough: true }) res: Response) {
     const result = await this.customers.findOrCreate(body);
     res.status(result.created ? 201 : 200);
