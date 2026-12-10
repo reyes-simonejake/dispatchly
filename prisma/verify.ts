@@ -1193,6 +1193,333 @@ async function main() {
     });
   });
 
+  // ════════════════════════════════════════════════════════════════════════════════════════════════════════
+  // Phase 2 follow-ups: SYSTEM company list, sent-messages log, TOTP replay guard.
+  // ════════════════════════════════════════════════════════════════════════════════════════════════════════
+  const OTHER_CO = "00000000-0000-4000-8000-0000000000cc";
+  const M = (n: number) => `00000000-0000-4000-8000-00000000f${String(n).padStart(3, "0")}`;
+
+  console.log("\nFollow-up: app_system_company_ids()");
+  await check("SYSTEM lists every company id (with or without a company in the session); nothing else is returned", async () => {
+    await rolledBack(async (tx) => {
+      await exec(tx, `INSERT INTO companies (id, name, slug, "updatedAt") VALUES ('${OTHER_CO}', 'Other Co', 'other-co-sys', now())`);
+      for (const ctx of [{}, { companyId: co.id }]) {
+        await exec(tx, "RESET ROLE");
+        await as(tx, "SYSTEM", ctx);
+        const rows = await q<Record<string, string>>(tx, `SELECT * FROM app_system_company_ids()`);
+        const ids = rows.map((r) => Object.values(r)[0]!);
+        assert(rows.length === 2 && Object.keys(rows[0]!).length === 1, `expected 2 rows with one column, got ${js(rows)}`);
+        assert(ids.includes(co.id) && ids.includes(OTHER_CO), `ids: ${ids}`);
+      }
+      const [f] = await q<{ prorettype: string; proretset: boolean; prosecdef: boolean; cfg: string }>(
+        tx, `SELECT prorettype::regtype::text prorettype, proretset, prosecdef, proconfig::text cfg FROM pg_proc WHERE proname = 'app_system_company_ids'`);
+      assert(f!.prorettype === "uuid" && f!.proretset && f!.prosecdef && /search_path=public, pg_temp/.test(f!.cfg), js(f));
+    });
+  });
+  await check("ADMIN, CITY_MANAGER, STAFF, SUBCONTRACTOR and a caller with no session cannot enumerate companies (42501), even when other companies exist", async () => {
+    await rolledBack(async (tx) => {
+      await exec(tx, `INSERT INTO companies (id, name, slug, "updatedAt") VALUES ('${OTHER_CO}', 'Other Co', 'other-co-sys', now())`);
+      for (const [role, ctx] of rolesCtx.filter(([r]) => r !== "SYSTEM")) {
+        await exec(tx, "RESET ROLE");
+        await as(tx, role, ctx);
+        await expectFail(tx, `${role} lists companies`, `SELECT * FROM app_system_company_ids()`, "only the SYSTEM role");
+        await expectFail(tx, `${role} lists companies (count)`, `SELECT count(*) FROM app_system_company_ids()`, "only the SYSTEM role");
+        const seen = await q<{ id: string }>(tx, `SELECT id FROM companies`);
+        assert(seen.length === 1 && seen[0]!.id === co.id, `${role} sees ${seen.length} companies through the table`);
+      }
+      await noSession(tx);
+      await expectFail(tx, "no session", `SELECT * FROM app_system_company_ids()`, "only the SYSTEM role");
+      await as(tx, "system", { companyId: co.id }); // role names are exact: lower case is not SYSTEM
+      await expectFail(tx, "role 'system' in lower case", `SELECT * FROM app_system_company_ids()`, "only the SYSTEM role");
+    });
+  });
+
+  console.log("\nFollow-up: messages (sent-messages log)");
+  // Before the messages migration this query fails; fall back to plain fixtures so each messages check reports its own failure.
+  type Mc = { cityId: string; leadId: string; customerId: string; userId: string };
+  const [mcFound] = await prisma.$queryRawUnsafe<Mc[]>(
+    `SELECT m."cityId", m."leadId", m."recipientCustomerId" "customerId",
+            (SELECT x."recipientUserId" FROM messages x WHERE x."cityId" = m."cityId" AND x."recipientUserId" IS NOT NULL ORDER BY x.id LIMIT 1) "userId"
+       FROM messages m WHERE m."recipientCustomerId" IS NOT NULL AND m."leadId" IS NOT NULL ORDER BY m.id LIMIT 1`).catch(() => [] as Mc[]);
+  const mc: Mc = mcFound ?? { cityId: cityA.id, leadId: leadA!.id, customerId: custA!.id, userId: mgrA };
+  const mCity = mc.cityId;
+  const mOther = cities.find((c) => c.id !== mCity)!.id;
+  const mgrIn = async (cityId: string) => userIn("CITY_MANAGER", cityId);
+  const insMsg = (tx: Tx, id: string, cols: Record<string, string | number | null>) => {
+    const row = { id, companyId: co.id, cityId: mCity, kind: "MANUAL", channel: "IN_APP", status: "SENT", template: "test.message", body: "Hello", recipientUserId: mgrA, sentAt: "2026-06-01T01:00:00Z", ...cols };
+    const keys = Object.keys(row);
+    const cast: Record<string, string> = { id: "uuid", companyId: "uuid", cityId: "uuid", kind: '"MessageKind"', channel: '"MessageChannel"', status: '"MessageStatus"', recipientUserId: "uuid", recipientCustomerId: "uuid", leadId: "uuid", jobId: "uuid", invoiceId: "uuid", actorId: "uuid", sentAt: "timestamptz" };
+    return q(tx, `INSERT INTO messages (${keys.map((k) => `"${k}"`).join(", ")}) VALUES (${keys.map((k, i) => `$${i + 1}${cast[k] ? `::${cast[k]}` : ""}`).join(", ")})`, ...Object.values(row));
+  };
+  const mgrM = await mgrIn(mCity);
+  const ctxM = { companyId: co.id, userId: mgrM, cityIds: [mCity] };
+  const mgrMOther = await mgrIn(mOther);
+
+  await check("messages table: tenant table with RLS on, enums for kind, channel and status, UTC timestamps, app role has SELECT and INSERT only", async () => {
+    const [t] = await prisma.$queryRawUnsafe<{ rls: boolean; sel: boolean; ins: boolean; upd: boolean; del: boolean; trunc: boolean }[]>(
+      `SELECT c.relrowsecurity rls, has_table_privilege('dispatchly_app','messages','SELECT') sel, has_table_privilege('dispatchly_app','messages','INSERT') ins,
+              has_table_privilege('dispatchly_app','messages','UPDATE') upd, has_table_privilege('dispatchly_app','messages','DELETE') del, has_table_privilege('dispatchly_app','messages','TRUNCATE') trunc
+         FROM pg_class c WHERE c.relname = 'messages'`);
+    assert(t && t.rls && t.sel && t.ins && !t.upd && !t.del && !t.trunc, js(t));
+    const cols = await prisma.$queryRawUnsafe<{ column_name: string; data_type: string; udt_name: string }[]>(
+      `SELECT column_name, data_type, udt_name FROM information_schema.columns WHERE table_name = 'messages'`);
+    const by = Object.fromEntries(cols.map((c) => [c.column_name, c]));
+    assert(by.kind!.udt_name === "MessageKind" && by.channel!.udt_name === "MessageChannel" && by.status!.udt_name === "MessageStatus", "status columns must be enums");
+    assert(by.createdAt!.data_type === "timestamp with time zone" && by.sentAt!.data_type === "timestamp with time zone", "timestamps must be timestamptz");
+    assert(!cols.some((c) => /pass|secret|token|address|email|phone/i.test(c.column_name)), `suspicious column: ${cols.map((c) => c.column_name)}`);
+  });
+  await check("messages: a manager reads only their city; STAFF and SUBCONTRACTOR only messages addressed to themself; ADMIN and SYSTEM all; another company none", async () => {
+    const [{ n: total }] = await prisma.$queryRawUnsafe<{ n: bigint }[]>(`SELECT count(*) n FROM messages`) as [{ n: bigint }];
+    assert(Number(total) >= 8, `seed has ${total} messages`);
+    await rolledBack(async (tx) => {
+      await as(tx, "ADMIN", ctxAdmin);
+      assert(Number((await q<{ n: bigint }>(tx, `SELECT count(*) n FROM messages`))[0]!.n) === Number(total), "ADMIN should read all");
+      await exec(tx, "RESET ROLE");
+      await as(tx, "SYSTEM", { companyId: co.id });
+      assert(Number((await q<{ n: bigint }>(tx, `SELECT count(*) n FROM messages`))[0]!.n) === Number(total), "SYSTEM should read all");
+      await exec(tx, "RESET ROLE");
+      await as(tx, "CITY_MANAGER", ctxM);
+      const mine = await q<{ cityId: string; recipientCustomerId: string | null }>(tx, `SELECT "cityId", "recipientCustomerId" FROM messages`);
+      assert(mine.length > 0 && mine.every((r) => r.cityId === mCity), "manager sees another city");
+      assert(mine.some((r) => r.recipientCustomerId), "manager should see customer messages of their city");
+      await exec(tx, "RESET ROLE");
+      await as(tx, "CITY_MANAGER", { companyId: co.id, userId: mgrMOther, cityIds: [mOther] });
+      const theirs = await q<{ cityId: string }>(tx, `SELECT "cityId" FROM messages`);
+      assert(theirs.every((r) => r.cityId === mOther), "the other city's manager sees this city's messages");
+      // STAFF recipient: exactly their own rows, no customer messages
+      await exec(tx, "RESET ROLE");
+      const sr = (await q<{ id: string; cityId: string }>(tx, `SELECT DISTINCT u.id, uc."cityId" FROM messages m JOIN users u ON u.id = m."recipientUserId" JOIN user_cities uc ON uc."userId" = u.id WHERE u.role = 'STAFF' ORDER BY u.id LIMIT 1`))[0];
+      assert(sr, "the seed should address at least one message to a STAFF user");
+      await as(tx, "STAFF", { companyId: co.id, userId: sr.id, cityIds: [sr.cityId] });
+      const own = await q<{ recipientUserId: string | null; recipientCustomerId: string | null }>(tx, `SELECT "recipientUserId", "recipientCustomerId" FROM messages`);
+      assert(own.length > 0 && own.every((r) => r.recipientUserId === sr.id && !r.recipientCustomerId), "STAFF sees something that is not addressed to them");
+      await exec(tx, "RESET ROLE");
+      await as(tx, "STAFF", ctxStaff);
+      assert((await q(tx, `SELECT 1 FROM messages WHERE "recipientUserId" IS DISTINCT FROM '${fx.staffId}'::uuid`)).length === 0, "an unrelated STAFF user sees others' messages");
+      await exec(tx, "RESET ROLE");
+      await as(tx, "SUBCONTRACTOR", ctxCrew);
+      assert((await q(tx, `SELECT 1 FROM messages`)).length === 0, "SUBCONTRACTOR reads messages not addressed to them");
+      await exec(tx, "RESET ROLE");
+      await as(tx, "ADMIN", { companyId: OTHER_CO, userId: adminId });
+      assert((await q(tx, `SELECT 1 FROM messages`)).length === 0, "another company reads messages");
+    });
+  });
+  await check("messages: who may write, as whom, and where (RLS WITH CHECK)", async () => {
+    await rolledBack(async (tx) => {
+      await as(tx, "SYSTEM", { companyId: co.id });
+      await insMsg(tx, M(1), { recipientUserId: null, recipientCustomerId: mc.customerId, leadId: mc.leadId, kind: "FIRST_RESPONSE", channel: "SMS" });                  // system, NULL actor
+      await exec(tx, "SAVEPOINT s1");
+      let err = "";
+      try { await insMsg(tx, M(2), { actorId: mgrM }); } catch (e) { err = String(e); }
+      await exec(tx, "ROLLBACK TO SAVEPOINT s1");
+      assert(err.includes("row-level security"), `SYSTEM with an actor should be refused: ${err.slice(0, 120)}`);
+      await exec(tx, "RESET ROLE");
+      await as(tx, "CITY_MANAGER", ctxM);
+      await insMsg(tx, M(3), { actorId: mgrM });                                                                                                     // manager as self, own city
+      for (const [label, cols, fragment] of [
+        ["manager forges another actor", { actorId: adminId }, "row-level security"],
+        ["manager writes with no actor", {}, "row-level security"],
+        ["manager writes into another city", { cityId: mOther, actorId: mgrM }, "row-level security"],
+        ["manager writes into another company", { companyId: OTHER_CO, actorId: mgrM }, "row-level security"],
+      ] as [string, Record<string, string | null>, string][]) {
+        await exec(tx, "SAVEPOINT s2");
+        let e2 = "";
+        try { await insMsg(tx, M(4), cols); } catch (e) { e2 = String(e); }
+        await exec(tx, "ROLLBACK TO SAVEPOINT s2");
+        assert(e2.includes(fragment), `${label}: expected ${fragment}, got ${e2.slice(0, 140)}`);
+      }
+      await exec(tx, "RESET ROLE");
+      await as(tx, "STAFF", ctxStaff);
+      await exec(tx, "SAVEPOINT s3");
+      let e3 = "";
+      try { await insMsg(tx, M(5), { cityId: fx.cityId, actorId: fx.staffId, recipientUserId: fx.staffId }); } catch (e) { e3 = String(e); }
+      await exec(tx, "ROLLBACK TO SAVEPOINT s3");
+      assert(e3 === "", `STAFF writing as themself in their own city should work: ${e3.slice(0, 140)}`);
+      await exec(tx, "RESET ROLE");
+      await as(tx, "SUBCONTRACTOR", ctxCrew);
+      await exec(tx, "SAVEPOINT s4");
+      let e4 = "";
+      try { await insMsg(tx, M(6), { cityId: fx.cityId, actorId: fx.crewId }); } catch (e) { e4 = String(e); }
+      await exec(tx, "ROLLBACK TO SAVEPOINT s4");
+      assert(e4.includes("row-level security"), `SUBCONTRACTOR insert should be refused: ${e4.slice(0, 140)}`);
+    });
+  });
+  await check("messages: tenant and city scoped links (recipient user, customer, lead, job, invoice) cannot cross a company or city", async () => {
+    await rolledBack(async (tx) => {
+      await exec(tx, `INSERT INTO companies (id, name, slug, "updatedAt") VALUES ('${OTHER_CO}', 'Other Co', 'other-co-msg', now())`);
+      await exec(tx, `INSERT INTO users (id, "companyId", email, name, "passwordHash", role, "updatedAt") VALUES ('${M(900)}', '${OTHER_CO}', 'x@other.test', 'X', 'h', 'STAFF', now())`);
+      await as(tx, "SYSTEM", { companyId: co.id });
+      const [otherLead] = await q<{ id: string }>(tx, `SELECT id FROM leads WHERE "cityId" = '${mOther}'::uuid LIMIT 1`);
+      const [otherCust] = await q<{ id: string }>(tx, `SELECT id FROM customers WHERE "cityId" = '${mOther}'::uuid LIMIT 1`);
+      const [job] = await q<{ id: string; cityId: string }>(tx, `SELECT id, "cityId" FROM jobs WHERE "cityId" <> '${mCity}'::uuid LIMIT 1`);
+      await expectFail(tx, "lead of another city", `INSERT INTO messages (id, "companyId", "cityId", kind, channel, status, template, body, "recipientUserId", "leadId", "sentAt") VALUES ('${M(10)}', '${co.id}', '${mCity}', 'MANUAL', 'IN_APP', 'SENT', 't', 'b', '${mgrM}', '${otherLead!.id}', now())`, "foreign key");
+      await expectFail(tx, "customer of another city", `INSERT INTO messages (id, "companyId", "cityId", kind, channel, status, template, body, "recipientCustomerId", "sentAt") VALUES ('${M(11)}', '${co.id}', '${mCity}', 'MANUAL', 'IN_APP', 'SENT', 't', 'b', '${otherCust!.id}', now())`, "foreign key");
+      await expectFail(tx, "job of another city", `INSERT INTO messages (id, "companyId", "cityId", kind, channel, status, template, body, "recipientUserId", "jobId", "sentAt") VALUES ('${M(12)}', '${co.id}', '${mCity}', 'MANUAL', 'IN_APP', 'SENT', 't', 'b', '${mgrM}', '${job!.id}', now())`, "foreign key");
+      await expectFail(tx, "invoice of another city", `INSERT INTO messages (id, "companyId", "cityId", kind, channel, status, template, body, "recipientUserId", "invoiceId", "sentAt") VALUES ('${M(13)}', '${co.id}', '${mCity}', 'MANUAL', 'IN_APP', 'SENT', 't', 'b', '${mgrM}', (SELECT id FROM invoices WHERE "cityId" <> '${mCity}'::uuid LIMIT 1), now())`, "foreign key");
+      await expectFail(tx, "recipient user of another company", `INSERT INTO messages (id, "companyId", "cityId", kind, channel, status, template, body, "recipientUserId", "sentAt") VALUES ('${M(14)}', '${co.id}', '${mCity}', 'MANUAL', 'IN_APP', 'SENT', 't', 'b', '${M(900)}', now())`, "foreign key");
+    });
+  });
+  await check("messages: CHECKs refuse two or no recipient, a subject on SMS, no subject on EMAIL, FAILED without reason, SENT without sentAt, secret-looking text, bad template", async () => {
+    await rolledBack(async (tx) => {
+      await exec(tx, "RESET ROLE");
+      const bad: [string, Record<string, string | number | null>, string][] = [
+        ["two recipients", { recipientCustomerId: mc.customerId }, "messages_one_recipient"],
+        ["no recipient", { recipientUserId: null }, "messages_one_recipient"],
+        ["subject on SMS", { channel: "SMS", subject: "hi" }, "messages_subject_by_channel"],
+        ["EMAIL without subject", { channel: "EMAIL" }, "messages_subject_by_channel"],
+        ["FAILED without reason", { status: "FAILED", sentAt: null }, "messages_failure_reason"],
+        ["reason on a SENT row", { failureReason: "x" }, "messages_failure_reason"],
+        ["SENT without sentAt", { sentAt: null }, "messages_sent_at"],
+        ["FAILED with sentAt", { status: "FAILED", failureReason: "x" }, "messages_sent_at"],
+        ["password in body", { body: "Your password: hunter2" }, "messages_no_secret_shape"],
+        ["token in body", { body: "Open https://x.test/pay?token=abc123" }, "messages_no_secret_shape"],
+        ["secret in subject", { channel: "EMAIL", subject: "api key = 123" }, "messages_no_secret_shape"],
+        ["bad template", { template: "Has Spaces" }, "messages_template_shape"],
+        ["empty body", { body: "" }, "messages_body_len"],
+        ["attempt 0", { attempt: 0 }, "messages_attempt_positive"],
+      ];
+      for (const [label, cols, name] of bad) {
+        await exec(tx, "SAVEPOINT sb");
+        let e = "";
+        try { await insMsg(tx, M(20), cols); } catch (x) { e = String(x); }
+        await exec(tx, "ROLLBACK TO SAVEPOINT sb");
+        assert(e.includes(name), `${label}: expected ${name}, got ${e.slice(0, 160)}`);
+      }
+      await insMsg(tx, M(21), { status: "FAILED", sentAt: null, failureReason: "Mailbox full" });
+      await insMsg(tx, M(22), { channel: "EMAIL", subject: "Your password was changed", body: "Your password was changed today." });
+    });
+  });
+  await check("messages are append-only: no UPDATE or DELETE for the app role or the owner; a hard-deleted lead only clears the link, the message stays", async () => {
+    await rolledBack(async (tx) => {
+      await insMsg(tx, M(30), {});
+      await exec(tx, "RESET ROLE");
+      await as(tx, "SYSTEM", { companyId: co.id });
+      await expectFail(tx, "app UPDATE", `UPDATE messages SET body = 'edited' WHERE id = '${M(30)}'`, "permission denied");
+      await expectFail(tx, "app DELETE", `DELETE FROM messages WHERE id = '${M(30)}'`, "permission denied");
+      await exec(tx, "RESET ROLE");
+      await expectFail(tx, "owner UPDATE", `UPDATE messages SET body = 'edited' WHERE id = '${M(30)}'`, "append-only");
+      await expectFail(tx, "owner DELETE", `DELETE FROM messages WHERE id = '${M(30)}'`, "append-only");
+      await insCust(tx, M(31), mCity, "+63 900 777 3101");
+      await insLead(tx, M(32), mCity, M(31), "2026-05-10T01:00:00Z", "DIRECT");
+      await insMsg(tx, M(33), { leadId: M(32), recipientUserId: mgrM, actorId: null });
+      await exec(tx, `DELETE FROM leads WHERE id = '${M(32)}'`);
+      const [m] = await q<{ leadId: string | null; cityId: string; companyId: string; body: string }>(tx, `SELECT "leadId", "cityId", "companyId", body FROM messages WHERE id = '${M(33)}'`);
+      assert(m && m.leadId === null && m.cityId === mCity && m.companyId === co.id, `message after lead delete: ${js(m)}`);
+    });
+  });
+  await check("messages: dedupeKey is unique per company (a repeated job cannot log the same message twice); NULL keys do not collide", async () => {
+    await rolledBack(async (tx) => {
+      await insMsg(tx, M(40), { dedupeKey: "sla-alert:x:1" });
+      await insMsg(tx, M(41), {});
+      await insMsg(tx, M(42), {});
+      await exec(tx, "SAVEPOINT sd");
+      let e = "";
+      try { await insMsg(tx, M(43), { dedupeKey: "sla-alert:x:1" }); } catch (x) { e = String(x); }
+      await exec(tx, "ROLLBACK TO SAVEPOINT sd");
+      assert(e.includes("23505") && e.includes("dedupeKey"), `expected the unique index, got ${e.slice(0, 160)}`);
+    });
+  });
+  await check("messages: the city log and the idempotency lookup are answered from their indexes (EXPLAIN, seq scan disabled)", async () => {
+    await rolledBack(async (tx) => {
+      await exec(tx, "SET LOCAL enable_seqscan = off");
+      const plan = async (sql: string) => (await q<{ "QUERY PLAN": string }>(tx, `EXPLAIN ${sql}`)).map((r) => r["QUERY PLAN"]).join("\n");
+      const p1 = await plan(`SELECT * FROM messages WHERE "companyId" = '${co.id}'::uuid AND "cityId" = '${mCity}'::uuid ORDER BY "createdAt" DESC LIMIT 20`);
+      assert(p1.includes("messages_companyId_cityId_createdAt_idx"), p1);
+      const p2 = await plan(`SELECT id FROM messages WHERE "companyId" = '${co.id}'::uuid AND "dedupeKey" = 'sla-alert:x:1'`);
+      assert(p2.includes("messages_company_dedupe_key"), p2);
+      const p3 = await plan(`SELECT * FROM messages WHERE "leadId" = '${mc.leadId}'::uuid ORDER BY "createdAt"`);
+      assert(p3.includes("messages_leadId_createdAt_idx"), p3);
+    });
+  });
+  await check("the seed carries the sent-messages story: assignment, SLA breach alert to the manager, reassignment, customer reply, and a failed email retried", async () => {
+    const kinds = await prisma.$queryRawUnsafe<{ kind: string; n: bigint }[]>(`SELECT kind::text, count(*) n FROM messages GROUP BY kind`);
+    for (const k of ["LEAD_ASSIGNED", "SLA_BREACH_ALERT", "LEAD_REASSIGNED", "FIRST_RESPONSE"]) assert(kinds.some((x) => x.kind === k), `no ${k} message in the seed`);
+    const [a] = await prisma.$queryRawUnsafe<{ alert: bigint; alertMgr: bigint; failedThenSent: bigint; nonDemo: bigint; masked: bigint; unkeyedAlert: bigint }[]>(
+      `SELECT (SELECT count(*) FROM messages WHERE kind = 'SLA_BREACH_ALERT') alert,
+              (SELECT count(*) FROM messages m JOIN users u ON u.id = m."recipientUserId" WHERE m.kind = 'SLA_BREACH_ALERT' AND u.role = 'CITY_MANAGER') "alertMgr",
+              (SELECT count(*) FROM messages f JOIN messages s ON s."leadId" = f."leadId" AND s.kind = f.kind AND s.attempt = f.attempt + 1 AND s.status = 'SENT' WHERE f.status = 'FAILED') "failedThenSent",
+              (SELECT count(*) FROM messages WHERE provider <> 'demo-log') "nonDemo",
+              (SELECT count(*) FROM messages WHERE "recipientCustomerId" IS NOT NULL AND "recipientMasked" IS NULL) masked,
+              (SELECT count(*) FROM messages WHERE kind = 'SLA_BREACH_ALERT' AND "dedupeKey" IS NULL) "unkeyedAlert"`);
+    assert(Number(a!.alert) >= 1 && Number(a!.alert) === Number(a!.alertMgr), js(a));
+    assert(Number(a!.failedThenSent) >= 1, "no FAILED message with a SENT retry");
+    assert(Number(a!.nonDemo) === 0 && Number(a!.masked) === 0 && Number(a!.unkeyedAlert) === 0, js(a));
+    // an alert is for a breached lead that has the matching timeline event
+    const [b] = await prisma.$queryRawUnsafe<{ n: bigint }[]>(
+      `SELECT count(*) n FROM messages m JOIN leads l ON l.id = m."leadId" WHERE m.kind = 'SLA_BREACH_ALERT' AND l."slaBreachedAt" IS NOT NULL`);
+    assert(Number(b!.n) >= 1, "SLA alert is not tied to a breached lead");
+  });
+
+  console.log("\nFollow-up: TOTP key path and replay guard");
+  const tStep = () => Math.floor(Date.now() / 30_000);
+  await check("totpLastStep: bigint, nullable, readable by every login role, writable by none; the secret stays unreadable; the login lookup still returns it", async () => {
+    const [c] = await prisma.$queryRawUnsafe<{ data_type: string; is_nullable: string }[]>(
+      `SELECT data_type, is_nullable FROM information_schema.columns WHERE table_name = 'users' AND column_name = 'totpLastStep'`);
+    assert(c && c.data_type === "bigint" && c.is_nullable === "YES", js(c));
+    await rolledBack(async (tx) => {
+      const [u] = await q<{ email: string }>(tx, `SELECT email FROM users WHERE id = '${fx.staffId}'`);
+      await exec(tx, `UPDATE users SET "totpSecretEnc" = 'v1:AAAAAAAAAAAAAAAAAAAAAAAA:BBBBBBBBBBBBBBBBBBBBBB:CCCCCCCC' WHERE id = '${fx.staffId}'`);
+      for (const [role, ctx, self] of rolesCtx) {
+        await exec(tx, "RESET ROLE");
+        await as(tx, role, ctx);
+        const rows = await q(tx, `SELECT "totpLastStep" FROM users ${self ? `WHERE id = '${self}'` : "LIMIT 1"}`);
+        assert(rows.length === 1, `${role} cannot read totpLastStep`);
+        await expectFail(tx, `${role} updates totpLastStep`, `UPDATE users SET "totpLastStep" = 1 WHERE id = '${fx.staffId}'`, "permission denied");
+        await expectFail(tx, `${role} reads totpSecretEnc`, `SELECT "totpSecretEnc" FROM users`, "permission denied");
+      }
+      await exec(tx, "RESET ROLE");
+      await as(tx, "SYSTEM", { companyId: co.id });
+      const [l] = await q<{ totpSecretEnc: string | null }>(tx, `SELECT "totpSecretEnc" FROM app_login_lookup($1::uuid, $2)`, co.id, u!.email);
+      assert(l && l.totpSecretEnc?.startsWith("v1:"), "app_login_lookup does not return the encrypted secret");
+    });
+  });
+  await check("app_totp_consume_step: each step is accepted once (replay, older and equal steps refused), later steps accepted, out-of-range steps refused", async () => {
+    await rolledBack(async (tx) => {
+      const n = tStep();
+      await as(tx, "SYSTEM", { companyId: co.id });
+      const take = async (step: number) => (await q<{ ok: boolean }>(tx, `SELECT app_totp_consume_step('${fx.staffId}'::uuid, ${step}::bigint) ok`))[0]!.ok;
+      assert((await take(n)) === true, "first use of a step must be accepted");
+      assert((await take(n)) === false, "the same step must be refused (replay)");
+      assert((await take(n - 1)) === false, "an older step must be refused");
+      assert((await take(n + 1)) === true, "a newer step must be accepted");
+      assert((await take(n)) === false, "going back after a newer step must be refused");
+      const [r] = await q<{ s: bigint }>(tx, `SELECT "totpLastStep" s FROM users WHERE id = '${fx.staffId}'`);
+      assert(Number(r!.s) === n + 1, `stored step ${r!.s}`);
+      await expectFail(tx, "far future step", `SELECT app_totp_consume_step('${fx.staffId}'::uuid, ${n + 50}::bigint)`, "out of range");
+      await expectFail(tx, "ancient step", `SELECT app_totp_consume_step('${fx.staffId}'::uuid, ${n - 50}::bigint)`, "out of range");
+      await expectFail(tx, "NULL step", `SELECT app_totp_consume_step('${fx.staffId}'::uuid, NULL)`, "out of range");
+      const [after] = await q<{ s: bigint }>(tx, `SELECT "totpLastStep" s FROM users WHERE id = '${fx.staffId}'`);
+      assert(Number(after!.s) === n + 1, "a refused call must not move the step");
+    });
+  });
+  await check("app_totp_consume_step: the user themself or SYSTEM only, inside the session company; ADMIN cannot burn a colleague's step; not executable by PUBLIC", async () => {
+    const rows = await prisma.$queryRawUnsafe<{ proname: string; proacl: string; prosecdef: boolean }[]>(
+      `SELECT proname, proacl::text, prosecdef FROM pg_proc WHERE proname IN ('app_system_company_ids', 'app_totp_consume_step')`);
+    assert(rows.length === 2, "functions missing");
+    for (const r of rows) assert(r.prosecdef && r.proacl && !/(^\{|,)=X\//.test(r.proacl) && r.proacl.includes("dispatchly_app=X"), `${r.proname}: ${r.proacl}`);
+    await rolledBack(async (tx) => {
+      const n = tStep();
+      await exec(tx, `INSERT INTO companies (id, name, slug, "updatedAt") VALUES ('${OTHER_CO}', 'Other Co', 'other-co-totp', now())`);
+      await as(tx, "STAFF", ctxStaff);
+      assert((await q<{ ok: boolean }>(tx, `SELECT app_totp_consume_step('${fx.staffId}'::uuid, ${n}::bigint) ok`))[0]!.ok, "self should work");
+      await expectFail(tx, "staff for a colleague", `SELECT app_totp_consume_step('${mgrOf}'::uuid, ${n}::bigint)`, "not allowed");
+      await exec(tx, "RESET ROLE");
+      await as(tx, "ADMIN", ctxAdmin);
+      await expectFail(tx, "admin for a colleague", `SELECT app_totp_consume_step('${fx.staffId}'::uuid, ${n + 1}::bigint)`, "not allowed");
+      await exec(tx, "RESET ROLE");
+      await as(tx, "SUBCONTRACTOR", ctxCrew);
+      await expectFail(tx, "crew for staff", `SELECT app_totp_consume_step('${fx.staffId}'::uuid, ${n + 1}::bigint)`, "not allowed");
+      await exec(tx, "RESET ROLE");
+      await as(tx, "SYSTEM", { companyId: OTHER_CO });
+      await expectFail(tx, "SYSTEM of another company", `SELECT app_totp_consume_step('${fx.staffId}'::uuid, ${n + 1}::bigint)`, "user not found");
+      await noSession(tx);
+      await expectFail(tx, "no session", `SELECT app_totp_consume_step('${fx.staffId}'::uuid, ${n + 1}::bigint)`, "not allowed");
+      await exec(tx, "RESET ROLE");
+      await as(tx, "SYSTEM", { companyId: co.id });
+      assert((await q<{ ok: boolean }>(tx, `SELECT app_totp_consume_step('${fx.crewId}'::uuid, ${n}::bigint) ok`))[0]!.ok, "SYSTEM should be able to consume for the login flow");
+    });
+  });
+
   console.log(`\n${passed} passed, ${failures.length} failed`);
   if (failures.length) {
     console.log(`failed: ${failures.join("; ")}`);

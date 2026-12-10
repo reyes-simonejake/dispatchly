@@ -120,6 +120,38 @@ enum LeadEventKind {
   NOTE
 }
 
+/// What a sent message was about (the trigger, not the wording; the wording is `template`).
+enum MessageKind {
+  LEAD_ASSIGNED
+  LEAD_REASSIGNED
+  SLA_BREACH_ALERT
+  FIRST_RESPONSE
+  QUOTE_SENT
+  BOOKING_CONFIRMED
+  JOB_REMINDER
+  JOB_ASSIGNED
+  JOB_COMPLETE
+  INVOICE_SENT
+  PAYMENT_REMINDER
+  PAYMENT_RECEIVED
+  REVIEW_REQUEST
+  MANUAL
+}
+
+enum MessageChannel {
+  EMAIL
+  SMS
+  IN_APP
+}
+
+/// Outcome of ONE delivery attempt (rows are never updated; a retry is a new row).
+enum MessageStatus {
+  SENT
+  DELIVERED
+  FAILED
+  SKIPPED
+}
+
 /// Why a routing decision was made. MANUAL needs an actor; SLA_BREACH needs previousAssigneeId (CHECKs).
 enum RoutingDecisionKind {
   INITIAL
@@ -184,6 +216,7 @@ model Company {
   refreshTokens   RefreshToken[]
   leadEvents      LeadEvent[]
   customerNotes   CustomerNote[]
+  messages        Message[]
 
   @@map("companies")
 }
@@ -236,6 +269,7 @@ model City {
   auditLogs       AuditLog[]
   leadEvents      LeadEvent[]
   customerNotes   CustomerNote[]
+  messages        Message[]
 
   @@unique([companyId, slug])
   @@unique([id, companyId])
@@ -315,6 +349,9 @@ model User {
   /// Session cut-off: access tokens with iat before this are rejected. NULL = none. Read-only for the app role;
   /// bump it with app_revoke_sessions() (self or ADMIN/SYSTEM), never by UPDATE.
   sessionsValidAfter DateTime? @db.Timestamptz(3)
+  /// Last accepted TOTP time step (unix seconds / 30). Replay guard: readable, not writable by the app role; advance it
+  /// only with app_totp_consume_step().
+  totpLastStep       BigInt?
   createdAt          DateTime  @default(now()) @db.Timestamptz(3)
   updatedAt          DateTime  @updatedAt @db.Timestamptz(3)
   deletedAt          DateTime? @db.Timestamptz(3)
@@ -332,6 +369,8 @@ model User {
   refreshTokens   RefreshToken[]
   leadEvents      LeadEvent[]
   customerNotes   CustomerNote[]
+  messagesTo      Message[]      @relation("MessageRecipientUser")
+  messagesSent    Message[]      @relation("MessageActor")
 
   @@unique([companyId, email])
   @@unique([id, companyId])
@@ -416,6 +455,7 @@ model Customer {
   jobs      Job[]
   invoices  Invoice[]
   notesList CustomerNote[]
+  messages  Message[]
 
   @@unique([id, companyId])
   @@unique([id, companyId, cityId])
@@ -559,6 +599,7 @@ model Lead {
   routing             LeadRoutingDecision[]
   quotes              Quote[]
   events              LeadEvent[]
+  messages            Message[]
   firstTouchCustomers Customer[]            @relation("CustomerFirstTouchLead")
 
   @@unique([id, companyId])
@@ -724,6 +765,7 @@ model Job {
   assignments JobAssignment[]
   checklist   ChecklistItem[]
   invoices    Invoice[]
+  messages    Message[]
 
   @@unique([id, companyId])
   @@unique([companyId, reference])
@@ -815,6 +857,7 @@ model Invoice {
 
   lines    InvoiceLine[]
   payments Payment[]
+  messages Message[]
 
   @@unique([companyId, number])
   // Invoices by status (ageing / outstanding)
@@ -994,4 +1037,59 @@ model AuditLog {
   @@index([companyId, createdAt(sort: Desc)])
   @@index([actorId, createdAt])
   @@map("audit_logs")
+}
+
+/// Sent-messages log (SPEC 4.9). APPEND-ONLY for every role: one row per delivery attempt (a retry is a new row with
+/// `attempt` + 1). In demo mode `provider = 'demo-log'` and nothing leaves the system. City-scoped like
+/// the lead or customer it is about. NEVER store a secret in `subject` or `body` (links with tokens, passwords, codes).
+model Message {
+  id                  String         @id @default(uuid()) @db.Uuid
+  companyId           String         @db.Uuid
+  cityId              String         @db.Uuid
+  kind                MessageKind
+  channel             MessageChannel
+  status              MessageStatus
+  /// Template key, e.g. "lead.assigned" (lowercase letters, digits, dot, dash, underscore).
+  template            String
+  /// Exactly one of recipientUserId / recipientCustomerId is set (CHECK).
+  recipientUserId     String?        @db.Uuid
+  recipientCustomerId String?        @db.Uuid
+  /// Masked address as shown in the UI (e.g. "ri***@example.test", "+63 9** *** 0001"). Never the full address.
+  recipientMasked     String?
+  /// Required for EMAIL, forbidden for SMS (CHECK).
+  subject             String?
+  body                String
+  leadId              String?        @db.Uuid
+  jobId               String?        @db.Uuid
+  invoiceId           String?        @db.Uuid
+  provider            String         @default("demo-log")
+  providerRef         String?
+  /// Required for FAILED and SKIPPED, forbidden otherwise (CHECK).
+  failureReason       String?
+  attempt             Int            @default(1)
+  /// Idempotency key per company (partial UNIQUE index): a repeated job cannot log or send the same message twice,
+  /// e.g. "sla-alert:<leadId>:<deadline ms>". NULL = no key.
+  dedupeKey           String?
+  /// NULL = sent by the system (worker). Otherwise the caller (policy).
+  actorId             String?        @db.Uuid
+  /// Set exactly when status is SENT or DELIVERED (CHECK).
+  sentAt              DateTime?      @db.Timestamptz(3)
+  createdAt           DateTime       @default(now()) @db.Timestamptz(3)
+
+  company           Company   @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  city              City      @relation(fields: [cityId, companyId], references: [id, companyId], onDelete: Restrict)
+  recipientUser     User?     @relation("MessageRecipientUser", fields: [recipientUserId, companyId], references: [id, companyId], onDelete: Restrict)
+  recipientCustomer Customer? @relation(fields: [recipientCustomerId, companyId, cityId], references: [id, companyId, cityId], onDelete: Restrict)
+  lead              Lead?     @relation(fields: [leadId, companyId, cityId], references: [id, companyId, cityId], onDelete: SetNull)
+  job               Job?      @relation(fields: [jobId, companyId, cityId], references: [id, companyId, cityId], onDelete: SetNull)
+  invoice           Invoice?  @relation(fields: [invoiceId, companyId, cityId], references: [id, companyId, cityId], onDelete: SetNull)
+  actor             User?     @relation("MessageActor", fields: [actorId, companyId], references: [id, companyId], onDelete: SetNull)
+
+  @@index([companyId, cityId, createdAt(sort: Desc)])
+  @@index([recipientCustomerId])
+  @@index([leadId, createdAt])
+  @@index([jobId, createdAt])
+  @@index([invoiceId, createdAt])
+  @@index([recipientUserId, createdAt(sort: Desc)])
+  @@map("messages")
 }
