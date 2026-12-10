@@ -27,9 +27,9 @@ declare module "@tanstack/react-table" {
     /**
      * Which columns give way first as the card narrows: 1 always shows, 2 hides
      * below ~820px of table width, 3 below ~1040px (so at a 1024px window only
-     * priority 1-2 show, from 1280px everything). Users can still turn any back on.
+     * priority 1-2 show), 4 below ~1160px (shown from about a 1366px window). Users can still turn any back on.
      */
-    priority?: 1 | 2 | 3;
+    priority?: 1 | 2 | 3 | 4;
     /** Plain-text name for the view menu, mobile cards and CSV export. */
     label?: string;
     /** Text for CSV export; defaults to the raw value. */

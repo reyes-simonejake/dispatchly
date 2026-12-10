@@ -141,7 +141,7 @@ export function DataTable<T extends RowData>(props: DataTableProps<T>) {
   for (const c of columns) {
     const id = c.id ?? ("accessorKey" in c ? String(c.accessorKey) : undefined);
     const p = c.meta?.priority;
-    if (id && width.value > 0 && ((p === 2 && width.value < 820) || (p === 3 && width.value < 1040))) autoHidden[id] = false;
+    if (id && width.value > 0 && ((p === 2 && width.value < 820) || (p === 3 && width.value < 1040) || (p === 4 && width.value < 1160))) autoHidden[id] = false;
   }
   const fresh = useFreshIds(data, getRowId);
 

@@ -35,7 +35,7 @@ export function DetailSheet({ open, onOpenChange, title, subtitle, avatarName, s
               <SheetTitle className="truncate" title={typeof title === "string" ? title : undefined}>
                 {title}
               </SheetTitle>
-              <SheetDescription className="truncate" title={typeof subtitle === "string" ? subtitle : undefined}>
+              <SheetDescription className="line-clamp-2 break-words" title={typeof subtitle === "string" ? subtitle : undefined}>
                 {subtitle}
               </SheetDescription>
             </div>
