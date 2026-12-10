@@ -1,16 +1,17 @@
 import { CheckCircle2, Megaphone } from "lucide-react";
-import { useNavigate, useSearchParams } from "react-router";
+import { useNavigate } from "react-router";
 import type { DashboardSummary } from "@/api/types";
 import { DateCell, IdCell, Missing, MoneyCell, NumberCell, RowActions, TextCell } from "@/components/data-table/cells";
-import { LIST_LIMIT, NeedsYouList } from "@/components/dashboard/needs-you-list";
+import { NeedsYouList } from "@/components/dashboard/needs-you-list";
+import { PageRange, Pager } from "@/components/data-table/pager";
 import { EmptyState, ErrorState } from "@/components/states/states";
 import { Status } from "@/components/status";
-import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { formatMoney, formatPercent } from "@/lib/format";
 import { CHANNEL } from "@/lib/labels";
 import { useNeedsYou } from "@/lib/use-needs-you";
+import { useUrlPage } from "@/lib/use-url-page";
 import { cn } from "@/lib/utils";
 
 /** The Finexy "Recent Activities" table anatomy, shared by both dashboard tables. */
@@ -45,20 +46,31 @@ export const rowClass =
 /** "Wants an office clean": the table has room for the whole phrase. */
 const wants = (service: string) => `Wants ${/^[aeiou]/i.test(service) ? "an" : "a"} ${service.toLowerCase()}`;
 
-export function NeedsAttentionTable({ limit = 7 }: { limit?: number }) {
+/** Rows per page, the same on every screen size so a page number means the same everywhere. */
+const PAGE_SIZE = 5;
+
+/** The count and Previous / Next under a dashboard list. Nothing when it all fits on one page. */
+function ListFooter({ label, page }: { label: string; page: ReturnType<typeof useUrlPage> }) {
+  if (page.pageCount <= 1) return null;
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <PageRange from={page.from} to={page.to} total={page.total} />
+      <Pager label={label} pageIndex={page.pageIndex} pageCount={page.pageCount} onPageChange={page.setPage} />
+    </div>
+  );
+}
+
+export function NeedsAttentionTable() {
   const navigate = useNavigate();
-  const [params, setParams] = useSearchParams();
   const { leads, invoices, items } = useNeedsYou();
-  // In the URL, so coming back from an item keeps the long list open.
-  const showAll = params.get("show") === "all";
-  const toggleAll = () => setParams((p) => (showAll ? p.delete("show") : p.set("show", "all"), p), { replace: true, preventScrollReset: true });
+  const page = useUrlPage(items ?? [], "todo", PAGE_SIZE);
 
   if (leads.isError || invoices.isError) return <ErrorState what="your to-do list" error={leads.error ?? invoices.error} onRetry={() => void Promise.all([leads.refetch(), invoices.refetch()])} />;
   if (!items)
     return (
       <div role="status" className="@container grid gap-2">
         <span className="sr-only">Loading your to-do list</span>
-        {Array.from({ length: LIST_LIMIT }, (_, i) => (
+        {Array.from({ length: PAGE_SIZE }, (_, i) => (
           <Skeleton key={i} className="h-24 rounded-xl @[40rem]:h-12" />
         ))}
       </div>
@@ -76,7 +88,7 @@ export function NeedsAttentionTable({ limit = 7 }: { limit?: number }) {
   return (
     <div className="@container grid gap-3">
       <div className="@[40rem]:hidden">
-        <NeedsYouList items={items} showAll={showAll} />
+        <NeedsYouList items={page.rows} offset={page.from - 1} filler={page.filler} />
       </div>
       <div className="hidden @[40rem]:block">
         <MiniTable
@@ -89,7 +101,7 @@ export function NeedsAttentionTable({ limit = 7 }: { limit?: number }) {
             { label: "Actions", width: "3.5rem", srOnly: true },
           ]}
         >
-          {(showAll ? items : items.slice(0, limit)).map((it, index) => (
+          {page.rows.map((it, index) => (
             <tr key={it.id} tabIndex={0} className={rowClass} onClick={() => navigate(it.href)} onKeyDown={(e) => e.key === "Enter" && navigate(it.href)}>
               <td>
                 <IdCell>{it.ref}</IdCell>
@@ -99,7 +111,7 @@ export function NeedsAttentionTable({ limit = 7 }: { limit?: number }) {
               </td>
               <td>
                 {/* Solid accent only for the top three; the rest read quieter so the first rows stand out. */}
-                <Status tone={it.status.tone === "actNow" && index >= 3 ? "atRisk" : it.status.tone} label={it.status.label} />
+                <Status tone={it.status.tone === "actNow" && page.from - 1 + index >= 3 ? "atRisk" : it.status.tone} label={it.status.label} />
               </td>
               <td>
                 <DateCell iso={it.at} withTime />
@@ -111,18 +123,14 @@ export function NeedsAttentionTable({ limit = 7 }: { limit?: number }) {
               </td>
             </tr>
           ))}
+          {page.filler.map((it) => (
+            <tr key={`ghost-${it.id}`} aria-hidden className="invisible h-14">
+              <td colSpan={5} />
+            </tr>
+          ))}
         </MiniTable>
       </div>
-      {items.length > LIST_LIMIT ? (
-        <Button
-          variant="secondary"
-          aria-expanded={showAll}
-          onClick={toggleAll}
-          className={cn("h-11 w-full rounded-full @[40rem]:w-auto @[40rem]:justify-self-start @[40rem]:px-5", items.length <= limit && "@[40rem]:hidden")}
-        >
-          {showAll ? "Show fewer" : `See all (${items.length})`}
-        </Button>
-      ) : null}
+      <ListFooter label="To-do pages" page={page} />
     </div>
   );
 }
