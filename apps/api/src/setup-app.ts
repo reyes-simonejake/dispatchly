@@ -37,6 +37,7 @@ export function configureApp(app: INestApplication, config: AppConfig): void {
     origin: config.CORS_ORIGINS,
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE"],
     allowedHeaders: ["Authorization", "Content-Type"],
+    exposedHeaders: ["Retry-After"], // so the booking form can say how long to wait
     credentials: false,
     maxAge: 600,
   });
