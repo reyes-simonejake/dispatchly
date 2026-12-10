@@ -584,6 +584,8 @@ model Lead {
   slaBreachedAt     DateTime?  @db.Timestamptz(3)
   /// Public intake only: hex HMAC of (ip, user-agent) made by the API. Never a raw IP.
   intakeFingerprint String?
+  /// Public intake linked this lead to a customer by email only (the phone differs). Confirm identity before sharing details.
+  matchUnverified   Boolean    @default(false)
 
   createdAt DateTime  @default(now()) @db.Timestamptz(3)
   updatedAt DateTime  @updatedAt @db.Timestamptz(3)

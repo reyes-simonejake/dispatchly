@@ -31,8 +31,12 @@ Owner: **db**. Schema, migrations (incl. RLS), deterministic seed.
 | `migrations/20261210000100_system_company_ids` | `app_system_company_ids()`: SYSTEM-only list of company ids (SLA sweeper boot). |
 | `migrations/20261210000200_messages` | `messages` sent-messages log: append-only, company + city scoped, kind/channel/status enums, tenant-scoped FKs, RLS by role. |
 | `migrations/20261210000300_totp_replay_guard` | `users.totpLastStep` (readable, not writable) and `app_totp_consume_step()`: one-time use of a TOTP step. |
+| `migrations/20261211000100_staff_own_records_rls` | SEC-17: STAFF limited to their own leads and jobs and what is tied to them; manager reassignment reasons hidden from STAFF. |
+| `migrations/20261211000200_messages_manager_insert` | SEC-27: only ADMIN, SYSTEM, CITY_MANAGER write `messages`. |
+| `migrations/20261211000300_customer_merge_scope` | SEC-21/19: non-admin merge refused when rows are in unseen cities; no phone/email copied into the audit row or merge note. |
+| `migrations/20261211000400_intake_unverified_match` | SEC-20: `leads.matchUnverified`; double submit needs the same phone; repeat messages kept. |
 | `seed.ts` / `reset.ts` / `db-reset.ts` | Deterministic fictional seed (Philippines, PHP, 12% VAT); guarded reset. |
-| `verify.ts` | RLS / constraint / trigger / seed-arithmetic checks (77); every mutation is rolled back. |
+| `verify.ts` | RLS / constraint / trigger / seed-arithmetic checks (84); every mutation is rolled back. |
 
 ## Commands (from repo root)
 ```
@@ -118,7 +122,7 @@ Contracts, error codes and examples: `handoffs/2026-12-10-db-to-backend-followup
 | `app_totp_consume_step(userId, step bigint) -> boolean` | the user themself or SYSTEM, inside the session company: `true` once per step, `false` on replay, `22023` when the step is not within 2 steps of now. |
 **Messages** (`messages`, SELECT + INSERT only; UPDATE and DELETE are blocked even for the owner). One row per delivery attempt; a retry is a
 new row with `attempt + 1`. Read: ADMIN/SYSTEM all, CITY_MANAGER their cities, STAFF/SUBCONTRACTOR only rows addressed to themself. Write:
-ADMIN, SYSTEM, CITY_MANAGER, STAFF in a city they can see, with `actorId = app.user_id` (SYSTEM: NULL); SUBCONTRACTOR cannot. Exactly one of
+ADMIN, SYSTEM, CITY_MANAGER in a city they can see, with `actorId = app.user_id` (SYSTEM: NULL); STAFF and SUBCONTRACTOR cannot. Exactly one of
 `recipientUserId` / `recipientCustomerId`. EMAIL needs a `subject`, SMS must not have one. FAILED/SKIPPED need `failureReason`; SENT/DELIVERED need
 `sentAt`. `dedupeKey` is unique per company (use it for retried jobs). Never put a secret, link with a token or code in `subject` / `body`.
 **TOTP key path.** The encrypted secret already reaches the login flow through `app_login_lookup()`. The key lives in the API (AES-256-GCM,
@@ -147,7 +151,13 @@ Helpers: `app_is_manager()` = ADMIN, SYSTEM, CITY_MANAGER; `app_is_field()` = ST
 | `jobs` | read + write, own cities | read + progress update on assigned jobs | same as STAFF |
 | `job_assignments` (payout) | read + write, own cities | own row only | own row only |
 | `checklist_items` | read, edit; add/remove only while the job is `SCHEDULED` | read + tick on assigned jobs (not after DONE) | same as STAFF |
-| `customers`, `leads`, `quotes`, `bookings`, `addresses` | city-scoped | city-scoped (coordinator access kept) | none (addresses of assigned jobs only) |
+| `leads` | city-scoped | own (`assigneeId`) only; update `status`, `firstContactAt`, `lostReason`; no insert | none |
+| `customers` | city-scoped | tied to an own lead or assigned job; update contact details; no insert/delete | none |
+| `addresses` | city-scoped | customers of own leads, plus sites of assigned jobs | assigned jobs' sites only |
+| `quotes`, `bookings` | city-scoped | of own leads / assigned jobs | none |
+| `lead_events`, `lead_routing_decisions` | city-scoped | own leads; manager reassignment entries hidden | none |
+| `customer_notes` | city-scoped | tied customers; own notes editable | none |
+| `messages` insert | yes | no | no |
 | `users`, `user_cities`, `user_services` | ADMIN/SYSTEM all; CITY_MANAGER self + users sharing a city | same as manager | self only |
 A field role may change a job only in `status, startedAt, completedAt, onSiteMinutes, notes, customerConfirmedAt, updatedAt`, and only
 `SCHEDULED/IN_PROGRESS -> IN_PROGRESS/DONE`; it may tick checklist items as itself and change nothing else. The triggers read `app.role`, so

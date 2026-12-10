@@ -1334,7 +1334,7 @@ async function main() {
       let e3 = "";
       try { await insMsg(tx, M(5), { cityId: fx.cityId, actorId: fx.staffId, recipientUserId: fx.staffId }); } catch (e) { e3 = String(e); }
       await exec(tx, "ROLLBACK TO SAVEPOINT s3");
-      assert(e3 === "", `STAFF writing as themself in their own city should work: ${e3.slice(0, 140)}`);
+      assert(e3.includes("row-level security"), `STAFF insert should be refused (SEC-27): ${e3.slice(0, 140)}`);
       await exec(tx, "RESET ROLE");
       await as(tx, "SUBCONTRACTOR", ctxCrew);
       await exec(tx, "SAVEPOINT s4");
@@ -1517,6 +1517,216 @@ async function main() {
       await exec(tx, "RESET ROLE");
       await as(tx, "SYSTEM", { companyId: co.id });
       assert((await q<{ ok: boolean }>(tx, `SELECT app_totp_consume_step('${fx.crewId}'::uuid, ${n}::bigint) ok`))[0]!.ok, "SYSTEM should be able to consume for the login flow");
+    });
+  });
+
+  // ════════════════════════════════════════════════════════════════════════════════════════════════════════
+  // Security Phase 2 review (SEC-17, 19, 20, 21, 27). Each check fails on the schema from before the fix.
+  // ════════════════════════════════════════════════════════════════════════════════════════════════════════
+  const Z = (n: number) => `00000000-0000-4000-8000-00000000e${String(n).padStart(3, "0")}`;
+  const [meId, peerId] = (await prisma.$queryRawUnsafe<{ id: string }[]>(
+    `SELECT u.id FROM users u JOIN user_cities uc ON uc."userId" = u.id WHERE u.role = 'STAFF' AND uc."cityId" = $1::uuid ORDER BY u.id LIMIT 2`, cityA.id)).map((u) => u.id);
+  assert(meId && peerId, "need two seeded STAFF in one city");
+  const me = { companyId: co.id, userId: meId, cityIds: [cityA.id] };
+  const REASON = "private-reason-7f3a";
+  const REF = { lead: Z(10), peerLead: Z(11), cust: Z(1), peerCust: Z(2), jobCust: Z(3), addr: Z(21), peerAddr: Z(22), jobAddr: Z(23),
+    quote: Z(31), peerQuote: Z(32), booking: Z(41), peerBooking: Z(42), job: Z(51), note: Z(61), peerNote: Z(62), jobNote: Z(63) };
+
+  /** As the owner: customer 1 behind my lead, customer 2 behind a colleague's, customer 3 behind my job only. */
+  const staffWorld = async (tx: Tx) => {
+    const cust = (id: string, phone: string) => exec(tx, `INSERT INTO customers (id, "companyId", "cityId", name, phone, "updatedAt") VALUES ($1::uuid, $2::uuid, $3::uuid, 'Probe', $4, now())`, id, co.id, cityA.id, phone);
+    await cust(REF.cust, "+63 900 088 0001");
+    await cust(REF.peerCust, "+63 900 088 0002");
+    await cust(REF.jobCust, "+63 900 088 0003");
+    for (const [id, c] of [[REF.addr, REF.cust], [REF.peerAddr, REF.peerCust], [REF.jobAddr, REF.jobCust]]) {
+      await exec(tx, `INSERT INTO addresses (id, "companyId", "cityId", "customerId", line1, postcode, "updatedAt") VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, '1 Probe St', '1000', now())`, id, co.id, cityA.id, c);
+    }
+    for (const [id, c, who] of [[REF.lead, REF.cust, meId], [REF.peerLead, REF.peerCust, peerId]]) {
+      await exec(tx, `INSERT INTO leads (id, "companyId", "cityId", "serviceId", "customerId", name, phone, channel, status, "assigneeId", "updatedAt")
+                      VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, 'Probe', '+63 900 088 0009', 'DIRECT', 'ASSIGNED', $6::uuid, now())`, id, co.id, cityA.id, svcId, c, who);
+    }
+    for (const [id, lead, c] of [[REF.quote, REF.lead, REF.cust], [REF.peerQuote, REF.peerLead, REF.peerCust]]) {
+      await exec(tx, `INSERT INTO quotes (id, "companyId", "cityId", "leadId", "customerId", lines, "subtotalMinor", "totalMinor", "publicToken", "updatedAt")
+                      VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, '[]', 0, 0, $1, now())`, id, co.id, cityA.id, lead, c);
+    }
+    for (const [id, c, ad] of [[REF.booking, REF.jobCust, REF.jobAddr], [REF.peerBooking, REF.peerCust, REF.peerAddr]]) {
+      await exec(tx, `INSERT INTO bookings (id, "companyId", "cityId", "customerId", "addressId", "startsAt", "endsAt", "updatedAt")
+                      VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, now(), now() + interval '2 hours', now())`, id, co.id, cityA.id, c, ad);
+    }
+    await exec(tx, `INSERT INTO jobs (id, "companyId", "cityId", "serviceId", "customerId", "addressId", "bookingId", "scheduledStart", "scheduledEnd", "updatedAt")
+                    VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::uuid, $7::uuid, now(), now() + interval '2 hours', now())`, REF.job, co.id, cityA.id, svcId, REF.jobCust, REF.jobAddr, REF.booking);
+    await exec(tx, `INSERT INTO job_assignments (id, "companyId", "cityId", "jobId", "userId") VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3::uuid, $4::uuid)`, co.id, cityA.id, REF.job, meId);
+    for (const [id, c] of [[REF.note, REF.cust], [REF.peerNote, REF.peerCust], [REF.jobNote, REF.jobCust]]) {
+      await exec(tx, `INSERT INTO customer_notes (id, "companyId", "cityId", "customerId", body, "authorId") VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 'probe note', $5::uuid)`, id, co.id, cityA.id, c, mgrA);
+    }
+    // an automatic assignment, then a manager's override with a private reason, as the API writes them
+    const text = `Moved from a colleague by the manager. Reason: ${REASON}`;
+    for (const [id, lead, kind, actor, body] of [
+      [Z(71), REF.lead, "STATUS", null, "Lead received."], [Z(72), REF.lead, "ASSIGNED", null, "Assigned automatically."],
+      [Z(73), REF.lead, "ASSIGNED", mgrA, text], [Z(74), REF.peerLead, "NOTE", peerId, "gate code 4411"],
+    ] as const) {
+      await exec(tx, `INSERT INTO lead_events (id, "companyId", "cityId", "leadId", kind, text, "actorId") VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::"LeadEventKind", $6, $7::uuid)`, id, co.id, cityA.id, lead, kind, body, actor);
+    }
+    await exec(tx, `INSERT INTO lead_routing_decisions (id, "companyId", "cityId", "leadId", "assigneeId", kind, rule, explanation) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, 'INITIAL', 'x', 'auto')`, Z(81), co.id, cityA.id, REF.lead, meId);
+    await exec(tx, `INSERT INTO lead_routing_decisions (id, "companyId", "cityId", "leadId", "assigneeId", kind, rule, explanation, reason, "actorId") VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, 'MANUAL', 'manual-override', $6, $7, $8::uuid)`, Z(82), co.id, cityA.id, REF.lead, meId, text, REASON, mgrA);
+    await exec(tx, `INSERT INTO lead_routing_decisions (id, "companyId", "cityId", "leadId", "assigneeId", kind, rule) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, 'INITIAL', 'x')`, Z(83), co.id, cityA.id, REF.peerLead, peerId);
+  };
+  const probeIds = async (tx: Tx, table: string) =>
+    (await q<{ id: string }>(tx, `SELECT id FROM ${table} WHERE id::text LIKE '00000000-0000-4000-8000-00000000e%' ORDER BY id`)).map((r) => r.id);
+  const sees = async (tx: Tx, table: string, want: string[]) => {
+    const got = await probeIds(tx, table);
+    assert(js(got) === js([...want].sort()), `${table}: sees ${js(got.map((i) => i.slice(-3)))}, expected ${js(want.map((i) => i.slice(-3)))}`);
+  };
+
+  console.log("\nSEC-17 STAFF see only their own jobs and leads, and what is tied to them");
+  await check("STAFF reads only own leads, tied customers, addresses, quotes, bookings, notes and timeline entries", async () => {
+    await rolledBack(async (tx) => {
+      await staffWorld(tx);
+      await as(tx, "STAFF", me);
+      await sees(tx, "leads", [REF.lead]);
+      await sees(tx, "customers", [REF.cust, REF.jobCust]);
+      await sees(tx, "addresses", [REF.addr, REF.jobAddr]);
+      await sees(tx, "quotes", [REF.quote]);
+      await sees(tx, "bookings", [REF.booking]);
+      await sees(tx, "customer_notes", [REF.note, REF.jobNote]);
+      await sees(tx, "lead_events", [Z(71), Z(72)]);
+      await sees(tx, "lead_routing_decisions", [Z(81)]);
+      // and across the whole seed: exactly the assigned leads
+      const [seen] = await q<{ n: bigint }>(tx, `SELECT count(*) n FROM leads`);
+      await exec(tx, "RESET ROLE");
+      const [own] = await q<{ n: bigint }>(tx, `SELECT count(*) n FROM leads WHERE "assigneeId" = $1::uuid AND "deletedAt" IS NULL AND "cityId" = $2::uuid`, meId, cityA.id);
+      assert(Number(seen!.n) === Number(own!.n), `sees ${seen!.n} leads, owns ${own!.n}`);
+    });
+  });
+  await check("a manager's reassignment reason is not readable by STAFF anywhere; managers still read it", async () => {
+    await rolledBack(async (tx) => {
+      await staffWorld(tx);
+      const hits = () => q<{ n: bigint }>(tx,
+        `SELECT (SELECT count(*) FROM lead_events e WHERE e::text LIKE $1) + (SELECT count(*) FROM lead_routing_decisions d WHERE d::text LIKE $1)
+              + (SELECT count(*) FROM audit_logs a WHERE a::text LIKE $1) + (SELECT count(*) FROM messages m WHERE m::text LIKE $1)
+              + (SELECT count(*) FROM customer_notes n WHERE n::text LIKE $1) AS n`, `%${REASON}%`);
+      await as(tx, "STAFF", me);
+      assert(Number((await hits())[0]!.n) === 0, "STAFF can read the reason");
+      await exec(tx, "RESET ROLE");
+      await as(tx, "CITY_MANAGER", mA);
+      assert(Number((await hits())[0]!.n) === 2, "manager should read the event and the decision");
+    });
+  });
+  await check("STAFF writes only what is tied, cannot give itself access, and still records first contact", async () => {
+    await rolledBack(async (tx) => {
+      await staffWorld(tx);
+      await as(tx, "STAFF", me);
+      const leadIns = `INSERT INTO leads (id, "companyId", "cityId", "serviceId", "customerId", name, phone, channel, status, "assigneeId", "slaDueAt", "updatedAt")
+                       VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3::uuid, $4::uuid, 'x', '+63 900 088 0008', 'DIRECT', 'ASSIGNED', $5::uuid, now(), now())`;
+      await expectFail(tx, "insert a lead to open another customer", leadIns, "row-level security", co.id, cityA.id, svcId, REF.peerCust, meId);
+      await expectFail(tx, "repoint own lead at another customer", `UPDATE leads SET "customerId" = '${REF.peerCust}' WHERE id = '${REF.lead}'`, "contact progress");
+      await expectFail(tx, "hand own lead away", `UPDATE leads SET "assigneeId" = '${peerId}' WHERE id = '${REF.lead}'`, "contact progress");
+      await expectFail(tx, "soft-delete own lead", `UPDATE leads SET "deletedAt" = now() WHERE id = '${REF.lead}'`, "contact progress");
+      assert((await exec(tx, `UPDATE leads SET status = 'CONTACTED' WHERE id = '${REF.peerLead}'`)) === 0, "changed a colleague's lead");
+      assert((await exec(tx, `UPDATE leads SET status = 'CONTACTED', "firstContactAt" = now(), "updatedAt" = now() WHERE id = '${REF.lead}'`)) === 1, "must record contact on own lead");
+      await expectFail(tx, "create a customer", `INSERT INTO customers (id, "companyId", "cityId", name, phone, "updatedAt") VALUES (gen_random_uuid(), $1::uuid, $2::uuid, 'x', '+63 900 088 0007', now())`, "row-level security", co.id, cityA.id);
+      assert((await exec(tx, `UPDATE customers SET name = 'x' WHERE id = '${REF.peerCust}'`)) === 0, "changed an unrelated customer");
+      assert((await exec(tx, `UPDATE customers SET tags = ARRAY['vip'] WHERE id = '${REF.cust}'`)) === 1, "may update a tied customer's details");
+      await expectFail(tx, "soft-delete a tied customer", `UPDATE customers SET "deletedAt" = now() WHERE id = '${REF.cust}'`, "contact details");
+      assert((await exec(tx, `DELETE FROM customers WHERE id = '${REF.cust}'`)) === 0, "deleted a customer");
+      assert((await exec(tx, `UPDATE addresses SET line1 = 'x' WHERE id = '${REF.peerAddr}'`)) === 0, "changed an unrelated address");
+      const note = `INSERT INTO customer_notes (id, "companyId", "cityId", "customerId", body, "authorId") VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3::uuid, 'x', $4::uuid) RETURNING id`;
+      await q(tx, note, co.id, cityA.id, REF.cust, meId);
+      await expectFail(tx, "note on an unrelated customer", note, "row-level security", co.id, cityA.id, REF.peerCust, meId);
+      const ev = `INSERT INTO lead_events (id, "companyId", "cityId", "leadId", kind, text, "actorId") VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3::uuid, $4::"LeadEventKind", 'x', $5::uuid) RETURNING id`;
+      await q(tx, ev, co.id, cityA.id, REF.lead, "REPLIED", meId);
+      await expectFail(tx, "event on a colleague's lead", ev, "row-level security", co.id, cityA.id, REF.peerLead, "NOTE", meId);
+      await expectFail(tx, "forged assignment entry", ev, "row-level security", co.id, cityA.id, REF.lead, "ASSIGNED", meId);
+      await expectFail(tx, "forged routing decision", `INSERT INTO lead_routing_decisions (id, "companyId", "cityId", "leadId", kind, rule) VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3::uuid, 'INITIAL', 'x')`, "row-level security", co.id, cityA.id, REF.lead);
+    });
+  });
+  await check("access follows the assignment; ADMIN, SYSTEM and CITY_MANAGER are unchanged; SUBCONTRACTOR still sees no customers or leads", async () => {
+    await rolledBack(async (tx) => {
+      await staffWorld(tx);
+      await exec(tx, `UPDATE leads SET "assigneeId" = $2::uuid WHERE id = $1::uuid`, REF.lead, peerId);
+      await as(tx, "STAFF", me);
+      await sees(tx, "customers", [REF.jobCust]);
+      await sees(tx, "leads", []);
+      await sees(tx, "lead_events", []);
+      for (const [role, ctx] of [["ADMIN", ctxAdmin], ["SYSTEM", { companyId: co.id }], ["CITY_MANAGER", mA]] as const) {
+        await exec(tx, "RESET ROLE");
+        await as(tx, role, ctx);
+        await sees(tx, "customers", [REF.cust, REF.peerCust, REF.jobCust]);
+        await sees(tx, "leads", [REF.lead, REF.peerLead]);
+        await sees(tx, "lead_events", [Z(71), Z(72), Z(73), Z(74)]);
+      }
+      await exec(tx, "RESET ROLE");
+      await as(tx, "SUBCONTRACTOR", ctxCrew);
+      await sees(tx, "customers", []);
+      await sees(tx, "leads", []);
+      await sees(tx, "customer_notes", []);
+    });
+  });
+
+  console.log("\nSEC-27 STAFF cannot write messages");
+  await check("STAFF cannot forge an in-app message or reserve a dedupeKey; a manager can still write one", async () => {
+    await rolledBack(async (tx) => {
+      const ins = `INSERT INTO messages (id, "companyId", "cityId", kind, channel, status, template, body, "recipientUserId", "actorId", "dedupeKey", "sentAt")
+                   VALUES (gen_random_uuid(), $1::uuid, $2::uuid, 'SLA_BREACH_ALERT', 'IN_APP', 'DELIVERED', 'x', 'x', $3::uuid, $4::uuid, 'sec27-probe', now())`;
+      await as(tx, "STAFF", me);
+      await expectFail(tx, "to the admin", ins, "row-level security", co.id, cityA.id, adminId, meId);
+      await expectFail(tx, "to themself", ins, "row-level security", co.id, cityA.id, meId, meId);
+      await exec(tx, "RESET ROLE");
+      await as(tx, "CITY_MANAGER", mA);
+      await exec(tx, ins, co.id, cityA.id, adminId, mgrA);
+    });
+  });
+
+  console.log("\nSEC-21 / SEC-19 customer merge");
+  await check("a manager cannot merge when the duplicate has rows in a city they cannot see; an admin can; no phone or email is copied", async () => {
+    await rolledBack(async (tx) => {
+      const cust = (id: string, phone: string, email: string | null) => exec(tx, `INSERT INTO customers (id, "companyId", "cityId", name, phone, email, "updatedAt") VALUES ($1::uuid, $2::uuid, $3::uuid, 'Probe', $4, $5, now())`, id, co.id, cityA.id, phone, email);
+      await cust(Z(90), "+63 900 088 0090", null);
+      await cust(Z(91), "+63 900 088 0091", "leaky.probe@example.test");
+      await exec(tx, `INSERT INTO leads (id, "companyId", "cityId", "serviceId", "customerId", name, phone, channel, "updatedAt") VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, 'x', '+63 900 088 0091', 'DIRECT', now())`, Z(92), co.id, cityB.id, svcId, Z(91));
+      await as(tx, "CITY_MANAGER", mA);
+      await expectFail(tx, "cross-city rows", `SELECT app_merge_customers($1::uuid, $2::uuid)`, "outside your cities", Z(90), Z(91));
+      await exec(tx, "RESET ROLE");
+      await as(tx, "ADMIN", ctxAdmin);
+      await q(tx, `SELECT app_merge_customers($1::uuid, $2::uuid, 'same person')`, Z(90), Z(91));
+      await exec(tx, "RESET ROLE");
+      const [r] = await q<{ audit: string; note: string }>(tx,
+        `SELECT (SELECT string_agg(a::text, ' ') FROM audit_logs a WHERE a."entityId" = $1) audit,
+                (SELECT string_agg(n.body, ' ') FROM customer_notes n WHERE n."customerId" = $1::uuid) note`, Z(90));
+      assert(r!.audit && r!.note, "audit row and note must still be written");
+      assert(!/088 ?0091|leaky\.probe/.test(r!.audit + r!.note), "phone or email was copied");
+    });
+  });
+
+  console.log("\nSEC-20 anonymous contact matching");
+  await check("an email-only match is flagged; a repeat keeps its message; a different phone makes its own lead", async () => {
+    await rolledBack(async (tx) => {
+      await noSession(tx);
+      const send = async (phone: string, email: string | null, message: string) => {
+        await exec(tx, "RESET ROLE");
+        await exec(tx, "SET LOCAL ROLE dispatchly_app");
+        return (await q<{ leadId: string; leadCreated: boolean }>(tx,
+          `SELECT * FROM app_public_lead_intake($1, $2::uuid, $3::uuid, 'Probe', $4, $5, $6)`, co.widgetKey, cityA.id, svcId, phone, email, message))[0]!;
+      };
+      const state = async (id: string) => {
+        await exec(tx, "RESET ROLE");
+        return (await q<{ flag: boolean; texts: string[] }>(tx,
+          `SELECT l."matchUnverified" flag, array(SELECT e.text FROM lead_events e WHERE e."leadId" = l.id) texts FROM leads l WHERE l.id = $1::uuid`, id))[0]!;
+      };
+      const victim = await send("0917 702 0001", "victim.probe@example.test", "first");
+      assert(!(await state(victim.leadId)).flag, "a new customer is not flagged");
+      const attacker = await send("0917 702 0002", "victim.probe@example.test", "call my new number");
+      assert(attacker.leadCreated && attacker.leadId !== victim.leadId, "a different phone must not be swallowed or swallow");
+      const a = await state(attacker.leadId);
+      assert(a.flag && a.texts.some((t) => t.startsWith("Unverified match")), `email-only match not flagged: ${js(a)}`);
+      const again = await send("+63 917 702 0001", null, "second message");
+      assert(!again.leadCreated && again.leadId === victim.leadId, "same phone within 10 minutes is a double submit");
+      await send("0917 702 0001", null, "second message");
+      await send("0917 702 0001", null, "first");
+      const v = await state(victim.leadId);
+      assert(v.texts.filter((t) => t.includes("second message")).length === 1 && v.texts.length === 2, `kept once: ${js(v.texts)}`);
+      for (let i = 0; i < 8; i++) await send("0917 702 0001", null, `flood ${i}`);
+      assert((await state(victim.leadId)).texts.length === 6, "at most 5 appended messages per lead");
     });
   });
 
