@@ -31,7 +31,7 @@ export function WeekGrid({ jobs, weekStart, people, onOpenDay }: { jobs: Job[]; 
           <caption className="sr-only">Each cleaner’s jobs for the week. Choose a day to see it hour by hour.</caption>
           <thead>
             <tr>
-              <th scope="col" className="sticky top-0 left-0 z-30 h-11 w-52 bg-muted pl-4 text-left text-[13px] font-normal text-muted-foreground">
+              <th scope="col" className="sticky top-0 left-0 z-30 h-11 w-36 bg-muted sm:w-52 pl-4 text-left text-[13px] font-normal text-muted-foreground">
                 Cleaner
               </th>
               {days.map((d) => (
@@ -41,7 +41,7 @@ export function WeekGrid({ jobs, weekStart, people, onOpenDay }: { jobs: Job[]; 
                     onClick={() => onOpenDay(d)}
                     aria-label={`Open ${head.format(d)} hour by hour`}
                     className={cn(
-                      "inline-flex h-8 w-full items-center justify-center rounded-lg px-2 text-xs nums outline-none transition-colors hover:bg-card focus-visible:ring-3 focus-visible:ring-ring/50",
+                      "inline-flex h-8 w-full items-center pointer-coarse:h-11 justify-center rounded-lg px-2 text-xs nums outline-none transition-colors hover:bg-card focus-visible:ring-3 focus-visible:ring-ring/50",
                       d.toDateString() === todayKey ? "bg-ink font-medium text-ink-foreground hover:bg-ink" : "text-muted-foreground",
                     )}
                   >
@@ -58,10 +58,12 @@ export function WeekGrid({ jobs, weekStart, people, onOpenDay }: { jobs: Job[]; 
                 <tr key={row.id}>
                   <th scope="row" className="sticky left-0 z-10 border-b border-border bg-(--row-bg) py-2 pl-4 text-left font-normal">
                     <span className="flex min-w-0 items-center gap-2.5">
-                      <PersonAvatar name={row.name} size="sm" />
+                      <span className="hidden sm:contents">
+                        <PersonAvatar name={row.name} size="sm" />
+                      </span>
                       <span className="grid min-w-0">
                         <span className="truncate font-medium">{row.name}</span>
-                        <span className="text-xs text-muted-foreground nums">{mine.filter((j) => j.status !== "CANCELLED").length} jobs</span>
+                        <span className="text-xs text-muted-foreground nums">{mine.filter((j) => j.status !== "CANCELLED").length} {mine.filter((j) => j.status !== "CANCELLED").length === 1 ? "job" : "jobs"}</span>
                       </span>
                     </span>
                   </th>
@@ -81,7 +83,7 @@ export function WeekGrid({ jobs, weekStart, people, onOpenDay }: { jobs: Job[]; 
                                   to={`/jobs?open=${j.id}`}
                                   aria-label={`${formatTime(j.startsAt)}, ${j.customerName}, ${JOB_STATUS[j.status].label}${clash ? ", clashes with another job" : ""}`}
                                   className={cn(
-                                    "flex h-7 min-w-0 items-center gap-1 rounded-md px-1.5 text-[11px] outline-none transition-[translate,box-shadow] hover:-translate-y-px hover:shadow-pop focus-visible:ring-3 focus-visible:ring-ring/50",
+                                    "flex h-7 min-w-0 items-center gap-1 pointer-coarse:h-11 rounded-md px-1.5 text-[11px] outline-none transition-[translate,box-shadow] hover:-translate-y-px hover:shadow-pop focus-visible:ring-3 focus-visible:ring-ring/50",
                                     TONE[j.status],
                                     clash && "outline-2 outline-offset-1 outline-dashed outline-foreground",
                                   )}
@@ -95,7 +97,7 @@ export function WeekGrid({ jobs, weekStart, people, onOpenDay }: { jobs: Job[]; 
                           })}
                           {extra > 0 ? (
                             <li>
-                              <button type="button" onClick={() => onOpenDay(d)} className="h-6 rounded-md px-1.5 text-[11px] text-muted-foreground underline-offset-2 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50">
+                              <button type="button" onClick={() => onOpenDay(d)} className="h-6 rounded-md px-1.5 pointer-coarse:h-11 text-[11px] text-muted-foreground underline-offset-2 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50">
                                 {extra} more
                               </button>
                             </li>
