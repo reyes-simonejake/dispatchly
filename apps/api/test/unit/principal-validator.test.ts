@@ -40,7 +40,7 @@ describe("principalStaleReason (SEC-10)", () => {
 });
 
 describe("access token lifetime (SEC-10)", () => {
-  const env = { NODE_ENV: "test", DATABASE_URL: "postgresql://x@localhost/x", JWT_ACCESS_SECRET: "unit-test-secret-0123456789abcdef" };
+  const env = { NODE_ENV: "test", DATABASE_URL: "postgresql://x@localhost/x", JWT_ACCESS_SECRET: "unit-test-secret-0123456789abcdef", JWT_REFRESH_SECRET: "unit-test-refresh-0123456789abcdefgh", REDIS_URL: "redis://localhost:6379" };
 
   it("defaults to 10 minutes and cannot exceed 15", () => {
     expect(loadConfig(env).JWT_ACCESS_TTL_SECONDS).toBe(600);

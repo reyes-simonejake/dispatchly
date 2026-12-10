@@ -8,7 +8,7 @@ import { createFakePrisma } from "./fake-prisma.js";
 const COMPANY = "11111111-1111-4111-8111-111111111111";
 const USER = "22222222-2222-4222-8222-222222222222";
 const CITY = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-const config = loadConfig({ NODE_ENV: "test", DATABASE_URL: "postgresql://x@localhost/x", JWT_ACCESS_SECRET: "unit-test-secret-0123456789abcdef" });
+const config = loadConfig({ NODE_ENV: "test", DATABASE_URL: "postgresql://x@localhost/x", JWT_ACCESS_SECRET: "unit-test-secret-0123456789abcdef", JWT_REFRESH_SECRET: "unit-test-refresh-0123456789abcdefgh", REDIS_URL: "redis://localhost:6379" });
 
 function setup() {
   const fake = createFakePrisma();
@@ -85,7 +85,7 @@ describe("DbContextService.run", () => {
     const { db, prisma } = setup();
     await db.runAsSystem(COMPANY, async () => undefined);
     expect(prisma.$transaction.mock.calls[0]![1]).toEqual({ timeout: 10_000, maxWait: 5_000 });
-    const env = { NODE_ENV: "test", DATABASE_URL: "postgresql://x@localhost/x", JWT_ACCESS_SECRET: "unit-test-secret-0123456789abcdef" };
+    const env = { NODE_ENV: "test", DATABASE_URL: "postgresql://x@localhost/x", JWT_ACCESS_SECRET: "unit-test-secret-0123456789abcdef", JWT_REFRESH_SECRET: "unit-test-refresh-0123456789abcdefgh", REDIS_URL: "redis://localhost:6379" };
     for (const v of ["0", "-1", "999", "30001", "abc"]) {
       expect(() => loadConfig({ ...env, DB_TX_TIMEOUT_MS: v }), v).toThrow(/DB_TX_TIMEOUT_MS/);
     }

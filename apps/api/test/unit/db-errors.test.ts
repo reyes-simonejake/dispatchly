@@ -72,3 +72,37 @@ describe("mapDatabaseError: other states", () => {
     expect(mapDatabaseError(null)).toBeNull();
   });
 });
+
+describe("Phase 2 database function errors", () => {
+  const pg = (code: string, message: string) => known("P2010", { code, message }, `Raw query failed. Code: \`${code}\`. Message: \`ERROR: ${message}\``);
+
+  it.each([
+    ["phone number is not valid", "invalid_phone"],
+    ["email is not valid", "invalid_email"],
+    ["name must be 1 to 120 characters", "invalid_name"],
+    ["message is too long", "message_too_long"],
+    ["attribution value is too long", "invalid_request"],
+    ["fingerprint must be a 64-character hex string", "invalid_request"],
+  ])("maps check_violation %j to 422 %s", (message, code) => {
+    expect(mapDatabaseError(pg("23514", message))).toMatchObject({ status: 422, code });
+  });
+
+  it("maps an immutable first touch to 409 and keeps the lead attribution rule", () => {
+    expect(mapDatabaseError(pg("23514", "first-touch attribution is immutable"))).toMatchObject({ status: 409, code: "first_touch_immutable" });
+    expect(mapDatabaseError(pg("23514", "lead attribution is immutable (lead 1)"))).toMatchObject({ status: 409, code: "lead_attribution_immutable" });
+  });
+
+  it("maps 22023 by message", () => {
+    expect(mapDatabaseError(pg("22023", "unknown city or service"))).toMatchObject({ status: 422, code: "unknown_city_or_service" });
+    expect(mapDatabaseError(pg("22023", "pick two different customers"))).toMatchObject({ status: 422, code: "same_customer" });
+    expect(mapDatabaseError(pg("22023", "both customers must be live"))).toMatchObject({ status: 422, code: "customer_not_live" });
+    expect(mapDatabaseError(pg("22023", "something else"))).toMatchObject({ status: 422, code: "invalid_request" });
+  });
+
+  it("maps P0002 to 404 and P0429 to 429, without leaking the database message", () => {
+    expect(mapDatabaseError(pg("P0002", "unknown widget key"))).toMatchObject({ status: 404, code: "not_found" });
+    const tooMany = mapDatabaseError(pg("P0429", "too many submissions"));
+    expect(tooMany).toMatchObject({ status: 429, code: "too_many_requests" });
+    expect(JSON.stringify(tooMany)).not.toContain("widget");
+  });
+});

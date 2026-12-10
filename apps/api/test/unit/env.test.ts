@@ -7,6 +7,8 @@ const base = {
   NODE_ENV: "development",
   DATABASE_URL: "postgresql://app:pw@localhost:5432/dispatchly",
   JWT_ACCESS_SECRET: SECRET,
+  JWT_REFRESH_SECRET: "local-dev-refresh-0123456789abcdefQRS",
+  REDIS_URL: "redis://localhost:6379",
 };
 
 describe("loadConfig", () => {
@@ -35,7 +37,7 @@ describe("loadConfig", () => {
   it("never echoes secret values in the error", () => {
     const secretUrl = "mysql://user:s3cr3t-pass@db.internal/x";
     try {
-      loadConfig({ NODE_ENV: "production", DATABASE_URL: secretUrl, JWT_ACCESS_SECRET: "tiny-key" });
+      loadConfig({ NODE_ENV: "production", DATABASE_URL: secretUrl, JWT_ACCESS_SECRET: "tiny-key", JWT_REFRESH_SECRET: "tiny-too", REDIS_URL: "redis://localhost:6379" });
       expect.unreachable();
     } catch (err) {
       expect(String(err)).not.toContain("s3cr3t-pass");
@@ -80,7 +82,7 @@ describe("loadConfig fails closed (SEC-06)", () => {
   });
 
   it("serves /docs by default only in development", () => {
-    const strong = { ...base, JWT_ACCESS_SECRET: randomBytes(24).toString("hex") };
+    const strong = { ...base, JWT_ACCESS_SECRET: randomBytes(24).toString("hex"), JWT_REFRESH_SECRET: randomBytes(24).toString("hex"), REDIS_URL: "rediss://cache.example.test:6379" };
     expect(loadConfig({ ...strong, NODE_ENV: "development" }).OPENAPI_ENABLED).toBe(true);
     expect(loadConfig({ ...strong, NODE_ENV: "test" }).OPENAPI_ENABLED).toBe(false);
     expect(loadConfig({ ...strong, NODE_ENV: "production" }).OPENAPI_ENABLED).toBe(false);
@@ -118,5 +120,62 @@ describe("TRUST_PROXY (SEC-15)", () => {
     for (const v of ["true", "TRUE", "6", "-1", "1.5", "everyone", "10.0.0.0/33", "loopback,,evil"]) {
       expect(() => loadConfig({ ...base, TRUST_PROXY: v }), v).toThrow(/TRUST_PROXY/);
     }
+  });
+});
+
+describe("JWT_REFRESH_SECRET, REDIS_URL and queue settings (Phase 2)", () => {
+  it.each(["development", "test", "production"])("refuses a missing, weak or placeholder refresh secret with NODE_ENV=%s", (NODE_ENV) => {
+    const rest = { ...base, NODE_ENV, REDIS_URL: "rediss://cache.example.test:6379" };
+    const { JWT_REFRESH_SECRET: _omit, ...withoutRefresh } = rest;
+    expect(() => loadConfig(withoutRefresh)).toThrow(/JWT_REFRESH_SECRET: is required/);
+    for (const JWT_REFRESH_SECRET of ["change-me", "short", "x".repeat(40), "change-me".padEnd(40, "0123456789")]) {
+      expect(() => loadConfig({ ...rest, JWT_REFRESH_SECRET }), JWT_REFRESH_SECRET).toThrow(/JWT_REFRESH_SECRET/);
+    }
+  });
+
+  it("refuses a refresh secret equal to the access secret, without echoing it", () => {
+    try {
+      loadConfig({ ...base, JWT_REFRESH_SECRET: SECRET });
+      expect.unreachable();
+    } catch (err) {
+      expect(String(err)).toMatch(/JWT_REFRESH_SECRET: must differ from JWT_ACCESS_SECRET/);
+      expect(String(err)).not.toContain(SECRET);
+    }
+  });
+
+  it("requires REDIS_URL (no inline fallback) and a redis URL", () => {
+    const { REDIS_URL: _omit, ...without } = base;
+    expect(() => loadConfig(without)).toThrow(/REDIS_URL: is required/);
+    expect(() => loadConfig({ ...base, REDIS_URL: "http://localhost:6379" })).toThrow(/REDIS_URL/);
+    expect(loadConfig({ ...base, REDIS_URL: "rediss://default:pw@cache.example.test:6379" }).REDIS_URL).toContain("rediss://");
+  });
+
+  it("requires TLS to Redis in production only", () => {
+    expect(() => loadConfig({ ...base, NODE_ENV: "production", REDIS_URL: "redis://cache.example.test:6379" })).toThrow(/REDIS_URL: must use TLS/);
+    expect(loadConfig({ ...base, NODE_ENV: "production", REDIS_URL: "rediss://cache.example.test:6379" }).NODE_ENV).toBe("production");
+    expect(loadConfig({ ...base, NODE_ENV: "development" }).REDIS_URL).toBe("redis://localhost:6379");
+  });
+
+  it("never echoes the Redis URL (it carries a password)", () => {
+    try {
+      loadConfig({ ...base, REDIS_URL: "mysql://default:hunter2-pass@cache.example.test:6379" });
+      expect.unreachable();
+    } catch (err) {
+      expect(String(err)).not.toContain("hunter2-pass");
+    }
+  });
+
+  it("bounds the refresh lifetime, defaults it and parses the worker switch", () => {
+    expect(loadConfig(base).JWT_REFRESH_TTL_DAYS).toBe(7);
+    expect(() => loadConfig({ ...base, JWT_REFRESH_TTL_DAYS: "0" })).toThrow(/JWT_REFRESH_TTL_DAYS/);
+    expect(() => loadConfig({ ...base, JWT_REFRESH_TTL_DAYS: "31" })).toThrow(/JWT_REFRESH_TTL_DAYS/);
+    expect(loadConfig(base).QUEUE_WORKER_ENABLED).toBe(true);
+    expect(loadConfig({ ...base, QUEUE_WORKER_ENABLED: "false" }).QUEUE_WORKER_ENABLED).toBe(false);
+    expect(() => loadConfig({ ...base, QUEUE_WORKER_ENABLED: "maybe" })).toThrow(/QUEUE_WORKER_ENABLED/);
+  });
+
+  it("validates the default login company slug", () => {
+    expect(loadConfig({ ...base, LOGIN_DEFAULT_COMPANY_SLUG: "lumbayan-demo" }).LOGIN_DEFAULT_COMPANY_SLUG).toBe("lumbayan-demo");
+    expect(() => loadConfig({ ...base, LOGIN_DEFAULT_COMPANY_SLUG: "Bad Slug" })).toThrow(/LOGIN_DEFAULT_COMPANY_SLUG/);
   });
 });

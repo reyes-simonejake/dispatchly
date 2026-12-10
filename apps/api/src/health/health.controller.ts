@@ -3,11 +3,13 @@ import { ApiOkResponse, ApiResponse, ApiTags } from "@nestjs/swagger";
 import { HealthResponse, ReadinessResponse } from "@dispatchly/shared";
 import type { Response } from "express";
 import { Public } from "../auth/decorators.js";
+import { SkipRateLimit } from "../common/rate-limit.guard.js";
 import { zodToOpenApi } from "../common/openapi.js";
 import { DbContextService } from "../db/db-context.service.js";
 
 @ApiTags("health")
 @Public()
+@SkipRateLimit()
 @Controller("health")
 export class HealthController {
   constructor(private readonly db: DbContextService) {}

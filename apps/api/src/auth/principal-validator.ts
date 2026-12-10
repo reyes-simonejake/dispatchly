@@ -13,7 +13,7 @@ export interface CurrentUserState {
   cityIds: readonly string[];
   /**
    * Tokens issued before this instant are revoked (logout everywhere, password reset, role change).
-   * Phase 2 seam: needs `users.sessionsValidAfter` from the db role; null/undefined until then.
+   * `users.sessionsValidAfter`, bumped only by app_revoke_sessions() (db handoff 2026-12-07 Phase 2).
    */
   sessionsValidAfter?: Date | null;
 }
@@ -49,9 +49,11 @@ export class DbPrincipalValidator implements PrincipalValidator {
   async staleReason(principal: Principal, issuedAt: Date): Promise<StaleReason | null> {
     const user = await this.db.tx.user.findFirst({
       where: { id: principal.userId, companyId: principal.companyId, deletedAt: null },
-      select: { role: true, active: true, cities: { select: { cityId: true } } },
+      select: { role: true, active: true, sessionsValidAfter: true, cities: { select: { cityId: true } } },
     });
-    const current = user ? { role: user.role, active: user.active, cityIds: user.cities.map((c) => c.cityId) } : null;
+    const current = user
+      ? { role: user.role, active: user.active, cityIds: user.cities.map((c) => c.cityId), sessionsValidAfter: user.sessionsValidAfter }
+      : null;
     return principalStaleReason(principal, issuedAt, current);
   }
 }

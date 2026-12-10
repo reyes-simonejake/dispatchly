@@ -72,7 +72,7 @@ export const LeadListQuery = PageQuery.extend({
   q: z.string().trim().min(1).max(100).optional(),
   createdFrom: IsoDateTime.optional(),
   createdTo: IsoDateTime.optional(),
-  /** `newest` = by arrival, `sla` = soonest deadline first (open leads only come first). */
+  /** `newest` = by arrival. `sla` = soonest deadline first, and only leads still awaiting first contact are returned. */
   sort: z.enum(["newest", "sla"]).default("newest"),
 });
 export type LeadListQuery = z.infer<typeof LeadListQuery>;

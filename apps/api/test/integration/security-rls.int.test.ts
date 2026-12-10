@@ -37,7 +37,7 @@ const ids = {
 const SECRET_HASH = "fixture-hash-" + randomBytes(8).toString("hex");
 
 const owner = new PrismaClient({ datasources: { db: { url } } });
-const config = loadConfig({ NODE_ENV: "test", DATABASE_URL: url, JWT_ACCESS_SECRET: randomBytes(24).toString("hex") });
+const config = loadConfig({ NODE_ENV: "test", DATABASE_URL: url, JWT_ACCESS_SECRET: randomBytes(24).toString("hex"), JWT_REFRESH_SECRET: randomBytes(24).toString("hex"), REDIS_URL: "redis://localhost:6379" });
 const prisma = new PrismaService(config);
 const db = new DbContextService(prisma, config);
 

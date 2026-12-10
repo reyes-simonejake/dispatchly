@@ -51,6 +51,28 @@ export class DbContextService {
     );
   }
 
+  /**
+   * Work BEFORE a session exists: the login, refresh and public-intake lookups. Switches to the app role with the
+   * statement and idle timeouts but sets NO `app.*` variable, so RLS sees no company and every table is closed;
+   * only the SECURITY DEFINER functions the database exposes for exactly this purpose can be called (db handoff
+   * 2026-12-07). The transaction handle is passed in and is NOT stored as the request context: `db.tx` stays
+   * unavailable here on purpose. Never call a table query from this.
+   */
+  runPreSession<T>(work: (tx: Tx) => Promise<T>): Promise<T> {
+    if (this.als.getStore()) throw new Error("Nested DB context: a pre-session lookup cannot run inside a request transaction");
+    const roleSql = setLocalRoleSql(this.config.DB_APP_ROLE);
+    const timeoutMs = String(this.config.DB_TX_TIMEOUT_MS);
+    return this.prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRawUnsafe(roleSql);
+        await tx.$executeRaw`SELECT set_config('statement_timeout', ${timeoutMs}, true),
+          set_config('idle_in_transaction_session_timeout', ${timeoutMs}, true)`;
+        return work(tx);
+      },
+      { timeout: this.config.DB_TX_TIMEOUT_MS, maxWait: 5_000 },
+    );
+  }
+
   /** Trusted server work for one company (webhooks, workers, public intake). Never call with a client-chosen company. */
   runAsSystem<T>(companyId: string, work: (tx: Tx) => Promise<T>): Promise<T> {
     return this.run(systemContext(companyId), work);

@@ -1,0 +1,29 @@
+import type { INestApplication } from "@nestjs/common";
+import { Test, type TestingModuleBuilder } from "@nestjs/testing";
+import { AppModule } from "../../src/app.module.js";
+import { configureApp } from "../../src/setup-app.js";
+import { APP_CONFIG, type AppConfig } from "../../src/config/config.module.js";
+import { DB_URL, F, randomSecret } from "./support.js";
+
+/** Boots the real AppModule against the real (test) database, the way main.ts does, minus Redis. */
+export async function bootApp(
+  customise: (b: TestingModuleBuilder) => TestingModuleBuilder = (b) => b,
+  env: Record<string, string> = {},
+): Promise<{ app: INestApplication; config: AppConfig; close: () => Promise<void> }> {
+  Object.assign(process.env, {
+    NODE_ENV: "test",
+    DATABASE_URL: DB_URL!,
+    JWT_ACCESS_SECRET: randomSecret(),
+    JWT_REFRESH_SECRET: randomSecret(),
+    REDIS_URL: "redis://localhost:6379",
+    QUEUE_WORKER_ENABLED: "false",
+    LOGIN_DEFAULT_COMPANY_SLUG: F.slug,
+    ...env,
+  });
+  const moduleRef = await customise(Test.createTestingModule({ imports: [AppModule] })).compile();
+  const app = moduleRef.createNestApplication({ logger: false });
+  const config = app.get<AppConfig>(APP_CONFIG);
+  configureApp(app, config);
+  await app.init();
+  return { app, config, close: () => app.close() };
+}

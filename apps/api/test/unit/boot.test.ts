@@ -8,7 +8,7 @@ import { configureApp } from "../../src/setup-app.js";
 import { createFakePrisma } from "./fake-prisma.js";
 
 const STRONG = "boot-test-secret-q7Lw0pZ3rT9vB2nX5cK8";
-const KEYS = ["NODE_ENV", "DATABASE_URL", "JWT_ACCESS_SECRET", "OPENAPI_ENABLED", "TRUST_PROXY"] as const;
+const KEYS = ["NODE_ENV", "DATABASE_URL", "JWT_ACCESS_SECRET", "OPENAPI_ENABLED", "TRUST_PROXY", "REDIS_URL"] as const;
 
 /** SEC-06: the whole application (not only loadConfig) refuses to start with an unsafe environment. */
 describe("application boot (SEC-06)", () => {
@@ -17,6 +17,7 @@ describe("application boot (SEC-06)", () => {
     for (const k of KEYS) saved[k] = process.env[k];
     for (const k of KEYS) delete process.env[k];
     process.env.DATABASE_URL = "postgresql://unit@localhost:1/none";
+    process.env.REDIS_URL = "rediss://cache.example.test:6379";
   });
   afterEach(() => {
     for (const k of KEYS) {
