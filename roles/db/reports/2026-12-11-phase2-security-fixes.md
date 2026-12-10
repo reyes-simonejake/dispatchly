@@ -1,6 +1,6 @@
 # db: Phase 2 security fixes (SEC-17, 19 part, 20, 21, 27)
 
-**Status:** done; verified on PGlite 0.6.3, not on a real Postgres server (Docker was not running; Neon not touched)
+**Status:** done. Local runs on PGlite 0.6.3 (Docker was not running; Neon not touched). CI on PR #42 passed, including the integration job on Postgres 16. `verify` is not part of CI, so it has only run on PGlite.
 **Skills used:** prisma-orm-setup (Prisma 6 kept), supabase-postgres-best-practices, owasp-security
 **Branch:** `db/phase2-security-fixes` from `main` at `cc43542`. Review: PR #39. Does not depend on PR #40.
 **Decision applied (user, 2026-12-11):** STAFF see only their own jobs and leads, and what is tied to them.
