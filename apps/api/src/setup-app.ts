@@ -3,6 +3,7 @@ import { DocumentBuilder, SwaggerModule } from "@nestjs/swagger";
 import { ProblemDetails } from "@dispatchly/shared";
 import type { NextFunction, Request, Response } from "express";
 import helmet from "helmet";
+import { jsonOnly } from "./common/json-only.js";
 import { standardSchemaConverter, zodToOpenApi } from "./common/openapi.js";
 import type { AppConfig } from "./config/env.js";
 
@@ -39,6 +40,9 @@ export function configureApp(app: INestApplication, config: AppConfig): void {
     credentials: false,
     maxAge: 600,
   });
+
+  // SEC-25: after CORS so the browser can read the 415, before the body parsers (Nest adds them at init).
+  app.use(jsonOnly);
 
   if (config.OPENAPI_ENABLED) {
     const doc = SwaggerModule.createDocument(

@@ -1,4 +1,4 @@
-/** SEC-16: the intake limit must not depend on headers the client chooses. */
+/** SEC-16 (intake limit must not depend on headers the client chooses) and SEC-25 (cross-site form posts). */
 import type { INestApplication } from "@nestjs/common";
 import { PrismaClient } from "@prisma/client";
 import request from "supertest";
@@ -60,3 +60,23 @@ describe("SEC-16: the hourly intake limit", () => {
   });
 });
 
+describe("SEC-25: only JSON bodies are accepted", () => {
+  it.each([
+    ["application/x-www-form-urlencoded", () => new URLSearchParams(body()).toString()],
+    ["text/plain", () => JSON.stringify(body())],
+    ["multipart/form-data; boundary=x", () => '--x\r\nContent-Disposition: form-data; name="name"\r\n\r\nx\r\n--x--\r\n'],
+  ])("answers 415 to a cross-site %s post and stores nothing", async (type, payload) => {
+    await boot();
+    const r = await request(app.getHttpServer()).post("/leads").set("Origin", "https://elsewhere.test").set("Content-Type", type).send(payload());
+    expect(r.status).toBe(415);
+    expect(r.headers["content-type"]).toContain("application/problem+json");
+    expect(await owner.lead.count({ where: { companyId: F.company } })).toBe(0);
+    await close();
+  });
+
+  it("still accepts application/json with a charset", async () => {
+    await boot();
+    await request(app.getHttpServer()).post("/leads").set("Content-Type", "application/json; charset=utf-8").send(JSON.stringify(body())).expect(201);
+    await close();
+  });
+});

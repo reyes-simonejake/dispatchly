@@ -25,6 +25,7 @@ export class IntakeController {
   @ApiResponse({ status: 400, ...problemResponse("The body is not valid (`validation_failed` with field paths).") })
   @ApiResponse({ status: 404, ...problemResponse("Unknown or disabled widget key (`not_found`).") })
   @ApiResponse({ status: 413, ...problemResponse("The body is larger than 32 KB.") })
+  @ApiResponse({ status: 415, ...problemResponse("The body is not application/json (`unsupported_media_type`). Form posts are refused.") })
   @ApiResponse({ status: 422, ...problemResponse("City or service not available (`unknown_city_or_service`) or a value the database refused.") })
   @ApiResponse({ status: 429, ...problemResponse("Too many submissions from this network address, or for this company this hour. See Retry-After.") })
   submit(@Body({ schema: PublicLeadInput }) body: PublicLeadInput, @Req() req: Request): Promise<PublicLeadReceipt> {
