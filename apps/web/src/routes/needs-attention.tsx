@@ -98,7 +98,7 @@ export function NeedsAttentionTable({ limit = 7 }: { limit?: number }) {
   const now = useNow();
   const lk = useLookups();
   const navigate = useNavigate();
-  const leads = useQuery(queries.leads(scope));
+  const leads = useQuery(queries.demoLeads(scope));
   const invoices = useQuery(queries.invoices(scope));
 
   if (leads.isError || invoices.isError) return <ErrorState what="your to-do list" error={leads.error ?? invoices.error} onRetry={() => void Promise.all([leads.refetch(), invoices.refetch()])} />;
