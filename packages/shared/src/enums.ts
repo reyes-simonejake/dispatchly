@@ -71,3 +71,30 @@ export type CommissionKind = z.infer<typeof CommissionKind>;
 /** Owner: backend. DB enum "AuditAction". */
 export const AuditAction = z.enum(["CREATE", "UPDATE", "DELETE", "LOGIN", "OVERRIDE"]);
 export type AuditAction = z.infer<typeof AuditAction>;
+
+/** Owner: backend. DB enum "MessageKind" (why a message in the sent-messages log was sent). */
+export const MessageKind = z.enum([
+  "LEAD_ASSIGNED",
+  "LEAD_REASSIGNED",
+  "SLA_BREACH_ALERT",
+  "FIRST_RESPONSE",
+  "QUOTE_SENT",
+  "BOOKING_CONFIRMED",
+  "JOB_REMINDER",
+  "JOB_ASSIGNED",
+  "JOB_COMPLETE",
+  "INVOICE_SENT",
+  "PAYMENT_REMINDER",
+  "PAYMENT_RECEIVED",
+  "REVIEW_REQUEST",
+  "MANUAL",
+]);
+export type MessageKind = z.infer<typeof MessageKind>;
+
+/** Owner: backend. DB enum "MessageChannel". */
+export const MessageChannel = z.enum(["EMAIL", "SMS", "IN_APP"]);
+export type MessageChannel = z.infer<typeof MessageChannel>;
+
+/** Owner: backend. DB enum "MessageStatus". */
+export const MessageStatus = z.enum(["SENT", "DELIVERED", "FAILED", "SKIPPED"]);
+export type MessageStatus = z.infer<typeof MessageStatus>;

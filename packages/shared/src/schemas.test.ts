@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   AuditAction,
+  MessageChannel,
+  MessageKind,
+  MessageStatus,
   BookingStatus,
   CommissionKind,
   CompanySettingsInput,
@@ -47,6 +50,9 @@ describe("enums mirror prisma/schema.prisma exactly", () => {
     [PriceItemKind, ["BASE", "EXTRA", "ADDON"]],
     [CommissionKind, ["PERCENT", "FLAT", "TIERED"]],
     [AuditAction, ["CREATE", "UPDATE", "DELETE", "LOGIN", "OVERRIDE"]],
+    [MessageKind, ["LEAD_ASSIGNED", "LEAD_REASSIGNED", "SLA_BREACH_ALERT", "FIRST_RESPONSE", "QUOTE_SENT", "BOOKING_CONFIRMED", "JOB_REMINDER", "JOB_ASSIGNED", "JOB_COMPLETE", "INVOICE_SENT", "PAYMENT_REMINDER", "PAYMENT_RECEIVED", "REVIEW_REQUEST", "MANUAL"]],
+    [MessageChannel, ["EMAIL", "SMS", "IN_APP"]],
+    [MessageStatus, ["SENT", "DELIVERED", "FAILED", "SKIPPED"]],
   ] as const)("%#", (schema, values) => {
     expect(schema.options).toEqual(values);
   });
