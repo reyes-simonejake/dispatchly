@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Inject, Injectable } from "@nestjs/common";
 import type { LoginInput, LoginResponse, Role, Session } from "@dispatchly/shared";
+import { clientAddressKey } from "../common/client-address.js";
 import { FixedWindowLimiter } from "../common/rate-limiter.js";
 import { ProblemException } from "../common/problem-details.js";
 import { APP_CONFIG, type AppConfig } from "../config/config.module.js";
@@ -13,8 +14,15 @@ import type { Principal } from "./principal.js";
 import { decideRefresh, generateRefreshToken, hashRefreshToken, refreshExpiry } from "./refresh-token.js";
 import { decryptTotpSecret, matchTotpStep } from "./totp.js";
 
-/** Failed or repeated logins allowed per company + email in 15 minutes (in addition to the per-address route limit). */
+/**
+ * SEC-22. Login attempts per account FROM ONE ADDRESS in 15 minutes (in addition to the per-address route limit).
+ * Keyed on both, so a stranger guessing at an account locks out their own address, not its owner.
+ */
 export const LOGIN_ACCOUNT_LIMIT = 10;
+/** Attempts per account from ALL addresses together in 15 minutes: the ceiling against a distributed guesser. */
+export const LOGIN_ACCOUNT_CEILING = 100;
+/** Wrong 2FA codes per account in 15 minutes, any address. Only someone holding the password can reach this. */
+export const TOTP_FAILURE_LIMIT = 10;
 export const LOGIN_ACCOUNT_WINDOW_MS = 15 * 60 * 1000;
 
 const unauthorized = (code: string, detail: string) =>
@@ -28,7 +36,15 @@ const refreshReused = () => unauthorized("refresh_reused", "This session was clo
 
 interface ClientInfo {
   userAgent: string | undefined;
+  /** Login only: the second half of the lockout key. */
+  ip?: string | undefined;
 }
+
+const loginLocked = (retryAfterSec: number) =>
+  new ProblemException(
+    { type: "about:blank", title: "Too Many Requests", status: 429, detail: `Too many sign-in attempts. Try again in ${retryAfterSec} seconds.`, code: "too_many_requests" },
+    retryAfterSec,
+  );
 
 interface UserRow {
   id: string;
@@ -49,7 +65,9 @@ type RotateOutcome = { kind: "ok"; response: LoginResponse } | { kind: "reuse"; 
  */
 @Injectable()
 export class AuthService {
-  private readonly accountLimiter = new FixedWindowLimiter(LOGIN_ACCOUNT_LIMIT, LOGIN_ACCOUNT_WINDOW_MS);
+  private readonly pairLimiter = new FixedWindowLimiter(LOGIN_ACCOUNT_LIMIT, LOGIN_ACCOUNT_WINDOW_MS);
+  private readonly accountLimiter = new FixedWindowLimiter(LOGIN_ACCOUNT_CEILING, LOGIN_ACCOUNT_WINDOW_MS);
+  private readonly totpFailures = new FixedWindowLimiter(TOTP_FAILURE_LIMIT, LOGIN_ACCOUNT_WINDOW_MS);
 
   constructor(
     private readonly db: DbContextService,
@@ -62,16 +80,13 @@ export class AuthService {
 
   async login(input: LoginInput, client: ClientInfo, now: Date = new Date()): Promise<LoginResponse> {
     const slug = (input.companySlug ?? this.config.LOGIN_DEFAULT_COMPANY_SLUG ?? "").toLowerCase();
-    const limited = this.accountLimiter.hit(`${slug}|${input.email}`);
-    if (!limited.allowed) {
-      throw new ProblemException({
-        type: "about:blank",
-        title: "Too Many Requests",
-        status: 429,
-        detail: `Too many sign-in attempts. Try again in ${limited.retryAfterSec} seconds.`,
-        code: "too_many_requests",
-      });
-    }
+    const account = `${slug}|${input.email}`;
+    const pair = `${account}|${clientAddressKey(client.ip)}`;
+    // The pair first: attempts refused there must not count towards the account-wide ceiling.
+    const fromHere = this.pairLimiter.hit(pair);
+    if (!fromHere.allowed) throw loginLocked(fromHere.retryAfterSec);
+    const overall = this.accountLimiter.hit(account);
+    if (!overall.allowed) throw loginLocked(overall.retryAfterSec);
 
     const found = slug
       ? await this.db.runPreSession(async (tx) => {
@@ -88,7 +103,17 @@ export class AuthService {
     const passwordOk = await this.passwords.verifyOrDecoy(found?.passwordHash ?? null, input.password);
     if (!found || !passwordOk || !found.active) throw invalidCredentials();
     // Second factor, only after the password was right. The attempt stays counted against the account until it passes.
-    const totpStep = found.totpSecretEnc === null ? null : this.verifyTotp(found.id, found.totpSecretEnc, input.totp, now);
+    let totpStep: number | null = null;
+    if (found.totpSecretEnc !== null) {
+      const codes = this.totpFailures.peek(account);
+      if (!codes.allowed) throw loginLocked(codes.retryAfterSec);
+      try {
+        totpStep = this.verifyTotp(found.id, found.totpSecretEnc, input.totp, now);
+      } catch (err) {
+        if (input.totp) this.totpFailures.hit(account);
+        throw err;
+      }
+    }
 
     const issued = await this.db.runAsSystem(found.companyId, async (tx) => {
       const user = await this.loadUser(tx, found.id);
@@ -105,7 +130,7 @@ export class AuthService {
     });
     if (!issued) throw invalidCredentials();
     if (issued === "replayed") throw totpInvalid();
-    this.accountLimiter.reset(`${slug}|${input.email}`);
+    this.pairLimiter.reset(pair);
     return issued;
   }
 

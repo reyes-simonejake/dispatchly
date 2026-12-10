@@ -5,6 +5,8 @@ export interface RateLimitResult {
   remaining: number;
   /** Whole seconds until the window resets (at least 1 when blocked). */
   retryAfterSec: number;
+  /** True for the one hit that first went over the limit in this window (to record a lockout once). */
+  justBlocked?: boolean;
 }
 
 /**
@@ -43,6 +45,7 @@ export class FixedWindowLimiter {
       allowed,
       remaining: allowed ? this.limit - w.count : 0,
       retryAfterSec: allowed ? 0 : Math.max(1, Math.ceil((w.resetAt - t) / 1000)),
+      justBlocked: w.count === this.limit + 1,
     };
   }
 

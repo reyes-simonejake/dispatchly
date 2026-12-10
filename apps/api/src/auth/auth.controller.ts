@@ -22,9 +22,9 @@ export class AuthController {
   @ApiOkResponse({ description: "Signed in. The refresh token is single-use: store the new one every time.", schema: zodToOpenApi(LoginResponse) })
   @ApiResponse({ status: 400, ...problemResponse("The body is not valid.") })
   @ApiResponse({ status: 401, ...problemResponse("`invalid_credentials` (bad email or password, any reason). After a correct password on a 2FA account: `totp_required` (send `totp`), `totp_invalid` (wrong or already used code) or `totp_not_supported` (the server cannot verify codes).") })
-  @ApiResponse({ status: 429, ...problemResponse("Too many attempts. See the Retry-After header.") })
+  @ApiResponse({ status: 429, ...problemResponse("Too many attempts for this account from your address (or, rarely, from everywhere). See the Retry-After header.") })
   login(@Body({ schema: LoginInput }) body: LoginInput, @Req() req: AuthenticatedRequest): Promise<LoginResponse> {
-    return this.auth.login(body, { userAgent: req.headers["user-agent"] });
+    return this.auth.login(body, { userAgent: req.headers["user-agent"], ip: req.ip });
   }
 
   /** Trades a refresh token for a new access token AND a new refresh token. The old refresh token stops working. */
