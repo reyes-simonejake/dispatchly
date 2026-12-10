@@ -34,13 +34,13 @@ export class AuthController {
   @HttpCode(200)
   @ApiBody({ schema: zodToOpenApi(RefreshInput, "input") })
   @ApiOkResponse({ description: "New token pair and the current session.", schema: zodToOpenApi(LoginResponse) })
-  @ApiResponse({ status: 401, ...problemResponse("`refresh_invalid` (unknown or expired) or `refresh_reused` (an old token came back: the whole login was closed).") })
+  @ApiResponse({ status: 401, ...problemResponse("`refresh_invalid` (unknown, expired, or the login is older than 30 days) or `refresh_reused` (an old token came back: the whole login was closed).") })
   @ApiResponse({ status: 429, ...problemResponse("Too many requests.") })
   refresh(@Body({ schema: RefreshInput }) body: RefreshInput, @Req() req: AuthenticatedRequest): Promise<LoginResponse> {
     return this.auth.refresh(body.refreshToken, { userAgent: req.headers["user-agent"] });
   }
 
-  /** Ends this login. The token is the proof, so no access token is needed. Always 204. */
+  /** Ends this login and every access token of the user issued so far (other devices just refresh). The refresh token is the proof. Always 204. */
   @Public()
   @RateLimit({ limit: 60, windowSec: 60 })
   @Post("logout")

@@ -51,7 +51,15 @@ export function decideRefresh(row: RefreshTokenRow | null, now: Date): RefreshDe
   return { action: "rotate" };
 }
 
-/** Pure. Absolute expiry of a refresh token issued at `now`. */
-export function refreshExpiry(now: Date, ttlDays: number): Date {
-  return new Date(now.getTime() + ttlDays * 24 * 60 * 60 * 1000);
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Pure (SEC-23). The moment a login ends however often it is rotated. */
+export function sessionEnd(loggedInAt: Date, maxDays: number): Date {
+  return new Date(loggedInAt.getTime() + maxDays * DAY_MS);
+}
+
+/** Pure. Absolute expiry of a refresh token issued at `now`, never past the end of its login. */
+export function refreshExpiry(now: Date, ttlDays: number, loginEndsAt?: Date): Date {
+  const expiry = new Date(now.getTime() + ttlDays * DAY_MS);
+  return loginEndsAt && loginEndsAt < expiry ? loginEndsAt : expiry;
 }

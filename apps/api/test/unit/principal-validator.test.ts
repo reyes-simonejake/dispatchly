@@ -54,6 +54,8 @@ describe("access token lifetime (SEC-10)", () => {
     const before = Date.now();
     const v = await svc.verify(token);
     expect(Math.abs(v.issuedAt.getTime() - before)).toBeLessThan(2000);
-    expect(v.expiresAt.getTime() - v.issuedAt.getTime()).toBe(600_000);
+    // issuedAt keeps milliseconds (SEC-23); `exp` is counted from the whole second.
+    expect(v.expiresAt.getTime() - v.issuedAt.getTime()).toBeLessThanOrEqual(600_000);
+    expect(v.expiresAt.getTime() - v.issuedAt.getTime()).toBeGreaterThan(599_000);
   });
 });

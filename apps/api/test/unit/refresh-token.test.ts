@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decideRefresh, deriveFingerprintKey, generateRefreshToken, hashRefreshToken, refreshExpiry } from "../../src/auth/refresh-token.js";
+import { decideRefresh, deriveFingerprintKey, generateRefreshToken, hashRefreshToken, refreshExpiry, sessionEnd } from "../../src/auth/refresh-token.js";
 
 const SECRET = "refresh-test-secret-Qw3Er5Ty7Ui9Op1As";
 const now = new Date("2026-12-07T09:00:00.000Z");
@@ -56,5 +56,15 @@ describe("refreshExpiry", () => {
   it("adds whole days in UTC", () => {
     expect(refreshExpiry(now, 7).toISOString()).toBe("2026-12-14T09:00:00.000Z");
     expect(refreshExpiry(now, 1).toISOString()).toBe("2026-12-08T09:00:00.000Z");
+  });
+});
+
+describe("SEC-23: absolute session lifetime", () => {
+  const login = new Date("2026-01-01T00:00:00Z");
+  it("caps each new refresh token at the end of the login", () => {
+    const end = sessionEnd(login, 30);
+    expect(end.toISOString()).toBe("2026-01-31T00:00:00.000Z");
+    expect(refreshExpiry(new Date("2026-01-30T00:00:00Z"), 7, end)).toEqual(end);
+    expect(refreshExpiry(new Date("2026-01-02T00:00:00Z"), 7, end).toISOString()).toBe("2026-01-09T00:00:00.000Z");
   });
 });

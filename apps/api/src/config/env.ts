@@ -125,6 +125,8 @@ export const EnvSchema = z
       .optional(),
     /** Refresh token lifetime in days (default 7, at most 30). A refresh token is single-use and rotates. */
     JWT_REFRESH_TTL_DAYS: z.coerce.number().int().min(1).max(30).default(7),
+    /** SEC-23: a login ends this many days after it started, however often its refresh token rotates. */
+    SESSION_MAX_DAYS: z.coerce.number().int().min(1).max(90).default(30),
     JWT_ISSUER: z.string().min(1).default("dispatchly-api"),
     JWT_AUDIENCE: z.string().min(1).default("dispatchly-web"),
     /** Access token lifetime in seconds (default 10 minutes, at most 15; SEC-10). Used by POST /auth/login and /auth/refresh. */

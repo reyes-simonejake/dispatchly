@@ -11,7 +11,7 @@ import { AccessTokenService } from "./access-token.service.js";
 import { PasswordService } from "./password.service.js";
 import { PRINCIPAL_VALIDATOR, type PrincipalValidator } from "./principal-validator.js";
 import type { Principal } from "./principal.js";
-import { decideRefresh, generateRefreshToken, hashRefreshToken, refreshExpiry } from "./refresh-token.js";
+import { decideRefresh, generateRefreshToken, hashRefreshToken, refreshExpiry, sessionEnd } from "./refresh-token.js";
 import { decryptTotpSecret, matchTotpStep } from "./totp.js";
 
 /**
@@ -55,7 +55,7 @@ interface UserRow {
   cityIds: string[];
 }
 
-type RotateOutcome = { kind: "ok"; response: LoginResponse } | { kind: "reuse"; userId: string } | { kind: "invalid" };
+type RotateOutcome = { kind: "ok"; response: LoginResponse } | { kind: "reuse"; userId: string } | { kind: "invalid" } | { kind: "expired" };
 
 /**
  * Login, refresh-token rotation and logout. Everything here runs before (or instead of) a normal request session:
@@ -167,22 +167,33 @@ export class AuthService {
       if (retired.count !== 1) return { kind: "reuse", userId: row.userId };
       const user = await this.loadUser(tx, row.userId);
       if (!user || !user.active) return { kind: "invalid" };
-      const response = await this.issueSession(tx, row.companyId, user, row.familyId, client, now, row.id);
+      // SEC-23: the login's first token marks its start; past the maximum age the person signs in again.
+      const first = await tx.refreshToken.findFirst({ where: { familyId: row.familyId, companyId: row.companyId }, orderBy: { createdAt: "asc" }, select: { createdAt: true } });
+      const endsAt = sessionEnd(first?.createdAt ?? now, this.config.SESSION_MAX_DAYS);
+      if (endsAt <= now) return { kind: "expired" };
+      const response = await this.issueSession(tx, row.companyId, user, row.familyId, client, now, row.id, endsAt);
       return { kind: "ok", response };
     });
 
     if (outcome.kind === "ok") return outcome.response;
+    // The old token is already retired and no other token of this login is live: nothing else to revoke.
+    if (outcome.kind === "expired") throw refreshInvalid();
     // The rotation above committed nothing for these two outcomes, so the family is revoked in a fresh transaction.
     await this.revokeFamily(row.companyId, row.familyId, row.userId, now);
     throw outcome.kind === "reuse" ? refreshReused() : refreshInvalid();
   }
 
-  /** Ends one login (its whole refresh family). Always succeeds from the caller's view: it reveals nothing about the token. */
+  /**
+   * Ends one login (its whole refresh family) and cuts the user's access tokens (SEC-23). Access tokens carry no
+   * login id, so the cut is per user: their other devices get one 401 `session_stale` and refresh. Always succeeds from the caller's view: it reveals nothing about the token. */
   async logout(refreshToken: string, now: Date = new Date()): Promise<void> {
     const row = await this.lookupRefresh(hashRefreshToken(this.config.JWT_REFRESH_SECRET, refreshToken));
     if (!row) return;
     await this.db.runAsSystem(row.companyId, async (tx) => {
-      await tx.refreshToken.updateMany({ where: { familyId: row.familyId, companyId: row.companyId, revokedAt: null }, data: { revokedAt: now } });
+      const ended = await tx.refreshToken.updateMany({ where: { familyId: row.familyId, companyId: row.companyId, revokedAt: null }, data: { revokedAt: now } });
+      // Only when something was still live: a replayed dead token must not keep cutting the user's access tokens.
+      if (ended.count === 0) return;
+      await tx.$queryRaw`SELECT app_revoke_sessions(${row.userId}::uuid)`;
     });
   }
 
@@ -236,9 +247,10 @@ export class AuthService {
     client: ClientInfo,
     now: Date,
     replacesId?: string,
+    loginEndsAt: Date = sessionEnd(now, this.config.SESSION_MAX_DAYS),
   ): Promise<LoginResponse> {
     const refreshToken = generateRefreshToken();
-    const refreshExpiresAt = refreshExpiry(now, this.config.JWT_REFRESH_TTL_DAYS);
+    const refreshExpiresAt = refreshExpiry(now, this.config.JWT_REFRESH_TTL_DAYS, loginEndsAt);
     const created = await tx.refreshToken.create({
       data: {
         companyId,
