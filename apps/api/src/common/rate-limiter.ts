@@ -46,6 +46,15 @@ export class FixedWindowLimiter {
     };
   }
 
+  /** Is `key` already used up? Counts nothing. */
+  peek(key: string): RateLimitResult {
+    const t = this.now();
+    const w = this.windows.get(key);
+    const used = !w || w.resetAt <= t ? 0 : w.count;
+    const allowed = used < this.limit;
+    return { allowed, remaining: Math.max(0, this.limit - used), retryAfterSec: allowed ? 0 : Math.max(1, Math.ceil((w!.resetAt - t) / 1000)) };
+  }
+
   /** Forgets a key (e.g. after a successful login clears the failure counter). */
   reset(key: string): void {
     this.windows.delete(key);

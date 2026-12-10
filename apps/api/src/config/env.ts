@@ -145,6 +145,8 @@ export const EnvSchema = z
         }
         return parsed;
       }),
+    /** SEC-16: website-form leads one company accepts per hour across all addresses (spam ceiling, per process). */
+    INTAKE_COMPANY_MAX_PER_HOUR: z.coerce.number().int().min(1).max(10_000).default(200),
     /**
      * Redis for BullMQ (routing, SLA timers). Required, no default: the API refuses to boot without it instead of
      * quietly doing queued work inline. Hosted Redis must use TLS (rediss://).

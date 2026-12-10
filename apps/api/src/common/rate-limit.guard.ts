@@ -2,6 +2,7 @@ import { type CanActivate, type ExecutionContext, Injectable, SetMetadata } from
 import { Reflector } from "@nestjs/core";
 import type { Response } from "express";
 import type { AuthenticatedRequest } from "../auth/request.js";
+import { clientAddressKey } from "./client-address.js";
 import { FixedWindowLimiter } from "./rate-limiter.js";
 import { ProblemException } from "./problem-details.js";
 
@@ -29,7 +30,7 @@ export function tooManyRequests(retryAfterSec: number): ProblemException {
     status: 429,
     detail: `Too many requests. Try again in ${retryAfterSec} seconds.`,
     code: "too_many_requests",
-  });
+  }, retryAfterSec);
 }
 
 function setRetryAfter(context: ExecutionContext, sec: number): void {
@@ -39,7 +40,7 @@ function setRetryAfter(context: ExecutionContext, sec: number): void {
 
 /**
  * Global guard, runs FIRST (before authentication): counts every request per client address (`req.ip`, which
- * honours TRUST_PROXY and nothing else, SEC-15). A route may set its own limit with @RateLimit; those counters are
+ * honours TRUST_PROXY and nothing else, SEC-15; IPv6 by /64, SEC-16). A route may set its own limit with @RateLimit; those counters are
  * separate per route so a noisy route cannot lock a client out of the others.
  */
 @Injectable()
@@ -54,7 +55,7 @@ export class IpRateLimitGuard implements CanActivate {
     const targets = [context.getHandler(), context.getClass()];
     if (this.reflector.getAllAndOverride<boolean>(SKIP_RATE_LIMIT, targets)) return true;
     const req = context.switchToHttp().getRequest<AuthenticatedRequest>();
-    const ip = req.ip ?? "unknown";
+    const ip = clientAddressKey(req.ip);
     const own = this.reflector.getAllAndOverride<RateLimitOptions | undefined>(RATE_LIMIT, targets);
     let limiter = this.defaults;
     if (own) {

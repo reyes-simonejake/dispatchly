@@ -1,0 +1,62 @@
+/** SEC-16: the intake limit must not depend on headers the client chooses. */
+import type { INestApplication } from "@nestjs/common";
+import { PrismaClient } from "@prisma/client";
+import request from "supertest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { QUEUE_PORT } from "../../src/queue/queue.port.js";
+import { bootApp } from "./app.js";
+import { FakeQueue } from "./fake-queue.js";
+import { cleanup, F, ownerClient, seedFixtures } from "./support.js";
+
+const owner: PrismaClient = ownerClient();
+let app: INestApplication;
+let close: () => Promise<void>;
+let n = 0;
+
+const body = () => ({ widgetKey: F.widgetKey, name: "Form Visitor", phone: `0917 600 ${String(++n).padStart(4, "0")}`, cityId: F.cityA, serviceId: F.svcRegular });
+const submit = (ip: string, userAgent = "UA") =>
+  request(app.getHttpServer()).post("/leads").set("X-Forwarded-For", ip).set("User-Agent", userAgent).send(body());
+const boot = async (env: Record<string, string> = {}) => {
+  ({ app, close } = await bootApp((b) => b.overrideProvider(QUEUE_PORT).useValue(new FakeQueue()), { TRUST_PROXY: "1", ...env }));
+};
+
+beforeAll(async () => {
+  await seedFixtures(owner);
+});
+beforeEach(async () => {
+  await owner.leadEvent.deleteMany({ where: { companyId: F.company } });
+  await owner.lead.deleteMany({ where: { companyId: F.company } });
+});
+afterAll(async () => {
+  delete process.env.INTAKE_COMPANY_MAX_PER_HOUR;
+  await cleanup(owner);
+  await owner.$disconnect();
+});
+
+describe("SEC-16: the hourly intake limit", () => {
+  it("counts one address whatever User-Agent it sends", async () => {
+    await boot();
+    for (let i = 0; i < 5; i++) await submit("203.0.113.5", `UA-${i}`).expect(201);
+    await submit("203.0.113.5", "UA-new").expect(429);
+    await close();
+  });
+
+  it("treats one IPv6 /64 as one address", async () => {
+    await boot();
+    for (let i = 1; i <= 5; i++) await submit(`2001:db8:1:2::${i}`).expect(201);
+    await submit("2001:db8:1:2:ffff:ffff:ffff:ffff").expect(429);
+    await submit("2001:db8:1:3::1").expect(201);
+    await close();
+  });
+
+  it("caps the stored leads of one company per hour across addresses, with Retry-After", async () => {
+    await boot({ INTAKE_COMPANY_MAX_PER_HOUR: "3" });
+    for (let i = 1; i <= 3; i++) await submit(`198.51.100.${i}`).expect(201);
+    const r = await submit("198.51.100.4").expect(429);
+    expect(Number(r.headers["retry-after"])).toBeGreaterThan(0);
+    expect(await owner.lead.count({ where: { companyId: F.company } })).toBe(3);
+    await close();
+    delete process.env.INTAKE_COMPANY_MAX_PER_HOUR;
+  });
+});
+
