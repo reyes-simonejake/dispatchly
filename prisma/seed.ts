@@ -707,7 +707,7 @@ export async function seed(prisma: PrismaClient): Promise<void> {
       ev("nena-r", lead, ci, "REPLIED", created + 28 * MIN, "First contact made by phone.", second.id));
     msg("nena-reassigned", ci, {
       when: created + 12 * MIN + 500, kind: "LEAD_REASSIGNED", channel: "IN_APP", status: "SENT", template: "lead.reassigned", recipientUserId: second.id,
-      subject: "Lead moved to you: Nena Tolentino", body: `${mgr.name} moved Nena Tolentino to you at the customer's request.`,
+      subject: "Lead moved to you: Nena Tolentino", body: `${mgr.name} moved Nena Tolentino to you. Please follow up.`,
       leadId: lead, actorId: mgr.id,
     });
     // A failed first attempt and its retry, so the failed-delivery list has something to show.
