@@ -81,7 +81,6 @@ export function WeekGrid({ jobs, weekStart, people, onOpenDay }: { jobs: Job[]; 
                               <li key={j.id}>
                                 <Link
                                   to={`/jobs?open=${j.id}`}
-                                  aria-label={`${formatTime(j.startsAt)}, ${j.customerName}, ${JOB_STATUS[j.status].label}${clash ? ", clashes with another job" : ""}`}
                                   className={cn(
                                     "flex h-7 min-w-0 items-center gap-1 pointer-coarse:h-11 rounded-md px-1.5 text-[11px] outline-none transition-[translate,box-shadow] hover:-translate-y-px hover:shadow-pop focus-visible:ring-3 focus-visible:ring-ring/50",
                                     TONE[j.status],
@@ -89,8 +88,9 @@ export function WeekGrid({ jobs, weekStart, people, onOpenDay }: { jobs: Job[]; 
                                   )}
                                 >
                                   <Icon aria-hidden className="size-3 shrink-0" />
-                                  <span className="shrink-0 nums">{formatTime(j.startsAt)}</span>
-                                  <span className="truncate">{j.customerName}</span>
+                                  <span className="sr-only">{`${formatTime(j.startsAt)}, ${j.customerName}, ${JOB_STATUS[j.status].label}${clash ? ", clashes with another job" : ""}`}</span>
+                                  <span aria-hidden className="shrink-0 nums">{formatTime(j.startsAt)}</span>
+                                  <span aria-hidden className="truncate">{j.customerName}</span>
                                 </Link>
                               </li>
                             );

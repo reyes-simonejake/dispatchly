@@ -100,7 +100,6 @@ function JobBlock({
           onClickCapture={onClickCapture}
           aria-roledescription={editable ? "movable job" : undefined}
           aria-describedby={editable ? "cal-move-help" : undefined}
-          aria-label={`${job.customerName}, ${lk.service(job.serviceId)}, ${time}, ${status.label}${clash ? ", clashes with another job" : ""}`}
           style={{
             left: `calc(${pct(start)}% + 2px)`,
             width: `max(1.75rem, calc(${pct(end - start)}% - 4px))`,
@@ -122,8 +121,9 @@ function JobBlock({
               <span aria-hidden className={cn(handle, "right-0.5")} onPointerDown={(e) => (e.stopPropagation(), onPointerDown(e, "end"))} />
             </>
           ) : null}
+          <span className="sr-only">{`${job.customerName}, ${lk.service(job.serviceId)}, ${time}, ${status.label}${clash ? ", clashes with another job" : ""}`}</span>
           {clash ? <TriangleAlert aria-hidden className="mt-px size-3.5 shrink-0" /> : <Icon aria-hidden className="mt-px size-3.5 shrink-0" />}
-          <span className="grid min-w-0 gap-0.5 leading-tight">
+          <span aria-hidden className="grid min-w-0 gap-0.5 leading-tight">
             <span className={cn("truncate font-medium", job.status === "CANCELLED" && "line-through")}>{job.customerName}</span>
             {short && !editing ? null : (
               <span className={cn("truncate nums", job.status === "IN_PROGRESS" ? "text-ink-foreground/75" : "text-muted-foreground")}>{editing ? time : `${lk.service(job.serviceId)} · ${formatTime(job.startsAt)}`}</span>
