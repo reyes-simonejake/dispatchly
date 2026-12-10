@@ -261,8 +261,8 @@ export function DataTable<T extends RowData>(props: DataTableProps<T>) {
       className="surface-card flex min-w-0 flex-col gap-4 p-5 sm:p-6"
     >
       {/* Toolbar: one row, every control 36px, wraps cleanly on narrow screens. */}
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        <div className="min-w-0">{segments}</div>
+      <div className="flex flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-center lg:justify-between">
+        <div className="max-w-full min-w-0">{segments}</div>
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
           {filters}
           <DropdownMenu>
@@ -375,7 +375,7 @@ export function DataTable<T extends RowData>(props: DataTableProps<T>) {
                           type="button"
                           onClick={header.column.getToggleSortingHandler()}
                           className={cn(
-                            "group/sort -mx-1.5 inline-flex h-7 items-center gap-1 rounded-md px-1.5 outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50",
+                            "group/sort -mx-1.5 inline-flex h-7 items-center pointer-coarse:h-10 gap-1 rounded-md px-1.5 outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50",
                             align === "right" && "flex-row-reverse",
                             sorted && "text-foreground",
                           )}

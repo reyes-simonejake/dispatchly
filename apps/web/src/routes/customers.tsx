@@ -210,6 +210,7 @@ function CustomersTable({ customers }: { customers: Customer[] }) {
         segments={
           <SegmentTabs
             label="Show customers"
+            noun={["customer", "customers"]}
             value={url.segment}
             onChange={url.setSegment}
             segments={(Object.keys(labels) as Seg[]).map((s) => ({ value: s, label: labels[s], count: searched.filter((c) => inSeg(c, s, now, dups)).length }))}

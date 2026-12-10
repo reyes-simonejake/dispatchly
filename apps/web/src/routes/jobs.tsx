@@ -333,7 +333,7 @@ function JobsTable({ jobs }: { jobs: Job[] }) {
       <button
         type="button"
         onClick={() => (url.setFilter("from", null), url.setFilter("to", null))}
-        className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-ink pr-2.5 pl-3.5 text-sm font-medium text-ink-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+        className="inline-flex h-9 shrink-0 items-center pointer-coarse:h-11 gap-1.5 rounded-full bg-ink pr-2.5 pl-3.5 text-sm font-medium text-ink-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
       >
         Week of {formatDate(new Date(Date.parse(from) + DAY).toISOString())}
         <X aria-hidden className="size-4" />
@@ -411,7 +411,7 @@ function JobsTable({ jobs }: { jobs: Job[] }) {
         activeRowId={url.open}
         panelKey={url.segment}
         panelOrder={segs}
-        segments={<SegmentTabs label="Show jobs" value={url.segment} onChange={url.setSegment} segments={segs.map((s) => ({ value: s, label: labels[s], count: searched.filter((j) => inSeg(j, s, now)).length }))} />}
+        segments={<SegmentTabs label="Show jobs" noun={["job", "jobs"]} value={url.segment} onChange={url.setSegment} segments={segs.map((s) => ({ value: s, label: labels[s], count: searched.filter((j) => inSeg(j, s, now)).length }))} />}
         filters={toolbar}
         bulkActions={(selected) => (
           <button type="button" className={bulkButtonClass} onClick={() => exportCsv(selected)}>
@@ -437,8 +437,8 @@ function JobsTable({ jobs }: { jobs: Job[] }) {
               </div>
               {menu}
             </div>
-            <div className="flex items-center justify-between gap-3 text-sm">
-              <span className="nums">{formatDateTime(j.startsAt)}</span>
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 text-sm">
+              <span className="whitespace-nowrap nums">{formatDateTime(j.startsAt)}</span>
               <JobStatusLabel status={j.status} />
             </div>
           </div>

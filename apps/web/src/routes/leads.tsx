@@ -453,7 +453,7 @@ function LeadsTable({ leads }: { leads: InboxLead[] }) {
         rowMenu={(l) => <LeadContextMenu lead={l} actions={actions} lk={lk} />}
         panelKey={url.segment}
         panelOrder={segments.map((s) => s.value)}
-        segments={<SegmentTabs label="Show inquiries" segments={segments} value={url.segment} onChange={url.setSegment} />}
+        segments={<SegmentTabs label="Show inquiries" noun={["inquiry", "inquiries"]} segments={segments} value={url.segment} onChange={url.setSegment} />}
         filters={
           <>
             <SavedViews

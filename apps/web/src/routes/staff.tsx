@@ -232,6 +232,7 @@ function StaffTable({ staff }: { staff: StaffMember[] }) {
         segments={
           <SegmentTabs
             label="Show team"
+            noun={["person", "people"]}
             value={url.segment}
             onChange={url.setSegment}
             segments={(Object.keys(labels) as Seg[]).map((s) => ({ value: s, label: labels[s], count: searched.filter((m) => inSeg(m, s)).length }))}
