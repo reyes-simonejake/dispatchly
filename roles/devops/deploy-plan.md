@@ -9,7 +9,7 @@ Owner: devops. Status: **plan only**. No accounts created, nothing deployed. Fre
 | Web (`apps/web`, Vite SPA) | **Cloudflare Pages** | Vercel Hobby | Git integration gives a preview URL per PR/branch; static SPA needs no server; generous free bandwidth. Vercel Hobby is fine too (non-commercial demo). |
 | API (`apps/api`, NestJS + BullMQ workers) | **Render** free web service | Koyeb free instance | Native Node build or Dockerfile, health-check path, deploy hooks, one-click rollback. |
 | Postgres | **Neon** free | none | Serverless Postgres 16, pooled + direct URLs, branching (usable for PR preview DBs later). |
-| Redis | **Upstash** free | none | TLS Redis with a free tier; works with BullMQ via `rediss://` URL. |
+| Redis | **Upstash** free (Redis with TLS) | none | Free tier; works with BullMQ via the `rediss://` URL. The API refuses to boot in production on a `redis://` URL. Local and CI use `redis:7-alpine`; keep Upstash on a 7.x-compatible endpoint with `noeviction`. |
 
 ```
  browser ──► Cloudflare Pages (static, per-PR previews)
@@ -32,6 +32,20 @@ Owner: devops. Status: **plan only**. No accounts created, nothing deployed. Fre
 
 Migrations must be **expand/contract** (add column, backfill, deploy code, drop later). Then the previous API version still works against the new schema, which is what makes the rollback below safe.
 
+## Hosted API environment (Render env vars)
+
+| Name | Value | Notes |
+|---|---|---|
+| `NODE_ENV` | `production` | Fail-closed boot: placeholder secrets refused, `/docs` off, SEC-08 boot check. Without it a host accepts weak config. |
+| `TRUST_PROXY` | `1` | One platform proxy in front. Wrong values let clients spoof `X-Forwarded-For` (rate limits, audit IPs). |
+| `DATABASE_URL` | Neon pooled URL for `dispatchly_api` | Not the owner. Set its password once: `ALTER ROLE dispatchly_api PASSWORD '<generated>'` (see `prisma/README.md`). |
+| `REDIS_URL` | Upstash `rediss://` URL | TLS required in production. |
+| `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET` | two separate `openssl rand -base64 48` values | Refresh must differ from access. |
+| `QUEUE_WORKER_ENABLED` | `true` on exactly one API instance | The worker runs inside the API process (lead routing, delayed SLA reassign, sweep). Free tier is one instance, so leave `true`. If the API is ever scaled out, set `false` on the extra replicas. |
+| `OPENAPI_ENABLED` | empty | `/docs` must 404 in production. |
+
+**Post-deploy smoke (deploy job, to add when the deploy workflow exists):** `GET /health` 200 (waits out the cold start), `GET /health/ready` 200 (DB and Redis), `GET /docs` 404.
+
 ## Health endpoint contract (backend)
 
 - `GET /health` (liveness): 200 `{ "status": "ok" }`, no DB call, fast. Used by Render's health check and the uptime ping, so it must not wake Neon on every ping.
@@ -43,7 +57,7 @@ Migrations must be **expand/contract** (add column, backfill, deploy code, drop 
 |---|---|---|
 | Render | Spins down after ~15 min without traffic; first request takes up to ~1 min. BullMQ workers in the same process stop too, so delayed jobs (SLA reassign) fire late. | Web shows a "waking the demo server" state when the first API call is slow (frontend). Deploy verify waits up to 3 min. Optional uptime ping on `/health` every 10–14 min during demo hours (one service awake 24/7 is still within the monthly free instance hours, but check current limits). |
 | Neon | Compute suspends after ~5 min idle; resume adds a short delay (sub-second to a few seconds). | Prisma connect timeout ≥ 10 s; `/health` does not touch the DB so pings don't keep Neon awake. |
-| Upstash | No cold start, but the free tier caps commands. BullMQ polls Redis constantly and can use up a free quota. | Backend: one worker, larger `drainDelay` / `stalledInterval`, no repeatable jobs at high frequency. Watch the Upstash usage graph after first deploy. |
+| Upstash | No cold start, but the free tier caps commands. BullMQ polls Redis constantly and can use up a free quota. When Render spins the API down the worker stops with it; delayed SLA jobs then run when the API wakes (the sweep job is the safety net), so an SLA reassign can be late on the free tier. `/health/ready` PINGs Redis, so it counts against the quota: use only `/health` for uptime pings. | Backend: one worker, larger `drainDelay` / `stalledInterval`, no repeatable jobs at high frequency. Watch the Upstash usage graph after first deploy. |
 | Cloudflare Pages | Static CDN, no cold start. | none |
 
 ## Required secrets (where they live)
@@ -55,7 +69,8 @@ Nothing below is ever committed. `.env.example` documents names only.
 | `DATABASE_URL` (Neon pooled) | Render env vars; GitHub `production` environment secret | API runtime; deploy migrate step |
 | `DIRECT_URL` (Neon direct) | GitHub `production` environment secret (Render too if Prisma config needs it at runtime) | `prisma migrate deploy` |
 | `REDIS_URL` (Upstash `rediss://`) | Render env vars | API + workers |
-| `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET` | Render env vars | API |
+| `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET` | Render env vars | API (two different generated values) |
+| `NODE_ENV=production`, `TRUST_PROXY=1`, `QUEUE_WORKER_ENABLED`, `JWT_REFRESH_TTL_DAYS`, `LOGIN_DEFAULT_COMPANY_SLUG` | Render env vars (not secret) | API (see Hosted API environment) |
 | `STRIPE_SECRET_KEY` (`sk_test_` only), `STRIPE_WEBHOOK_SECRET` | Render env vars | API (Phase 4) |
 | `RESEND_API_KEY` (optional) | Render env vars | API |
 | `CORS_ORIGINS` | Render env vars (not secret) | API: production web URL + the Pages preview domain pattern |

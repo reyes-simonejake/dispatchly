@@ -13,7 +13,7 @@
     "test:integration": {
       "dependsOn": ["^build"],
       "cache": false,
-      "passThroughEnv": ["DATABASE_URL", "DIRECT_URL", "REDIS_URL", "NODE_ENV", "DB_APP_ROLE"]
+      "passThroughEnv": ["DATABASE_URL", "DIRECT_URL", "REDIS_URL", "NODE_ENV", "DB_APP_ROLE", "JWT_ACCESS_SECRET", "JWT_REFRESH_SECRET", "JWT_REFRESH_TTL_DAYS", "QUEUE_WORKER_ENABLED", "LOGIN_DEFAULT_COMPANY_SLUG"]
     },
     "db:migrate:deploy": {
       "cache": false,

@@ -22,8 +22,8 @@ graph TD
 | lint / typecheck / unit | `pnpm lint`, `pnpm typecheck`, `pnpm test` (Turbo, only packages that define the task) | none | 10 / 10 / 15 min |
 | build | `pnpm build` | lint, typecheck, unit | 15 min |
 | detect | sets `integration=true` if any workspace `package.json` has a `test:integration` script | none | 5 min |
-| integration | `pnpm db:migrate:deploy` then `pnpm test:integration` against service containers | lint, typecheck, unit, detect | 20 min |
-| e2e | `pnpm e2e` (Playwright Chromium, web on its mock API, `VITE_USE_MOCKS=true`); report and traces uploaded on failure. Runs on push/dispatch, and on PRs only if web, e2e, shared or build-config files changed | lint, typecheck, unit, detect | 25 min |
+| integration | generates masked `JWT_ACCESS_SECRET` / `JWT_REFRESH_SECRET` per run, asserts Redis is 7.x with `noeviction`, `pnpm db:migrate:deploy`, runtime-role check (SEC-08), then `pnpm test:integration` against Postgres 16 + Redis 7 service containers | lint, typecheck, unit, detect | 20 min |
+| e2e | SEC-09 step (production `vite build` without the mock flag: no `mockServiceWorker.js`, no `setupWorker` / `dispatchly.mock-data-mode` / `x-demo-persona` in `dist/assets`, fails the job on a hit), then `pnpm e2e` (Playwright Chromium, web on its mock API, `VITE_USE_MOCKS=true`); report and traces uploaded on failure. Runs on push/dispatch, and on PRs only if web, e2e, shared or build-config files changed | lint, typecheck, unit, detect | 25 min |
 | ci-ok | fails unless every needed job is `success` or `skipped` | all above | 2 min |
 | dependency-review | blocks PRs adding deps with high/critical advisories or GPL/AGPL licences | none | 5 min |
 | secret-scan | gitleaks over full git history | none | 10 min |
@@ -38,10 +38,21 @@ Each job repeats checkout + cached install (~15–30 s with a warm pnpm store). 
 |---|---|---|
 | `lint`, `typecheck`, `test` | CI parallel jobs | none (unit tests must not need DB/Redis) |
 | `build` | CI build | `VITE_*`, `NODE_ENV` (hashed into Turbo cache key) |
-| `test:integration` | CI integration job | `DATABASE_URL`, `DIRECT_URL`, `REDIS_URL`, `NODE_ENV=test` |
+| `test:integration` | CI integration job | `DATABASE_URL`, `DIRECT_URL` (both the Postgres owner in CI), `REDIS_URL=redis://localhost:6379`, `QUEUE_WORKER_ENABLED=false`, `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET` (generated per run, distinct), `NODE_ENV=test` |
 | `db:migrate:deploy` (`@dispatchly/db`: `prisma migrate deploy`) | CI integration job, later the deploy job | `DATABASE_URL`, `DIRECT_URL` |
 
 Turbo 2 runs tasks in strict env mode: a variable not listed in `turbo.json` (`env` / `passThroughEnv`) is **not visible** to the task. Add new ones there (devops owns `turbo.json`).
+
+## Redis and the queue worker in CI
+
+- Service `redis:7-alpine` (same tag as `docker-compose.yml`) with a `redis-cli ping` health check; the job starts tests only once it is healthy.
+- GitHub service containers take no command arguments, so `maxmemory-policy noeviction` (BullMQ requirement) relies on the image default. The "Check Redis" step asserts version 7.x and `noeviction` so a changed default fails loudly.
+- `QUEUE_WORKER_ENABLED=false` at job level: only tests that deliberately test the worker start one. BullMQ tests against this real Redis do not exist yet (backend has a mocked producer and a fake queue); requested in `handoffs/2026-12-10-devops-to-backend-real-redis-tests.md`.
+- Unit tests never need Redis.
+
+## SEC-08 in CI
+
+The integration tests connect as the Postgres owner because they seed and clean fixtures with `session_replication_role = replica` (superuser only). So CI does **not** run the whole suite as `dispatchly_api`. Instead the "Runtime role check" step, after migrations, sets a throwaway password on `dispatchly_api`, then asserts it is neither superuser nor BYPASSRLS and that it cannot read tenant tables without assuming `dispatchly_app`. A suite variant that boots the API as `dispatchly_api` needs a separate test connection setting (handoff to backend).
 
 ## Security constraints
 
@@ -54,5 +65,5 @@ Turbo 2 runs tasks in strict env mode: a variable not listed in `turbo.json` (`e
 ## Known gaps
 
 - No Turbo remote cache and no `.turbo` cache between runs (fine at this size).
-- Service images are pinned by major tag (`postgres:16-alpine`, `redis:7-alpine`), not digest.
-- Workflows not linted with actionlint in CI or locally yet.
+- Service images are pinned by major tag (`postgres:16-alpine`, `redis:7-alpine`), not digest. Compose and CI use the same tags. (SEC-15's note about compose `postgres:19` was stale: compose is `16-alpine`.)
+- Workflows not linted with actionlint in CI or locally yet (installing it was not possible in the authoring environment; YAML parse and `bash -n` of every `run` block were checked instead).
