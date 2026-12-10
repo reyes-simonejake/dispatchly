@@ -32,11 +32,14 @@ export type LoginResponse = z.infer<typeof LoginResponse>;
 /**
  * Owner: backend. Stable `code` values the auth endpoints put in the problem body.
  * 401 `invalid_credentials` is the ONLY answer for an unknown company, unknown user, wrong password, inactive
- * user or unusable hash, so a caller cannot probe which accounts exist.
+ * user or unusable hash, so a caller cannot probe which accounts exist. The `totp_*` codes are only ever sent after
+ * the password was correct.
  */
 export const AuthErrorCode = z.enum([
   "invalid_credentials",
   "totp_not_supported",
+  "totp_required",
+  "totp_invalid",
   "refresh_invalid",
   "refresh_reused",
   "too_many_requests",

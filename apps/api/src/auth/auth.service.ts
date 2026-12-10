@@ -11,6 +11,7 @@ import { PasswordService } from "./password.service.js";
 import { PRINCIPAL_VALIDATOR, type PrincipalValidator } from "./principal-validator.js";
 import type { Principal } from "./principal.js";
 import { decideRefresh, generateRefreshToken, hashRefreshToken, refreshExpiry } from "./refresh-token.js";
+import { decryptTotpSecret, matchTotpStep } from "./totp.js";
 
 /** Failed or repeated logins allowed per company + email in 15 minutes (in addition to the per-address route limit). */
 export const LOGIN_ACCOUNT_LIMIT = 10;
@@ -21,6 +22,7 @@ const unauthorized = (code: string, detail: string) =>
 
 /** The same answer for every way a login can fail, so accounts cannot be enumerated. */
 const invalidCredentials = () => unauthorized("invalid_credentials", "The email or password is not right.");
+const totpInvalid = () => unauthorized("totp_invalid", "That code is not right or was already used. Wait for the next one.");
 const refreshInvalid = () => unauthorized("refresh_invalid", "Sign in again.");
 const refreshReused = () => unauthorized("refresh_reused", "This session was closed. Sign in again.");
 
@@ -85,22 +87,40 @@ export class AuthService {
 
     const passwordOk = await this.passwords.verifyOrDecoy(found?.passwordHash ?? null, input.password);
     if (!found || !passwordOk || !found.active) throw invalidCredentials();
-    if (found.totpSecretEnc !== null) {
-      // Enrolled 2FA cannot be verified yet (no decryption key or TOTP check). Fail closed rather than skip the factor.
-      throw unauthorized("totp_not_supported", "Two-step sign-in is not available yet for this account. Ask an administrator.");
-    }
+    // Second factor, only after the password was right. The attempt stays counted against the account until it passes.
+    const totpStep = found.totpSecretEnc === null ? null : this.verifyTotp(found.id, found.totpSecretEnc, input.totp, now);
 
-    this.accountLimiter.reset(`${slug}|${input.email}`);
     const issued = await this.db.runAsSystem(found.companyId, async (tx) => {
       const user = await this.loadUser(tx, found.id);
       if (!user || !user.active) return null;
+      if (totpStep !== null) {
+        // Replay guard: each time step is accepted once, even by two logins at the same moment.
+        const rows = await tx.$queryRaw<Array<{ ok: boolean }>>`SELECT app_totp_consume_step(${user.id}::uuid, ${totpStep}::bigint) AS ok`;
+        if (rows[0]?.ok !== true) return "replayed" as const;
+      }
       const response = await this.issueSession(tx, found.companyId, user, randomUUID(), client, now);
       // Under SYSTEM the audit actor is NULL by RLS design; the person is the entity.
-      await this.audit.record({ action: "LOGIN", entity: "user", entityId: user.id, after: { method: "password" } });
+      await this.audit.record({ action: "LOGIN", entity: "user", entityId: user.id, after: { method: totpStep === null ? "password" : "password+totp" } });
       return response;
     });
     if (!issued) throw invalidCredentials();
+    if (issued === "replayed") throw totpInvalid();
+    this.accountLimiter.reset(`${slug}|${input.email}`);
     return issued;
+  }
+
+  /** The time step of a correct code. Throws otherwise; an enrolled factor is never skipped. */
+  private verifyTotp(userId: string, envelope: string, code: string | undefined, now: Date): number {
+    const key = this.config.TOTP_ENCRYPTION_KEY;
+    const secret = key ? decryptTotpSecret(envelope, userId, key) : null;
+    if (!secret) {
+      // No key on this server, or a stored value this key cannot read.
+      throw unauthorized("totp_not_supported", "Two-step sign-in is not available for this account. Ask an administrator.");
+    }
+    if (!code) throw unauthorized("totp_required", "Enter the code from your authenticator app.");
+    const step = matchTotpStep(secret, code, now);
+    if (step === null) throw totpInvalid();
+    return step;
   }
 
   async refresh(refreshToken: string, client: ClientInfo, now: Date = new Date()): Promise<LoginResponse> {

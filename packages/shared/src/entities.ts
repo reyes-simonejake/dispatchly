@@ -244,7 +244,7 @@ export const Session = z.object({
 });
 export type Session = z.infer<typeof Session>;
 
-/** Owner: backend. Body of `POST /auth/login`. `companySlug` picks the company (the server may default it). `totp` is reserved: enrolled 2FA accounts are refused until verification ships (code `totp_not_supported`). */
+/** Owner: backend. Body of `POST /auth/login`. `companySlug` picks the company (the server may default it). `totp` is the 6-digit authenticator code, needed only for accounts with 2FA (401 `totp_required` when missing, `totp_invalid` when wrong or already used, `totp_not_supported` when the server cannot verify codes). */
 export const LoginInput = z.object({
   companySlug: z.string().trim().min(1).max(80).optional(),
   email: z.string().trim().toLowerCase().max(254).pipe(z.email()),

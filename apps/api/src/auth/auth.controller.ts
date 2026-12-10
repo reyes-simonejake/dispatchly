@@ -13,7 +13,7 @@ import type { AuthenticatedRequest } from "./request.js";
 export class AuthController {
   constructor(private readonly auth: AuthService) {}
 
-  /** Email and password for one company. Every failure is the same 401 `invalid_credentials`. */
+  /** Email and password (plus `totp` for accounts with 2FA) for one company. A bad email or password is always the same 401. */
   @Public()
   @RateLimit({ limit: 20, windowSec: 60 })
   @Post("login")
@@ -21,7 +21,7 @@ export class AuthController {
   @ApiBody({ schema: zodToOpenApi(LoginInput, "input") })
   @ApiOkResponse({ description: "Signed in. The refresh token is single-use: store the new one every time.", schema: zodToOpenApi(LoginResponse) })
   @ApiResponse({ status: 400, ...problemResponse("The body is not valid.") })
-  @ApiResponse({ status: 401, ...problemResponse("`invalid_credentials` (any reason) or `totp_not_supported`.") })
+  @ApiResponse({ status: 401, ...problemResponse("`invalid_credentials` (bad email or password, any reason). After a correct password on a 2FA account: `totp_required` (send `totp`), `totp_invalid` (wrong or already used code) or `totp_not_supported` (the server cannot verify codes).") })
   @ApiResponse({ status: 429, ...problemResponse("Too many attempts. See the Retry-After header.") })
   login(@Body({ schema: LoginInput }) body: LoginInput, @Req() req: AuthenticatedRequest): Promise<LoginResponse> {
     return this.auth.login(body, { userAgent: req.headers["user-agent"] });
