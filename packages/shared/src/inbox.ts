@@ -27,7 +27,8 @@ export type LeadSla = z.infer<typeof LeadSla>;
 
 /**
  * Owner: backend. One row of the lead inbox: the `Lead` contract plus the names the screen needs and the SLA
- * clock. `routingExplanation` is the explanation of the latest routing decision.
+ * clock. `routingExplanation` is the explanation of the latest routing decision. For STAFF it never carries a
+ * manager's words: it is the automatic explanation that gave them the lead, else "Assigned to you by a manager".
  */
 export const InboxLead = Lead.omit({ events: true }).extend({
   assigneeName: z.string().nullable(),

@@ -12,6 +12,8 @@ const PagedInboxLead = paged(InboxLead);
 /**
  * Lead inbox. City scoping is enforced twice: Postgres RLS hides other cities' rows (so an id from another city
  * is a 404, never a 403 that would confirm it exists) and staff are narrowed to their own leads in the query.
+ * STAFF never receive a manager's reassignment reason (SEC-17): `routingExplanation` says "Assigned to you by a
+ * manager", and `routing` and `events` leave the manager's entries out.
  * SUBCONTRACTOR never reaches these routes (role guard) and has no table access (RLS).
  */
 @ApiTags("leads")
