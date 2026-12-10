@@ -12,17 +12,16 @@ Branch `web/needs-you-now-mobile`, based on `main`. Only `apps/web` and `roles/f
 
 ## Layout choice
 - A. One card per item with a full-width button. Very tall (about 150px each plus gaps) and seven lime or ink buttons compete with each other.
-- B. **Chosen:** one list with dividers. Each row reads: urgency chip (icon and words), who, two short muted facts, and a quiet "Reply" / "Remind" / "Assign" pill on the thumb side. The whole row is one link. First 5, then "See all (n)"; count next to the title.
+- B. **Chosen:** one list with dividers. Each row reads: urgency chip (icon and words), who, two short muted facts, and a quiet "Reply" / "Remind" / "Assign" pill on the thumb side. The whole row is one link. 5 per page; count next to the title.
 
 Grouping by kind was rejected: it breaks "most urgent first" and adds headings on a small screen.
 
 The list shows when the card is narrower than 40rem (container query), so phones and 768 get it. Wider cards keep the table.
 
 ## Also changed
-- Desktop table: same new order, "See all (n)" instead of the dead-end sentence, "Wants an office clean" (was "a office"), "with Kiko Abad".
+- Desktop table: same new order, pages instead of the dead-end sentence, "Wants an office clean" (was "a office"), "with Kiko Abad".
 - `SegmentTabs` takes a `className`; this card's tabs are 44px and full width on phones.
 - The dashboard card info button has a 44px hit area.
-- "See all" is kept in the URL (`?show=all`), so Back returns to the long list.
 
 ## Skills
 | Skill | What it changed |
@@ -45,9 +44,33 @@ The list shows when the card is narrower than 40rem (container query), so phones
 
 Screenshots: `screenshots/needs-you-now/before/` and `after/`.
 
+## Round 2: sources tab and pagination
+
+- "Where they found us" is a list on cards narrower than 52rem (source, campaign, earned, "3 of 12 booked" with an ink bar, ad cost). Wider cards keep the table, with slightly narrower number columns.
+- "See all (n)" is replaced by pages of 5 on both dashboard lists: Previous / Next, "1 to 5 of 17", page numbers from 640px. Kept in the URL (`?todo=`, `?source=`), clamped when data shrinks, hidden when there is one page. A short last page holds its height with invisible rows (measured equal at 360 to 1440).
+- The 5-row page replaces 7 on the desktop table, so a page number means the same on every screen.
+- The table pager moved to `components/data-table/pager.tsx` and is now shared with Invoices. Its buttons are 44px on phones, use `aria-disabled` so focus is not lost on the first or last page, and hide when there is one page. All counts read "1 to 10 of 42".
+
+### Other lists
+| List | Paging |
+|---|---|
+| Inquiries, Customers, Jobs list, Team | Already paged (shared table) |
+| Invoices | Already paged; now uses the shared pager |
+| Customer history | "Show more", 20 at a time; left as is |
+| Jobs board | None. Each column shows every job; paging a drag-and-drop board is not cheap. Worth a date filter or per-column "show more" |
+| Notifications popover | None; it scrolls inside 26rem |
+| Dashboard "People waiting" cities (5) and team (6) | Top-N with a link to the full page |
+| Today, settings, calendar | Bounded by the day or the business setup |
+
+### Verification (round 2)
+- typecheck, lint (no new warnings), 32 unit tests, `vite build`, contrast: pass. `pnpm e2e`: 132 passed, in a temporary worktree because the user's dev server holds the Vite lock for this one.
+- A first e2e run failed 2 tests: the page range had `role="status"`, which the tests count as loading. It now uses `aria-live`.
+- Playwright MCP against the user's dev server on 5323 (client only): both tabs, first and last page, light 360 to 1440, dark 360 / 390 / 430 / 1280, hostile, empty, keyboard, open and Back, page past the end. Screenshots in `screenshots/pagination/`.
+
 ## Not done
-- The "Where they found us" tab is still a sideways-scrolling table on phones (outside this request).
-- No API needs.
+- Jobs board and notifications popover are not paged (see above).
+- Page numbers and card tabs are 36px or less from 640px up, as in the rest of the app.
+- No API needs. Real-API paging of the dashboard lists is client side.
 
 ## Handoff to QA
-Worth adding at 390px: the "Needs you now" list shows 5 rows, "See all (n)" shows n rows, a row opens `/leads?open=` or `/invoices?open=`, Back keeps the list open.
+At 390px: each dashboard list shows 5 rows, Next reaches the last page ("16 to 17 of 17"), a row opens `/leads?open=` or `/invoices?open=`, Back returns to the same page, and neither tab scrolls sideways.
