@@ -9,9 +9,11 @@ import { toast } from "sonner";
 import { api } from "@/api";
 import { queries } from "@/api/queries";
 import { AddLeadForm } from "@/api/schemas";
+import { SecondaryActions } from "@/components/header-actions";
 import { PersonAvatar } from "@/components/common/person-avatar";
 import { NameHoverCard } from "@/components/common/name-hover-card";
 import { bulkButtonClass, DateCell, PersonCell, RowActions, TextCell } from "@/components/data-table/cells";
+import { CardButton } from "@/components/data-table/card-button";
 import { DataTable } from "@/components/data-table/data-table";
 import { columnHelper } from "@/components/data-table/features";
 import { SavedViews } from "@/components/data-table/saved-views";
@@ -494,21 +496,17 @@ function LeadsTable({ leads }: { leads: InboxLead[] }) {
         ) : undefined}
         renderCard={(l, menu) => (
           <div
-            role="button"
-            tabIndex={0}
-            onClick={() => url.setOpen(l.id)}
-            onKeyDown={(e) => e.key === "Enter" && url.setOpen(l.id)}
-            className="flex flex-col gap-3 rounded-xl border border-border p-4 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+            className="relative flex flex-col gap-3 rounded-xl border border-border p-4"
           >
             <div className="flex items-start gap-3">
               <PersonAvatar name={l.customerName} size="lg" />
               <div className="grid min-w-0 flex-1 gap-0.5">
-                <span className="truncate font-medium">{l.customerName}</span>
+                <CardButton onClick={() => url.setOpen(l.id)}>{l.customerName}</CardButton>
                 <span className="truncate text-xs text-muted-foreground">
                   {l.serviceName}, {l.cityName}
                 </span>
               </div>
-              {menu}
+              <span className="relative z-10">{menu}</span>
             </div>
             <div className="flex items-center justify-between gap-3">
               <PersonCell name={l.assigneeName} />
@@ -559,17 +557,12 @@ function LeadsHeader({ leads, onExport }: { leads?: InboxLead[]; onExport?: () =
         }
         actions={
           <>
-            <Button variant="outline" onClick={onExport} disabled={!onExport || leads?.length === 0}>
-              <Download aria-hidden />
-              Download list
-            </Button>
-            <Button variant="outline" asChild>
-              <a href={BOOKING_PATH} target="_blank" rel="noreferrer">
-                <ExternalLink aria-hidden />
-                Booking form
-                <span className="sr-only">(opens in a new tab)</span>
-              </a>
-            </Button>
+            <SecondaryActions
+              actions={[
+                { label: "Download list", icon: Download, disabled: !onExport || leads?.length === 0, onSelect: () => onExport?.() },
+                { label: "Booking form", icon: ExternalLink, href: BOOKING_PATH },
+              ]}
+            />
             {__USE_MOCKS__ ? (
               <Button onClick={() => setAdding(true)}>
                 <Plus aria-hidden />

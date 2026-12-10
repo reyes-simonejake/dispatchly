@@ -4,6 +4,7 @@ import { type ReactNode, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { queries } from "@/api/queries";
 import type { Invoice } from "@/api/types";
+import { SecondaryActions } from "@/components/header-actions";
 import { iconButtonClass } from "@/components/common/icon-button";
 import { SwitchPanel } from "@/components/common/switch-panel";
 import { bulkButtonClass } from "@/components/data-table/cells";
@@ -267,10 +268,7 @@ function InvoicesHeader({ onExport }: { onExport?: () => void }) {
         actions={
           isSub ? null : (
             <>
-              <Button variant="outline" onClick={onExport} disabled={!onExport}>
-                <Download aria-hidden />
-                Download list
-              </Button>
+              <SecondaryActions actions={[{ label: "Download list", icon: Download, disabled: !onExport, onSelect: () => onExport?.() }]} />
               <Button onClick={() => setCreating(true)}>
                 <Plus aria-hidden />
                 Create invoice

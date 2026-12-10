@@ -375,7 +375,7 @@ export function DataTable<T extends RowData>(props: DataTableProps<T>) {
                           type="button"
                           onClick={header.column.getToggleSortingHandler()}
                           className={cn(
-                            "group/sort -mx-1.5 inline-flex h-7 items-center pointer-coarse:h-10 gap-1 rounded-md px-1.5 outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50",
+                            "group/sort -mx-1.5 inline-flex h-7 items-center pointer-coarse:h-11 gap-1 rounded-md px-1.5 outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50",
                             align === "right" && "flex-row-reverse",
                             sorted && "text-foreground",
                           )}

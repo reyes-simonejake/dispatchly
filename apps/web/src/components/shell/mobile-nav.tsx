@@ -2,6 +2,7 @@ import { Menu } from "lucide-react";
 import { useState } from "react";
 import { NavLink } from "react-router";
 import { iconButtonClass } from "@/components/common/icon-button";
+import { Separator } from "@/components/ui/separator";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { labelFor, navFor } from "@/lib/nav";
 import { useSession } from "@/lib/session";
@@ -26,10 +27,12 @@ export function MobileNav() {
         <div className="px-3 empty:hidden sm:hidden">
           <ScopeSwitcher />
         </div>
-        <nav aria-label="Main" className="min-h-0 overflow-y-auto px-3 pb-4">
-          <ul className="flex flex-col gap-1">
+        <nav aria-label="Main" className="min-h-0 flex-1 overflow-y-auto px-3 pb-4">
+          <ul className="flex min-h-full flex-col gap-1">
             {navFor(persona.role).map((item) => (
-              <li key={item.id}>
+              // Settings sits apart at the bottom, as it does in the desktop rail.
+              <li key={item.id} className={cn(item.group === "utility" && "mt-auto")}>
+                {item.group === "utility" ? <Separator className="mb-2" /> : null}
                 <NavLink
                   to={item.path}
                   onClick={() => setOpen(false)}
