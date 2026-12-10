@@ -6,6 +6,7 @@
  * odd amounts, gaps) but stable between reloads. Times are relative to the seed moment,
  * so "today" always has jobs and the last 60 days give real period-over-period deltas.
  */
+import type { RoutingDecision } from "@dispatchly/shared";
 import type {
   City,
   CompanySettings,
@@ -36,6 +37,8 @@ export interface MockDb {
   personas: Persona[];
   leads: Lead[];
   customers: Customer[];
+  /** Routing log per inquiry id, written when something moves; seeded ones are described on the fly. */
+  routing?: Record<string, RoutingDecision[]>;
   jobs: Job[];
   invoices: Invoice[];
   campaigns: CampaignSpend[];
@@ -334,6 +337,12 @@ export function createSeed(now: Date = new Date()): MockDb {
     { channel: "META_ADS", campaign: "Move-out offer", spendMinor: 873_150 },
     { channel: "META_ADS", campaign: "Office reopening", spendMinor: 348_920 },
   ];
+
+  // One record entered twice (same email, new number), so merging can be shown. Added last: it changes no other data.
+  const twice = customers.find((c) => c.email && c.jobsCount > 0);
+  if (twice) {
+    customers.push({ ...twice, id: "cus-dup-1", name: twice.name.replace(/^(\S)\S+/, "$1."), phone: "+63 917 555 0142", jobsCount: 0, lifetimeValueMinor: 0, lastJobAt: null, createdAt: days(-2) });
+  }
 
   return {
     seededOn: now.toISOString().slice(0, 10),

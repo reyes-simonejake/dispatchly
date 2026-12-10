@@ -1,6 +1,6 @@
 import { createEmptySeed, createHostileSeed, createSeed, type MockDb } from "./fixtures";
 
-const STORAGE_KEY = "dispatchly.mock-db.v4-php";
+const STORAGE_KEY = "dispatchly.mock-db.v5-crm";
 
 /**
  * Dev switch for checking screens against odd data (mock mode only; this file is never in a non-mock build):
@@ -47,6 +47,11 @@ function read(): MockDb | null {
 }
 
 let cache: MockDb | null = null;
+
+// Another tab (the booking form, say) wrote the mock database: read it again next time.
+globalThis.window?.addEventListener("storage", (e) => {
+  if (e.key === STORAGE_KEY) cache = null;
+});
 
 /**
  * The mock database, persisted to localStorage. It reseeds when the stored copy

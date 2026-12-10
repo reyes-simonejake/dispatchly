@@ -1,5 +1,6 @@
 import type { Lead } from "@/api/types";
 import { FIRST, LAST, type MockDb } from "./fixtures";
+import { sweepSla } from "./routing";
 
 /**
  * Makes the demo feel live without a server: on each request, time-based events that
@@ -32,7 +33,7 @@ const pick = <T,>(list: T[], n: number): T => list[Math.abs(n) % list.length] as
 
 /** Applies due events; returns true when the database changed and needs saving. */
 export function advanceLive(db: MockDb, now = Date.now()): boolean {
-  let changed = false;
+  let changed = sweepSla(db, now);
 
   for (const j of db.jobs) {
     const start = Date.parse(j.startsAt);
