@@ -20,7 +20,7 @@ export function PageHeader({ title, description, actions }: PageHeaderProps) {
       </div>
       {actions ? (
         // On phones the actions fill their rows: a view switcher spans the width, buttons share one.
-        <div className="flex shrink-0 flex-wrap items-center gap-2 max-sm:*:data-[slot=button]:flex-1 max-sm:*:data-[slot=toggle-group]:w-full max-sm:[&_[data-slot=toggle-group-item]]:flex-1">
+        <div className="flex shrink-0 flex-wrap items-center gap-2 max-sm:*:data-[slot=button]:flex-1 max-sm:*:data-[slot=toggle-group]:w-full max-sm:*:data-[slot=toggle-group]:bg-card max-sm:[&_[data-slot=toggle-group-item]]:flex-1">
           {actions}
         </div>
       ) : null}

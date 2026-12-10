@@ -40,7 +40,7 @@ function CalendarToolbar({ view, setView, day, today, offset, setOffset }: { vie
       <div className="flex flex-wrap items-center gap-2" role="group" aria-label={view === "week" ? "Choose a week" : "Choose a day"}>
         <SegmentTabs
           label="Show"
-          className="max-sm:w-full max-sm:*:data-[slot=toggle-group-item]:flex-1"
+          className="max-sm:w-full max-sm:bg-card max-sm:*:data-[slot=toggle-group-item]:flex-1"
           value={view}
           onChange={(v) => setView(v as View)}
           segments={[
