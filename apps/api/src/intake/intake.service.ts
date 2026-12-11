@@ -1,12 +1,14 @@
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import type { PublicLeadInput, PublicLeadReceipt } from "@dispatchly/shared";
 import { deriveFingerprintKey } from "../auth/refresh-token.js";
+import { tooManyRequests } from "../common/rate-limit.guard.js";
+import { FixedWindowLimiter } from "../common/rate-limiter.js";
 import { APP_CONFIG, type AppConfig } from "../config/config.module.js";
 import { DbContextService } from "../db/db-context.service.js";
 import { QUEUE_PORT, type QueuePort } from "../queue/queue.port.js";
 import { honeypotTripped, intakeFingerprint } from "./fingerprint.js";
 
-/** Leads one anonymous fingerprint may submit per hour (also enforced inside the database function). */
+/** Leads one client address may submit per hour (also enforced inside the database function). */
 export const INTAKE_MAX_PER_HOUR = 5;
 
 interface IntakeRow {
@@ -33,6 +35,8 @@ interface IntakeRow {
 export class IntakeService {
   private readonly log = new Logger(IntakeService.name);
   private readonly fingerprintKey: Buffer;
+  /** SEC-16: stored form leads per company (widget key) per hour, whatever addresses they come from. Per process. */
+  private readonly companyCeiling: FixedWindowLimiter;
 
   constructor(
     private readonly db: DbContextService,
@@ -40,13 +44,18 @@ export class IntakeService {
     @Inject(APP_CONFIG) config: AppConfig,
   ) {
     this.fingerprintKey = deriveFingerprintKey(config.JWT_REFRESH_SECRET);
+    this.companyCeiling = new FixedWindowLimiter(config.INTAKE_COMPANY_MAX_PER_HOUR, 60 * 60 * 1000);
   }
 
-  async submit(input: PublicLeadInput, client: { ip: string | undefined; userAgent: string | undefined }): Promise<PublicLeadReceipt> {
+  async submit(input: PublicLeadInput, client: { ip: string | undefined }): Promise<PublicLeadReceipt> {
     const receipt: PublicLeadReceipt = { status: "received" };
     if (honeypotTripped(input.website)) return receipt; // looks like success; nothing is stored
 
-    const fingerprint = intakeFingerprint(this.fingerprintKey, client.ip, client.userAgent);
+    // Looked at before, counted only after a lead was stored, so refused posts cannot use up a company's hour.
+    const ceiling = this.companyCeiling.peek(input.widgetKey);
+    if (!ceiling.allowed) throw tooManyRequests(ceiling.retryAfterSec);
+
+    const fingerprint = intakeFingerprint(this.fingerprintKey, client.ip);
     const attribution = JSON.stringify(input.attribution);
     const rows = await this.db.runPreSession((tx) =>
       tx.$queryRaw<IntakeRow[]>`
@@ -57,6 +66,7 @@ export class IntakeService {
     );
     const row = rows[0];
     if (row?.leadCreated) {
+      this.companyCeiling.hit(input.widgetKey);
       // The lead is saved. If Redis is unreachable the per-company sweep routes it within a minute, so this
       // failure must not turn a saved lead into an error for the visitor.
       await this.queue.enqueueRoute({ companyId: row.companyId, leadId: row.leadId }).catch((err: Error) => {

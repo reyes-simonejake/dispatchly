@@ -28,7 +28,9 @@ export class AccessTokenService {
     const iat = Math.floor(now.getTime() / 1000);
     const exp = iat + this.config.JWT_ACCESS_TTL_SECONDS;
     const claims: Omit<AccessTokenClaims, "sub"> = { cid: principal.companyId, role: principal.role, cities: [...principal.cityIds] };
-    const token = await new SignJWT(claims)
+    // `iatMs`: `iat` has whole seconds, too coarse against the millisecond session cut-off (a token issued just
+    // after a logout would look older than it).
+    const token = await new SignJWT({ ...claims, iatMs: now.getTime() })
       .setProtectedHeader({ alg: ALG, typ: "JWT" })
       .setSubject(principal.userId)
       .setIssuer(this.config.JWT_ISSUER)
@@ -57,7 +59,7 @@ export class AccessTokenService {
     const c = claims.data;
     return {
       principal: { userId: c.sub, companyId: c.cid, role: c.role, cityIds: c.cities },
-      issuedAt: new Date(Number(payload.iat) * 1000),
+      issuedAt: new Date(typeof payload.iatMs === "number" && Math.floor(payload.iatMs / 1000) === payload.iat ? payload.iatMs : Number(payload.iat) * 1000),
       expiresAt: new Date(Number(payload.exp) * 1000),
     };
   }

@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common";
+import { Injectable, Logger } from "@nestjs/common";
 import {
   type AddCustomerNoteInput,
   type CreateCustomerInput,
@@ -14,6 +14,10 @@ import {
 } from "@dispatchly/shared";
 import { CustomerDetail as CustomerDetailSchema } from "@dispatchly/shared";
 import type { Prisma } from "@prisma/client";
+import type { Principal } from "../auth/principal.js";
+import { extractSqlState } from "../common/db-errors.js";
+import { tooManyRequests } from "../common/rate-limit.guard.js";
+import { FixedWindowLimiter } from "../common/rate-limiter.js";
 import { ProblemException } from "../common/problem-details.js";
 import { AuditService } from "../db/audit.service.js";
 import { DbContextService, type Tx } from "../db/db-context.service.js";
@@ -29,6 +33,15 @@ import {
 } from "./timeline.js";
 
 const notFound = () => new ProblemException({ type: "about:blank", title: "Not Found", status: 404, detail: "The customer does not exist or you cannot access it.", code: "not_found" });
+
+/** SEC-21: refused creates one manager may cause per hour before `POST /customers` closes for them. */
+export const REFUSED_CREATE_LIMIT = 5;
+
+/**
+ * SEC-21. The one answer when the database will not create or show the contact. It must not say why: a manager is
+ * not told that the person is a customer in a city they cannot see.
+ */
+const notAdded = () => new ProblemException({ type: "about:blank", title: "Forbidden", status: 403, detail: "This customer could not be added. Ask an administrator.", code: "customer_not_added" });
 
 /** How many rows each source contributes to a timeline (newest first). */
 export const TIMELINE_PER_SOURCE = 100;
@@ -68,15 +81,37 @@ export function customerSearchWhere(q: string): Prisma.CustomerWhereInput {
   return { OR: or };
 }
 
+/**
+ * Pure (SEC-17). STAFF reach a customer only through a lead assigned to them or a job they are on. Others are
+ * narrowed by city through RLS alone. RLS repeats the staff rule.
+ */
+export function customerScopeWhere(principal: Pick<Principal, "role" | "userId">): Prisma.CustomerWhereInput {
+  if (principal.role !== "STAFF") return {};
+  return {
+    OR: [
+      { leads: { some: { assigneeId: principal.userId, deletedAt: null } } },
+      { jobs: { some: { deletedAt: null, assignments: { some: { userId: principal.userId } } } } },
+    ],
+  };
+}
+
+/** Pure (SEC-17). The merge note ends with the manager's reason; STAFF get the note without it. */
+export function noteBodyFor(role: string, body: string): string {
+  return role === "STAFF" ? body.replace(/^(Merged duplicate customer ".*?"\.) Reason: [\s\S]*$/, "$1") : body;
+}
+
 @Injectable()
 export class CustomersService {
+  private readonly log = new Logger(CustomersService.name);
+  private readonly refusedCreates = new FixedWindowLimiter(REFUSED_CREATE_LIMIT, 60 * 60 * 1000);
+
   constructor(
     private readonly db: DbContextService,
     private readonly audit: AuditService,
   ) {}
 
-  async list(query: CustomerListQuery): Promise<Paged<Customer>> {
-    const and: Prisma.CustomerWhereInput[] = [{ deletedAt: null, mergedIntoId: null }];
+  async list(query: CustomerListQuery, principal: Principal): Promise<Paged<Customer>> {
+    const and: Prisma.CustomerWhereInput[] = [{ deletedAt: null, mergedIntoId: null }, customerScopeWhere(principal)];
     if (query.cityId) and.push({ cityId: query.cityId });
     if (query.tag) and.push({ tags: { has: query.tag } });
     if (query.q) and.push(customerSearchWhere(query.q));
@@ -90,19 +125,20 @@ export class CustomersService {
     return { items: rows.map((r) => this.toCustomer(r, stats.get(r.id))), total };
   }
 
-  async get(id: string): Promise<CustomerDetail> {
+  async get(id: string, principal: Principal): Promise<CustomerDetail> {
     const tx = this.db.tx;
-    const row = await tx.customer.findFirst({ where: { id, deletedAt: null, mergedIntoId: null }, select: CUSTOMER_SELECT });
+    const row = await tx.customer.findFirst({ where: { id, deletedAt: null, mergedIntoId: null, AND: customerScopeWhere(principal) }, select: CUSTOMER_SELECT });
+    const ownLead = principal.role === "STAFF" ? { assigneeId: principal.userId } : {};
     if (!row) throw notFound();
     const [stats, notes, openLeads] = await Promise.all([
       this.stats(tx, [id]),
       tx.customerNote.findMany({ where: { customerId: id }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 100, select: { id: true, body: true, createdAt: true, author: { select: { name: true } } } }),
-      tx.lead.findMany({ where: { customerId: id, deletedAt: null, status: { in: [...OPEN_LEAD_STATUSES] } }, orderBy: { createdAt: "desc" }, take: 50, select: { id: true } }),
+      tx.lead.findMany({ where: { customerId: id, deletedAt: null, ...ownLead, status: { in: [...OPEN_LEAD_STATUSES] } }, orderBy: { createdAt: "desc" }, take: 50, select: { id: true } }),
     ]);
     const base = this.toCustomer(row, stats.get(id));
     return CustomerDetailSchema.parse({
       ...base,
-      notes: notes.map((n) => ({ id: n.id, body: n.body, at: n.createdAt.toISOString(), by: n.author?.name ?? "System" })),
+      notes: notes.map((n) => ({ id: n.id, body: noteBodyFor(principal.role, n.body), at: n.createdAt.toISOString(), by: n.author?.name ?? "System" })),
       firstTouch: row.firstTouchAt
         ? {
             at: row.firstTouchAt.toISOString(),
@@ -121,15 +157,19 @@ export class CustomersService {
   }
 
   /** Newest first: leads, lead events, notes, quotes, bookings, jobs and invoices of this customer. RLS decides what the caller may see of each. */
-  async timeline(id: string, page: number, pageSize: number): Promise<Paged<TimelineItem>> {
+  async timeline(id: string, page: number, pageSize: number, principal: Principal): Promise<Paged<TimelineItem>> {
     const tx = this.db.tx;
-    const exists = await tx.customer.findFirst({ where: { id, deletedAt: null, mergedIntoId: null }, select: { id: true } });
+    const exists = await tx.customer.findFirst({ where: { id, deletedAt: null, mergedIntoId: null, AND: customerScopeWhere(principal) }, select: { id: true } });
+    const staff = principal.role === "STAFF";
+    const ownLead = staff ? { assigneeId: principal.userId } : {};
+    // SEC-17: someone else's ASSIGNED entry carries the manager's reason.
+    const visibleEvents = staff ? { OR: [{ kind: { not: "ASSIGNED" as const } }, { actorId: null }, { actorId: principal.userId }] } : {};
     if (!exists) throw notFound();
     const take = TIMELINE_PER_SOURCE;
     const newest = [{ createdAt: "desc" as const }, { id: "desc" as const }];
     const [leads, events, notes, quotes, bookings, jobs, invoices] = await Promise.all([
-      tx.lead.findMany({ where: { customerId: id, deletedAt: null }, orderBy: newest, take, select: { id: true, createdAt: true, channel: true, utmCampaign: true, service: { select: { name: true } } } }),
-      tx.leadEvent.findMany({ where: { lead: { customerId: id } }, orderBy: [{ at: "desc" }, { id: "desc" }], take, select: { id: true, leadId: true, kind: true, at: true, text: true, actor: { select: { name: true } } } }),
+      tx.lead.findMany({ where: { customerId: id, deletedAt: null, ...ownLead }, orderBy: newest, take, select: { id: true, createdAt: true, channel: true, utmCampaign: true, service: { select: { name: true } } } }),
+      tx.leadEvent.findMany({ where: { lead: { customerId: id, ...ownLead }, ...visibleEvents }, orderBy: [{ at: "desc" }, { id: "desc" }], take, select: { id: true, leadId: true, kind: true, at: true, text: true, actor: { select: { name: true } } } }),
       tx.customerNote.findMany({ where: { customerId: id }, orderBy: newest, take, select: { id: true, customerId: true, body: true, createdAt: true, author: { select: { name: true } } } }),
       tx.quote.findMany({ where: { customerId: id, deletedAt: null }, orderBy: newest, take, select: { id: true, status: true, createdAt: true, sentAt: true, acceptedAt: true } }),
       tx.booking.findMany({ where: { customerId: id, deletedAt: null }, orderBy: newest, take, select: { id: true, status: true, createdAt: true, startsAt: true } }),
@@ -140,7 +180,7 @@ export class CustomersService {
       [
         ...leads.map(timelineFromLead),
         ...events.map(timelineFromLeadEvent),
-        ...notes.map(timelineFromNote),
+        ...notes.map((n) => timelineFromNote({ ...n, body: noteBodyFor(principal.role, n.body) })),
         ...quotes.map(timelineFromQuote),
         ...bookings.map(timelineFromBooking),
         ...jobs.map(timelineFromJob),
@@ -153,12 +193,21 @@ export class CustomersService {
 
   /**
    * Find by phone, then email, else create (`app_customer_find_or_create`). Never overwrites an existing customer.
-   * Race-proof inside the database. A contact that belongs to a customer outside the caller's cities is a 403.
+   * Race-proof inside the database. When the database refuses, the answer is a 403 that gives no reason (SEC-21).
    */
   async findOrCreate(input: CreateCustomerInput): Promise<FindOrCreateCustomerResult> {
     const tx = this.db.tx;
+    const userId = this.db.context.userId ?? "system";
+    const refused = this.refusedCreates.peek(userId);
+    if (!refused.allowed) throw tooManyRequests(refused.retryAfterSec);
     const rows = await tx.$queryRaw<Array<{ customerId: string; cityId: string; created: boolean; matchedBy: string | null; otherMatchId: string | null }>>`
-      SELECT * FROM app_customer_find_or_create(${this.db.context.companyId}::uuid, ${input.cityId}::uuid, ${input.name}, ${input.phone}, ${input.email ?? null}, now())`;
+      SELECT * FROM app_customer_find_or_create(${this.db.context.companyId}::uuid, ${input.cityId}::uuid, ${input.name}, ${input.phone}, ${input.email ?? null}, now())`.catch((err: unknown) => {
+      if (extractSqlState(err) !== "42501") throw err;
+      this.refusedCreates.hit(userId);
+      // The request transaction is lost with the error, so this is a log line, not an audit row. Ids only.
+      this.log.warn({ event: "customer_create_refused", userId, cityId: input.cityId });
+      throw notAdded();
+    });
     const r = rows[0];
     if (!r) throw notFound();
     const row = await tx.customer.findFirst({ where: { id: r.customerId }, select: CUSTOMER_SELECT });
@@ -175,9 +224,9 @@ export class CustomersService {
     };
   }
 
-  async addNote(id: string, input: AddCustomerNoteInput): Promise<CustomerNote> {
+  async addNote(id: string, input: AddCustomerNoteInput, principal: Principal): Promise<CustomerNote> {
     const tx = this.db.tx;
-    const customer = await tx.customer.findFirst({ where: { id, deletedAt: null, mergedIntoId: null }, select: { id: true, companyId: true, cityId: true } });
+    const customer = await tx.customer.findFirst({ where: { id, deletedAt: null, mergedIntoId: null, AND: customerScopeWhere(principal) }, select: { id: true, companyId: true, cityId: true } });
     if (!customer) throw notFound();
     const note = await tx.customerNote.create({
       data: { companyId: customer.companyId, cityId: customer.cityId, customerId: customer.id, body: input.body, authorId: this.db.context.userId },

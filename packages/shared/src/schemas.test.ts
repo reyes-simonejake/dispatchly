@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   AuditAction,
+  Uuid,
   MessageChannel,
   MessageKind,
   MessageStatus,
@@ -172,5 +173,12 @@ describe("isInvoiceOverdue", () => {
     expect(isInvoiceOverdue({ ...base, status: "VOID" }, now)).toBe(false);
     expect(isInvoiceOverdue({ ...base, dueAt: "2026-12-08T00:00:00Z" }, now)).toBe(false);
     expect(isInvoiceOverdue({ ...base, dueAt: null }, now)).toBe(false);
+  });
+});
+
+describe("Uuid", () => {
+  it("accepts any Postgres uuid, including ids derived from md5()", () => {
+    expect(Uuid.safeParse("9e107d9d-372b-b682-6bd8-1d3542a419d6").success).toBe(true);
+    expect(Uuid.safeParse("not-a-uuid").success).toBe(false);
   });
 });

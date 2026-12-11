@@ -9,7 +9,7 @@ import { insertLeadMessages } from "../messages/lead-notifications.js";
 import { QUEUE_PORT, type QueuePort } from "../queue/queue.port.js";
 import { type CandidateLog, ROUTING_RULE_VERSION } from "../routing/engine.js";
 import { insertDecision, insertLeadEvent, loadCandidates, lockCityRouting } from "../routing/lead-writes.js";
-import { LEAD_LIST_SELECT, type LeadListRow, toInboxLead, toLeadDetail } from "./lead-mapper.js";
+import { AUTOMATIC_DECISIONS, type LeadListRow, leadSelectFor, toInboxLead, toLeadDetail } from "./lead-mapper.js";
 import { slaWhere } from "./sla.js";
 
 const OPEN_STATUSES = ["NEW", "ASSIGNED", "CONTACTED", "QUOTED"] as const;
@@ -60,10 +60,10 @@ export class LeadsService {
   async list(query: LeadListQuery, principal: Principal, now: Date = new Date()): Promise<Paged<InboxLead>> {
     const where = buildLeadWhere(query, principal, now);
     const [rows, total] = await Promise.all([
-      this.db.tx.lead.findMany({ where, orderBy: buildLeadOrder(query.sort), skip: (query.page - 1) * query.pageSize, take: query.pageSize, select: LEAD_LIST_SELECT }),
+      this.db.tx.lead.findMany({ where, orderBy: buildLeadOrder(query.sort), skip: (query.page - 1) * query.pageSize, take: query.pageSize, select: leadSelectFor(principal.role) }),
       this.db.tx.lead.count({ where }),
     ]);
-    return { items: rows.map((r) => toInboxLead(r, now)), total };
+    return { items: rows.map((r) => toInboxLead(r, now, principal.role)), total };
   }
 
   async get(id: string, principal: Principal, now: Date = new Date()): Promise<LeadDetail> {
@@ -164,6 +164,27 @@ export class LeadsService {
     return this.detail(tx, id, principal, now);
   }
 
+  /** A manager confirms that an email-only match really is that customer (SEC-20). Idempotent. */
+  async verifyMatch(id: string, principal: Principal, now: Date = new Date()): Promise<LeadDetail> {
+    const tx = this.db.tx;
+    const lead = await tx.lead.findFirst({ where: { id, deletedAt: null }, select: { companyId: true, cityId: true } });
+    if (!lead) throw notFound();
+    // Compare-and-set, so two managers at once write one timeline entry.
+    const cleared = await tx.lead.updateMany({ where: { id, matchUnverified: true }, data: { matchUnverified: false } });
+    if (cleared.count === 1) {
+      const actor = await tx.user.findFirst({ where: { id: principal.userId }, select: { name: true } });
+      await insertLeadEvent(tx, { companyId: lead.companyId, cityId: lead.cityId, leadId: id, kind: "NOTE", text: `Identity confirmed by ${actor?.name ?? "a manager"}.`, actorId: principal.userId });
+    }
+    await this.audit.record({
+      action: "UPDATE",
+      entity: "lead",
+      entityId: id,
+      cityId: lead.cityId,
+      ...(cleared.count === 1 ? { before: { matchUnverified: true }, after: { matchUnverified: false } } : { after: { matchAlreadyConfirmed: true } }),
+    });
+    return this.detail(tx, id, principal, now);
+  }
+
   /** The assignee (or a manager) records first contact: stops the SLA clock. Idempotent: a second call changes nothing. */
   async recordContact(id: string, input: RecordContactInput, principal: Principal, now: Date = new Date()): Promise<LeadDetail> {
     const tx = this.db.tx;
@@ -207,13 +228,16 @@ export class LeadsService {
   private async detail(tx: Tx, id: string, principal: Principal, now: Date): Promise<LeadDetail> {
     const row = await tx.lead.findFirst({
       where: { id, deletedAt: null, ...(principal.role === "STAFF" ? { assigneeId: principal.userId } : {}) },
-      select: { ...LEAD_LIST_SELECT, message: true },
+      select: { ...leadSelectFor(principal.role), message: true },
     });
     if (!row) throw notFound();
+    const staff = principal.role === "STAFF";
+    // SEC-17: staff never read a manager's decision or another person's ASSIGNED entry (both carry the reason).
+    const visibleEvents = staff ? { OR: [{ kind: { not: "ASSIGNED" as const } }, { actorId: null }, { actorId: principal.userId }] } : {};
     const [events, routing] = await Promise.all([
-      tx.leadEvent.findMany({ where: { leadId: id }, orderBy: [{ at: "asc" }, { id: "asc" }], take: 500, select: { id: true, kind: true, at: true, text: true, actor: { select: { name: true } } } }),
+      tx.leadEvent.findMany({ where: { leadId: id, ...visibleEvents }, orderBy: [{ at: "asc" }, { id: "asc" }], take: 500, select: { id: true, kind: true, at: true, text: true, actor: { select: { name: true } } } }),
       tx.leadRoutingDecision.findMany({
-        where: { leadId: id },
+        where: { leadId: id, ...(staff ? AUTOMATIC_DECISIONS : {}) },
         orderBy: [{ createdAt: "asc" }, { id: "asc" }],
         take: 200,
         select: {
@@ -224,6 +248,6 @@ export class LeadsService {
       }),
     ]);
     const { message, ...listRow } = row;
-    return toLeadDetail(listRow as LeadListRow, { message, events, routing }, now);
+    return toLeadDetail(listRow as LeadListRow, { message, events, routing }, now, principal.role);
   }
 }

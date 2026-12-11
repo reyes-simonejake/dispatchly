@@ -44,6 +44,11 @@ caller's role, `active` flag and cities in that transaction and answers 401 `ses
 Feature code reaches the database only through `DbContextService` (`db.tx` inside a request, `db.runAsSystem(companyId, fn)`
 for webhooks/workers/public intake). `AuditService.record()` writes in the same transaction.
 
+## Request rules
+
+- Bodies are `application/json` only; anything else is 415 (SEC-25).
+- Public intake: 5 stored leads per hour per network address (IPv6: per /64), plus the company ceiling below.
+
 ## Environment
 
 The config fails closed (SEC-06): a missing `NODE_ENV`, a weak `JWT_ACCESS_SECRET` or an invalid value stops the
@@ -52,7 +57,7 @@ process at boot with the variable names (never the values). Empty values (`FOO=`
 | Variable | Required | Default | Notes |
 |---|---|---|---|
 | `NODE_ENV` | **yes** | none | `development`, `test` or `production`. Anything else (or unset) refuses to boot |
-| `DATABASE_URL` | yes | | `postgres://` URL. Login should be `dispatchly_api` (see db handoff) |
+| `DATABASE_URL` | yes | | `postgres://` URL. Login should be `dispatchly_api`. In production a superuser, BYPASSRLS or table-owner login (or one that can become one) refuses to boot (SEC-08) |
 | `JWT_ACCESS_SECRET` | yes | | In EVERY environment: ≥ 32 chars, ≥ 10 distinct chars, no placeholder (`change-me`, `example`, ...). `openssl rand -base64 48` |
 | `DB_APP_ROLE` | no | `dispatchly_app` | Role assumed with `SET LOCAL ROLE` in every transaction |
 | `DB_TX_TIMEOUT_MS` | no | `10000` | 1000-30000. Prisma tx timeout and Postgres statement/idle-in-tx timeout. Cannot be disabled |
@@ -61,7 +66,9 @@ process at boot with the variable names (never the values). Empty values (`FOO=`
 | `JWT_ISSUER` / `JWT_AUDIENCE` | no | `dispatchly-api` / `dispatchly-web` | |
 | `JWT_ACCESS_TTL_SECONDS` | no | `600` | 60-900 |
 | `CORS_ORIGINS` | no | empty | Comma-separated origins |
-| `TRUST_PROXY` | no | `0` | Express `trust proxy`: hop count 0-5 or proxy IPs/CIDRs (`loopback`, `uniquelocal`, ...). `true` is refused. Hosted behind one platform proxy: `1` |
+| `TRUST_PROXY` | in production | `0` elsewhere | Express `trust proxy`: hop count 0-5 or proxy IPs/CIDRs (`loopback`, `uniquelocal`, ...). `true` is refused. Hosted behind one platform proxy: `1` |
+| `INTAKE_COMPANY_MAX_PER_HOUR` | no | `200` | 1-10000. Stored website-form leads per company per hour, all addresses together (per process) |
+| `SESSION_MAX_DAYS` | no | `30` | 1-90. A login ends this long after it started, however often it rotates |
 | `PORT` | no | `3000` | |
 | `OPENAPI_ENABLED` | no | `true` only in development | Set `true` to serve `/docs` elsewhere |
 

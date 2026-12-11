@@ -15,7 +15,11 @@ export const PROBLEM_CONTENT_TYPE = "application/problem+json";
 
 /** An HttpException that carries a full problem body (validation errors, a stable `code`). */
 export class ProblemException extends HttpException {
-  constructor(readonly problem: ProblemDetails) {
+  /** `retryAfterSec` becomes the Retry-After header. */
+  constructor(
+    readonly problem: ProblemDetails,
+    readonly retryAfterSec?: number,
+  ) {
     super(problem, problem.status);
   }
 }
@@ -96,6 +100,7 @@ export class ProblemDetailsFilter implements ExceptionFilter {
       this.logger.error({ msg: "request failed", method: req?.method, path: req?.path, status: problem.status, ...describeForLog(exception) });
     }
     if (res.headersSent) return;
+    if (exception instanceof ProblemException && exception.retryAfterSec) res.setHeader("Retry-After", String(exception.retryAfterSec));
     res.status(problem.status).type(PROBLEM_CONTENT_TYPE).send(JSON.stringify(problem));
   }
 }

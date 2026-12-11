@@ -22,9 +22,9 @@ export class AuthController {
   @ApiOkResponse({ description: "Signed in. The refresh token is single-use: store the new one every time.", schema: zodToOpenApi(LoginResponse) })
   @ApiResponse({ status: 400, ...problemResponse("The body is not valid.") })
   @ApiResponse({ status: 401, ...problemResponse("`invalid_credentials` (bad email or password, any reason). After a correct password on a 2FA account: `totp_required` (send `totp`), `totp_invalid` (wrong or already used code) or `totp_not_supported` (the server cannot verify codes).") })
-  @ApiResponse({ status: 429, ...problemResponse("Too many attempts. See the Retry-After header.") })
+  @ApiResponse({ status: 429, ...problemResponse("Too many attempts for this account from your address (or, rarely, from everywhere). See the Retry-After header.") })
   login(@Body({ schema: LoginInput }) body: LoginInput, @Req() req: AuthenticatedRequest): Promise<LoginResponse> {
-    return this.auth.login(body, { userAgent: req.headers["user-agent"] });
+    return this.auth.login(body, { userAgent: req.headers["user-agent"], ip: req.ip });
   }
 
   /** Trades a refresh token for a new access token AND a new refresh token. The old refresh token stops working. */
@@ -34,13 +34,13 @@ export class AuthController {
   @HttpCode(200)
   @ApiBody({ schema: zodToOpenApi(RefreshInput, "input") })
   @ApiOkResponse({ description: "New token pair and the current session.", schema: zodToOpenApi(LoginResponse) })
-  @ApiResponse({ status: 401, ...problemResponse("`refresh_invalid` (unknown or expired) or `refresh_reused` (an old token came back: the whole login was closed).") })
+  @ApiResponse({ status: 401, ...problemResponse("`refresh_invalid` (unknown, expired, or the login is older than 30 days) or `refresh_reused` (an old token came back: the whole login was closed).") })
   @ApiResponse({ status: 429, ...problemResponse("Too many requests.") })
   refresh(@Body({ schema: RefreshInput }) body: RefreshInput, @Req() req: AuthenticatedRequest): Promise<LoginResponse> {
     return this.auth.refresh(body.refreshToken, { userAgent: req.headers["user-agent"] });
   }
 
-  /** Ends this login. The token is the proof, so no access token is needed. Always 204. */
+  /** Ends this login and every access token of the user issued so far (other devices just refresh). The refresh token is the proof. Always 204. */
   @Public()
   @RateLimit({ limit: 60, windowSec: 60 })
   @Post("logout")

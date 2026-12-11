@@ -28,6 +28,8 @@ export const messageDedupeKey = (kind: LeadNotificationKind, leadId: string, occ
  * Writes in-app messages to staff about a lead, in the caller's transaction (demo mode: the log row IS the delivery,
  * nothing leaves the system). A repeated job is skipped by ON CONFLICT on the dedupe key: a plain insert would raise
  * 23505 and abort the whole transaction. Bodies hold staff names only: no customer data, free text, link or code.
+ * Never a manager's reason (SEC-17). The database refuses STAFF writes (SEC-27): a message caused by a staff action
+ * must be written from a SYSTEM context (a queue job or runAsSystem). No staff action sends one today.
  */
 export async function insertLeadMessages(
   tx: Tx,
