@@ -31,6 +31,7 @@ import {
   timelineFromNote,
   timelineFromQuote,
 } from "./timeline.js";
+import { isIntakeEcho } from "../leads/intake-echo.js";
 
 const notFound = () => new ProblemException({ type: "about:blank", title: "Not Found", status: 404, detail: "The customer does not exist or you cannot access it.", code: "not_found" });
 
@@ -182,7 +183,7 @@ export class CustomersService {
     return pageTimeline(
       [
         ...leads.map(timelineFromLead),
-        ...events.map(timelineFromLeadEvent),
+        ...events.filter((e) => !isIntakeEcho(e)).map(timelineFromLeadEvent),
         ...notes.map((n) => timelineFromNote({ ...n, body: noteBodyFor(principal.role, n.body) })),
         ...quotes.map(timelineFromQuote),
         ...bookings.map(timelineFromBooking),

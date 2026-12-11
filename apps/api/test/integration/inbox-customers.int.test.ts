@@ -85,6 +85,19 @@ describe("GET /leads/:id", () => {
   });
 });
 
+describe("the lead timeline", () => {
+  it("does not repeat the automatic 'received from the website form' line (the screens already show how a lead arrived)", async () => {
+    const at = new Date();
+    const event = { companyId: F.company, cityId: F.cityA, leadId: leadA1, kind: "STATUS" as const, at };
+    await owner.leadEvent.create({ data: { ...event, text: "Lead received from the website form." } });
+    await owner.leadEvent.create({ data: { ...event, text: "Customer called back." } });
+    const r = await get("mgrA", `/leads/${leadA1}`).expect(200);
+    const texts = r.body.events.map((e: { text: string }) => e.text);
+    expect(texts).toContain("Customer called back.");
+    expect(texts).not.toContain("Lead received from the website form.");
+  });
+});
+
 describe("POST /leads/:id/reassign", () => {
   it("manager moves a lead: reason required, MANUAL decision, OVERRIDE audit, timeline event, new SLA job", async () => {
     await post("mgrA", `/leads/${leadA2}/reassign`, { assigneeId: F.staffA3 }).expect(400);

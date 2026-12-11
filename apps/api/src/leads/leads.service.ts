@@ -11,6 +11,7 @@ import { type CandidateLog, ROUTING_RULE_VERSION } from "../routing/engine.js";
 import { insertDecision, insertLeadEvent, loadCandidates, lockCityRouting } from "../routing/lead-writes.js";
 import { AUTOMATIC_DECISIONS, type LeadListRow, leadSelectFor, toInboxLead, toLeadDetail } from "./lead-mapper.js";
 import { slaWhere } from "./sla.js";
+import { isIntakeEcho } from "./intake-echo.js";
 
 const OPEN_STATUSES = ["NEW", "ASSIGNED", "CONTACTED", "QUOTED"] as const;
 
@@ -248,6 +249,6 @@ export class LeadsService {
       }),
     ]);
     const { message, ...listRow } = row;
-    return toLeadDetail(listRow as LeadListRow, { message, events, routing }, now, principal.role);
+    return toLeadDetail(listRow as LeadListRow, { message, events: events.filter((e) => !isIntakeEcho(e)), routing }, now, principal.role);
   }
 }
