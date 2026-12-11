@@ -1,8 +1,8 @@
 import type { UseQueryResult } from "@tanstack/react-query";
 import { AlertTriangle, Lock, type LucideIcon, RotateCw } from "lucide-react";
 import type { ReactNode } from "react";
-import { Link } from "react-router";
-import { isForbidden, isSessionEnded } from "@/api/client";
+import { Link, useLocation } from "react-router";
+import { ApiError, isForbidden, isSessionEnded } from "@/api/client";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -165,7 +165,9 @@ export function ChartEmpty({ title, description, action, className }: { title: s
 /** What went wrong, in plain words, and what to do: try again. */
 export function ErrorState({ error, onRetry, what = "this page" }: { error: unknown; onRetry?: () => void; what?: string }) {
   const message = error instanceof Error ? error.message : "Something went wrong.";
-  const advice = /again\.$/.test(message) ? message : `${message} Check your internet connection and try again.`;
+  // A server fault is not the visitor's connection: do not blame it.
+  const serverFault = error instanceof ApiError && error.status >= 500;
+  const advice = /again\.$/.test(message) ? message : serverFault ? `${message} Try again in a moment.` : `${message} Check your internet connection and try again.`;
   return (
     <Empty role="alert" className="surface-card py-14">
       <EmptyHeader>
@@ -209,7 +211,11 @@ export function SessionEnded() {
 }
 
 export function PermissionDenied({ what = "this screen" }: { what?: string }) {
-  const { persona } = useSession();
+  const { persona, signOut } = useSession();
+  const { pathname } = useLocation();
+  const home = homePath(persona.role);
+  // Never offer a link back to the page that just said no.
+  const onHome = pathname === home;
   return (
     <Empty role="alert" className="surface-card py-14">
       <EmptyHeader>
@@ -221,11 +227,19 @@ export function PermissionDenied({ what = "this screen" }: { what?: string }) {
           You’re signed in as {persona.name}, {ROLE_LABEL[persona.role].toLowerCase()}. This page is for other roles. If you need it, ask the business owner.
         </EmptyDescription>
       </EmptyHeader>
-      <EmptyContent>
-        <Button asChild variant="secondary" className="h-10 rounded-full px-4">
-          <Link to={homePath(persona.role)}>Go to your home screen</Link>
-        </Button>
-      </EmptyContent>
+      {onHome && !signOut ? null : (
+        <EmptyContent>
+          {onHome ? (
+            <Button variant="secondary" className="h-10 rounded-full px-4" onClick={signOut}>
+              Sign out
+            </Button>
+          ) : (
+            <Button asChild variant="secondary" className="h-10 rounded-full px-4">
+              <Link to={home}>Go to your home screen</Link>
+            </Button>
+          )}
+        </EmptyContent>
+      )}
     </Empty>
   );
 }

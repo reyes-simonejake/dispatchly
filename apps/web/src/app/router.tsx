@@ -30,6 +30,7 @@ export const router = createBrowserRouter([
           { path: "invoices", lazy: screen(() => import("@/routes/invoices")), handle: handle("invoices") },
           { path: "staff", lazy: screen(() => import("@/routes/staff")), handle: handle("staff") },
           { path: "settings", lazy: screen(() => import("@/routes/settings")), handle: handle("settings") },
+          { path: "welcome", lazy: screen(() => import("@/routes/welcome")) },
           { path: "*", lazy: screen(() => import("@/routes/not-found")) },
         ],
       },

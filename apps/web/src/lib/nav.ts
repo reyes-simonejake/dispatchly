@@ -57,8 +57,10 @@ export const navItem = (id: RouteId) => NAV.find((item) => item.id === id) as Na
 export const labelFor = (item: NavItem, role: Role) => labelsOf(item)[role] ?? item.labels.ADMIN ?? item.id;
 
 /** Crew roles land on a phone-first "today" view; managers on the dashboard. */
+export const NO_SCREENS_PATH = "/welcome";
 export const homePath = (role: Role) => {
-  if (!__USE_MOCKS__) return "/leads";
+  // With the real API, a role lands on the first screen it may use. A role with none (a partner team, for now) gets a plain "nothing here yet" page.
+  if (!__USE_MOCKS__) return navFor(role)[0]?.path ?? NO_SCREENS_PATH;
   return role === "STAFF" || role === "SUBCONTRACTOR" ? "/today" : "/dashboard";
 };
 
