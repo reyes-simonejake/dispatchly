@@ -69,10 +69,21 @@ export class LeadJobProcessor {
         await this.followUp(companyId, outcome, now);
       } catch (err) {
         result.failed += 1;
-        this.log.warn(`sweep: lead ${leadId} failed: ${err instanceof Error ? err.name : "error"}`);
+        this.log.warn(`sweep: lead ${leadId} failed: ${describeFailure(err)}`);
       }
     }
     if (ids.length > 0) this.log.log(`sweep ${companyId}: ${JSON.stringify(result)}`);
     return result;
   }
+}
+
+/**
+ * Pure. What to log about a failure: the error name plus the last line of its message, which for Prisma and
+ * Postgres errors is the cause (e.g. "Unable to fit integer value"). The first lines echo the query and its
+ * values, so they are never logged.
+ */
+export function describeFailure(err: unknown): string {
+  if (!(err instanceof Error)) return "error";
+  const last = err.message.split("\n").map((l) => l.trim()).filter(Boolean).pop() ?? "";
+  return last ? `${err.name}: ${last.slice(0, 160)}` : err.name;
 }

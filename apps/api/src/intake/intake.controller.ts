@@ -17,7 +17,7 @@ export class IntakeController {
    * lead's first-touch source. The channel is derived by the server. Always answers `{ status: "received" }`.
    */
   @Public()
-  @RateLimit({ limit: 10, windowSec: 60 })
+  @RateLimit({ limit: 10, windowSec: 60, onDown: "closed" })
   @Post()
   @HttpCode(201)
   @ApiBody({ schema: zodToOpenApi(PublicLeadInput, "input") })
@@ -27,7 +27,8 @@ export class IntakeController {
   @ApiResponse({ status: 413, ...problemResponse("The body is larger than 32 KB.") })
   @ApiResponse({ status: 415, ...problemResponse("The body is not application/json (`unsupported_media_type`). Form posts are refused.") })
   @ApiResponse({ status: 422, ...problemResponse("City or service not available (`unknown_city_or_service`) or a value the database refused.") })
-  @ApiResponse({ status: 429, ...problemResponse("Too many submissions from this network address, or for this company this hour. See Retry-After.") })
+  @ApiResponse({ status: 429, ...problemResponse("Too many submissions from this network address, or for this company this hour. See Retry-After (the seconds left in the wait).") })
+  @ApiResponse({ status: 503, ...problemResponse("The shared rate limiter is unreachable, so this public form is closed rather than unlimited (`rate_limit_unavailable`). See Retry-After.") })
   submit(@Body({ schema: PublicLeadInput }) body: PublicLeadInput, @Req() req: Request): Promise<PublicLeadReceipt> {
     return this.intake.submit(body, { ip: req.ip });
   }

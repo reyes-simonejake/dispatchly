@@ -18,6 +18,8 @@ export async function bootApp(
     JWT_REFRESH_SECRET: randomSecret(),
     REDIS_URL: "redis://localhost:6379",
     QUEUE_WORKER_ENABLED: "false",
+    // Per-process counters unless a test asks for the shared Redis ones: most suites need no Redis.
+    RATE_LIMIT_STORE: "memory",
     LOGIN_DEFAULT_COMPANY_SLUG: F.slug,
     ...env,
   });

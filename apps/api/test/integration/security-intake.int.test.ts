@@ -41,6 +41,19 @@ describe("SEC-16: the hourly intake limit", () => {
     await close();
   });
 
+  it("says how long to wait when one device used its hour, and lets the browser read it", async () => {
+    await boot();
+    for (let i = 0; i < 5; i++) await submit("203.0.113.6").expect(201);
+    const r = await submit("203.0.113.6").set("Origin", "https://app.example.test").expect(429);
+    // The five leads were stored just now, so the wait is the rest of the hour, not "about a minute".
+    const wait = Number(r.headers["retry-after"]);
+    expect(wait).toBeGreaterThan(3_500);
+    expect(wait).toBeLessThanOrEqual(3_600);
+    expect(r.headers["access-control-expose-headers"]).toContain("Retry-After");
+    expect(r.body).toMatchObject({ status: 429, code: "too_many_requests" });
+    await close();
+  });
+
   it("treats one IPv6 /64 as one address", async () => {
     await boot();
     for (let i = 1; i <= 5; i++) await submit(`2001:db8:1:2::${i}`).expect(201);

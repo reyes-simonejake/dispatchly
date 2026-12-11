@@ -17,7 +17,7 @@ import type { Prisma } from "@prisma/client";
 import type { Principal } from "../auth/principal.js";
 import { extractSqlState } from "../common/db-errors.js";
 import { tooManyRequests } from "../common/rate-limit.guard.js";
-import { FixedWindowLimiter } from "../common/rate-limiter.js";
+import { RateLimitService, type SharedLimiter } from "../ratelimit/rate-limit.service.js";
 import { ProblemException } from "../common/problem-details.js";
 import { AuditService } from "../db/audit.service.js";
 import { DbContextService, type Tx } from "../db/db-context.service.js";
@@ -31,6 +31,7 @@ import {
   timelineFromNote,
   timelineFromQuote,
 } from "./timeline.js";
+import { isIntakeEcho } from "../leads/intake-echo.js";
 
 const notFound = () => new ProblemException({ type: "about:blank", title: "Not Found", status: 404, detail: "The customer does not exist or you cannot access it.", code: "not_found" });
 
@@ -103,12 +104,15 @@ export function noteBodyFor(role: string, body: string): string {
 @Injectable()
 export class CustomersService {
   private readonly log = new Logger(CustomersService.name);
-  private readonly refusedCreates = new FixedWindowLimiter(REFUSED_CREATE_LIMIT, 60 * 60 * 1000);
+  private readonly refusedCreates: SharedLimiter;
 
   constructor(
     private readonly db: DbContextService,
     private readonly audit: AuditService,
-  ) {}
+    limits: RateLimitService,
+  ) {
+    this.refusedCreates = limits.limiter("customers:refused-create", REFUSED_CREATE_LIMIT, 60 * 60);
+  }
 
   async list(query: CustomerListQuery, principal: Principal): Promise<Paged<Customer>> {
     const and: Prisma.CustomerWhereInput[] = [{ deletedAt: null, mergedIntoId: null }, customerScopeWhere(principal)];
@@ -179,7 +183,7 @@ export class CustomersService {
     return pageTimeline(
       [
         ...leads.map(timelineFromLead),
-        ...events.map(timelineFromLeadEvent),
+        ...events.filter((e) => !isIntakeEcho(e)).map(timelineFromLeadEvent),
         ...notes.map((n) => timelineFromNote({ ...n, body: noteBodyFor(principal.role, n.body) })),
         ...quotes.map(timelineFromQuote),
         ...bookings.map(timelineFromBooking),
@@ -198,12 +202,12 @@ export class CustomersService {
   async findOrCreate(input: CreateCustomerInput): Promise<FindOrCreateCustomerResult> {
     const tx = this.db.tx;
     const userId = this.db.context.userId ?? "system";
-    const refused = this.refusedCreates.peek(userId);
+    const refused = await this.refusedCreates.peek(userId);
     if (!refused.allowed) throw tooManyRequests(refused.retryAfterSec);
     const rows = await tx.$queryRaw<Array<{ customerId: string; cityId: string; created: boolean; matchedBy: string | null; otherMatchId: string | null }>>`
-      SELECT * FROM app_customer_find_or_create(${this.db.context.companyId}::uuid, ${input.cityId}::uuid, ${input.name}, ${input.phone}, ${input.email ?? null}, now())`.catch((err: unknown) => {
+      SELECT * FROM app_customer_find_or_create(${this.db.context.companyId}::uuid, ${input.cityId}::uuid, ${input.name}, ${input.phone}, ${input.email ?? null}, now())`.catch(async (err: unknown) => {
       if (extractSqlState(err) !== "42501") throw err;
-      this.refusedCreates.hit(userId);
+      await this.refusedCreates.hit(userId);
       // The request transaction is lost with the error, so this is a log line, not an audit row. Ids only.
       this.log.warn({ event: "customer_create_refused", userId, cityId: input.cityId });
       throw notAdded();
