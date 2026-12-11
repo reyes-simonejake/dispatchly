@@ -23,7 +23,8 @@ function useFeed(): Feed {
   const { persona } = useSession();
   const cache = client.getQueryCache();
   const raw = useSyncExternalStore(
-    (cb) => cache.subscribe(cb),
+    // Deferred: a screen creating its query while rendering must not make this pill update mid-render.
+    (cb) => cache.subscribe(() => queueMicrotask(cb)),
     () => {
       const queries = cache.findAll({ queryKey: [persona.id] });
       const updated = queries.reduce((max, q) => Math.max(max, q.state.dataUpdatedAt), 0);
