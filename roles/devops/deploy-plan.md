@@ -41,10 +41,29 @@ Migrations must be **expand/contract** (add column, backfill, deploy code, drop 
 | `DATABASE_URL` | Neon pooled URL for `dispatchly_api` | Not the owner. Set its password once: `ALTER ROLE dispatchly_api PASSWORD '<generated>'` (see `prisma/README.md`). |
 | `REDIS_URL` | Upstash `rediss://` URL | TLS required in production. |
 | `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET` | two separate `openssl rand -base64 48` values | Refresh must differ from access. |
-| `QUEUE_WORKER_ENABLED` | `true` on exactly one API instance | The worker runs inside the API process (lead routing, delayed SLA reassign, sweep). Free tier is one instance, so leave `true`. If the API is ever scaled out, set `false` on the extra replicas. |
+| `QUEUE_WORKER_ENABLED` | `true` on the one hosted instance | The worker runs inside the API process (lead routing, delayed SLA reassign, sweep). Free tier is one instance, so leave `true`. If the API is ever scaled out, set `false` on the extra replicas. |
 | `OPENAPI_ENABLED` | empty | `/docs` must 404 in production. |
 
 **Post-deploy smoke (deploy job, to add when the deploy workflow exists):** `GET /health` 200 (waits out the cold start), `GET /health/ready` 200 (DB and Redis), `GET /docs` 404.
+
+## Load balancing and rate limiting
+
+**Local / self-host (built):** `pnpm lb:up`, `pnpm lb:smoke`, `pnpm lb:down` (`docker-compose.lb.yml`, `deploy/lb/`). nginx on `127.0.0.1:8088` in front of 2 API replicas (`LB_API_REPLICAS`) and 1 queue worker; only nginx publishes a port; migrations run as their own step before the API starts.
+
+| Concern | Setting |
+|---|---|
+| Why nginx, not Caddy | `limit_req` / `limit_conn` are built in; Caddy needs a rate-limit plugin and a custom build. Trade-off: open-source nginx has only passive health checks (Caddy also has active ones). |
+| Upstream health | 3 failures remove a replica for 10 s; DNS is re-resolved every 5 s; each container has a liveness `HEALTHCHECK` (Docker reports it, does not restart on it). |
+| Retries | Connection errors and timeouts only, one other replica, POST/PATCH never re-sent. |
+| Client address | nginx **overwrites** `X-Forwarded-For` with the peer address; API `TRUST_PROXY=1`. With another proxy or TLS terminator in front of nginx, configure nginx `real_ip` for that proxy's address only (do not just raise `TRUST_PROXY`). On Docker Desktop all local clients appear as one gateway address. |
+| Limits | Body 32 KB, header/body read 10 s, upstream read 35 s, 50 connections per address. |
+| Edge rate limit | Per address: 20 r/s (burst 40) overall, login 30/min (burst 10), public `POST /leads` 20/min (burst 5). `/health` exempt. Answers 429 `edge_rate_limited` with `Retry-After`. These nginx responses carry no CORS headers, so a browser sees a network error; keep the edge looser than the API. |
+| Queue worker | API replicas run `QUEUE_WORKER_ENABLED=false`; the separate `worker` service runs `true` and gets no traffic. Scaling `api` never changes how many processes consume the queue. |
+| TLS | None locally (`NODE_ENV=test`, plain `redis://`). A real host needs TLS in front, a `rediss://` Redis and `LB_NODE_ENV=production`. |
+
+**Free hosting:** the platform's own proxy is the load balancer and TLS terminator, and a free Render or Koyeb service runs a **single instance** (horizontal scaling is a paid feature; check current plan limits). So hosted: no nginx, `TRUST_PROXY=1`, `QUEUE_WORKER_ENABLED=true`, health check path `/health`, and the API's in-app limits are the only rate limit. Verify the hop count after the first deploy (send a forged `X-Forwarded-For`; the limit bucket must not change). Do not run this compose stack as if it were the hosted setup.
+
+**Still needs Redis (backend):** the API's limits are in memory per instance, so two replicas allow twice the numbers and a restart clears them. See `handoffs/2026-12-12-devops-to-backend-shared-rate-limit.md`. Until it is done, nginx is the only limit shared across replicas.
 
 ## Health endpoint contract (backend)
 
