@@ -27,6 +27,19 @@ updates:
       actions:
         patterns: ["*"]
 
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: chore
+      include: scope
+    ignore:
+      # The Node major follows .nvmrc; change both together.
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
+
   - package-ecosystem: docker-compose
     directory: /
     schedule:
