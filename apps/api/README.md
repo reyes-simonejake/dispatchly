@@ -62,12 +62,13 @@ process at boot with the variable names (never the values). Empty values (`FOO=`
 | `DB_APP_ROLE` | no | `dispatchly_app` | Role assumed with `SET LOCAL ROLE` in every transaction |
 | `DB_TX_TIMEOUT_MS` | no | `10000` | 1000-30000. Prisma tx timeout and Postgres statement/idle-in-tx timeout. Cannot be disabled |
 | `TOTP_ENCRYPTION_KEY` | no | unset | Base64 of 32 random bytes (`openssl rand -base64 32`); weak values stop boot. Unset: accounts with 2FA cannot sign in |
-| `QUEUE_PREFIX` | no | `bull` | BullMQ key prefix |
+| `QUEUE_PREFIX` | no | `bull` | BullMQ key prefix; rate-limit counters live under `<prefix>:rl:` |
+| `RATE_LIMIT_STORE` | no | `redis` | `redis`: every instance shares one count. `memory`: per process (tests, one local instance). With Redis down, limits count per instance, and public lead intake answers 503 + Retry-After |
 | `JWT_ISSUER` / `JWT_AUDIENCE` | no | `dispatchly-api` / `dispatchly-web` | |
 | `JWT_ACCESS_TTL_SECONDS` | no | `600` | 60-900 |
 | `CORS_ORIGINS` | no | empty | Comma-separated origins |
 | `TRUST_PROXY` | in production | `0` elsewhere | Express `trust proxy`: hop count 0-5 or proxy IPs/CIDRs (`loopback`, `uniquelocal`, ...). `true` is refused. Hosted behind one platform proxy: `1` |
-| `INTAKE_COMPANY_MAX_PER_HOUR` | no | `200` | 1-10000. Stored website-form leads per company per hour, all addresses together (per process) |
+| `INTAKE_COMPANY_MAX_PER_HOUR` | no | `200` | 1-10000. Stored website-form leads per company per hour, all addresses together (shared in Redis; public intake closes with 503 if Redis is down) |
 | `SESSION_MAX_DAYS` | no | `30` | 1-90. A login ends this long after it started, however often it rotates |
 | `PORT` | no | `3000` | |
 | `OPENAPI_ENABLED` | no | `true` only in development | Set `true` to serve `/docs` elsewhere |
