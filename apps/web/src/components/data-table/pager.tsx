@@ -18,7 +18,7 @@ function pageList(current: number, count: number): Array<number | "gap"> {
 // `aria-disabled`, not `disabled`: a disabled button drops keyboard focus on the first and last page.
 const arrow = iconButtonClass(
   "sm",
-  "size-11 rounded-lg border border-border bg-card hover:bg-muted aria-disabled:cursor-default aria-disabled:opacity-40 aria-disabled:hover:bg-card sm:size-9 [&_svg]:size-4",
+  "size-11 rounded-lg border border-border bg-card hover:bg-muted aria-disabled:cursor-default aria-disabled:opacity-40 aria-disabled:hover:bg-card sm:size-9 pointer-coarse:size-11! [&_svg]:size-4",
 );
 
 /** Previous, page numbers (wider screens) or "2 / 4" (phones), Next. Nothing when there is one page. */
@@ -44,7 +44,7 @@ export function Pager({ label, pageIndex, pageCount, onPageChange }: { label: st
             aria-current={p === pageIndex ? "page" : undefined}
             onClick={() => onPageChange(p)}
             className={cn(
-              "hidden size-9 place-items-center rounded-lg text-sm leading-none outline-none nums focus-visible:ring-3 focus-visible:ring-ring/50 sm:grid",
+              "hidden size-9 place-items-center rounded-lg pointer-coarse:size-11 text-sm leading-none outline-none nums focus-visible:ring-3 focus-visible:ring-ring/50 sm:grid",
               p === pageIndex ? "bg-ink text-ink-foreground" : "text-foreground hover:bg-muted",
             )}
           >

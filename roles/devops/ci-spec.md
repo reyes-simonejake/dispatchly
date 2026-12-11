@@ -11,7 +11,9 @@ graph TD
   L & TC & U & D --> I{test:integration defined?}
   I -->|yes| IT[integration: Postgres 16 (same major as Neon and docker-compose) + Redis 7 services, migrate, test]
   I -->|no| S[skipped]
-  B & IT & S --> OK[ci-ok: single required check]
+  L & TC & U & D --> LB{API or stack files changed?}
+  LB -->|yes| LBT[load-balancer: validate config, build image, migrate, smoke]
+  B & IT & S & LBT --> OK[ci-ok: single required check]
   T --> DR[dependency-review, PR only] & GL[secret-scan: gitleaks, full history]
 ```
 
@@ -24,6 +26,7 @@ graph TD
 | detect | sets `integration=true` if any workspace `package.json` has a `test:integration` script | none | 5 min |
 | integration | generates masked `JWT_ACCESS_SECRET` / `JWT_REFRESH_SECRET` per run, asserts Redis is 7.x with `noeviction`, `pnpm db:migrate:deploy`, runtime-role check (SEC-08), then `pnpm test:integration` against Postgres 16 + Redis 7 service containers | lint, typecheck, unit, detect | 20 min |
 | e2e | SEC-09 step (production `vite build` without the mock flag: no `mockServiceWorker.js`, no `setupWorker` / `dispatchly.mock-data-mode` / `x-demo-persona` in `dist/assets`, fails the job on a hit), then `pnpm e2e` (Playwright Chromium, web on its mock API, `VITE_USE_MOCKS=true`); report and traces uploaded on failure. Runs on push/dispatch, and on PRs only if web, e2e, shared or build-config files changed | lint, typecheck, unit, detect | 25 min |
+| load-balancer | `deploy/lb/lb.sh validate` (both compose files, `nginx -t`), `up` (image build, migrate step, 2 replicas + worker + nginx), `smoke` (health, both replicas serve, no extra published ports, headers, 413, forged `X-Forwarded-For`, failover, edge 429). Throwaway secrets generated in the runner. On PRs only if API, shared, prisma or stack files changed | lint, typecheck, unit, detect | 20 min |
 | ci-ok | fails unless every needed job is `success` or `skipped` | all above | 2 min |
 | dependency-review | blocks PRs adding deps with high/critical advisories or GPL/AGPL licences | none | 5 min |
 | secret-scan | gitleaks over full git history | none | 10 min |

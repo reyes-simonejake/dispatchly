@@ -522,6 +522,30 @@
   }
 }
 
+/* Phones with a notch or home bar: side sheets stay inside the safe area. */
+[data-slot="sheet-content"]:is([data-side="left"], [data-side="right"]) {
+  top: max(0.75rem, env(safe-area-inset-top));
+  bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+[data-slot="sheet-content"][data-side="left"] {
+  left: max(0.75rem, env(safe-area-inset-left));
+}
+[data-slot="sheet-content"][data-side="right"] {
+  right: max(0.75rem, env(safe-area-inset-right));
+}
+
+/* Touch screens: menu and list choices are at least 44px high. */
+@media (pointer: coarse) {
+  [data-slot="dropdown-menu-item"],
+  [data-slot="dropdown-menu-radio-item"],
+  [data-slot="dropdown-menu-checkbox-item"],
+  [data-slot="dropdown-menu-sub-trigger"],
+  [data-slot="context-menu-item"],
+  [data-slot="select-item"] {
+    min-height: 2.75rem;
+  }
+}
+
 /* Card island: the more opaque frost, because cards hold data. */
 @utility surface-card {
   border-radius: var(--radius-card-size);

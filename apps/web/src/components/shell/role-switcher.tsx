@@ -19,6 +19,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { homePath } from "@/lib/nav";
 import { useSession } from "@/lib/session";
+import { useMediaQuery } from "@/lib/use-media-query";
 import { isTheme, useTheme } from "@/lib/theme";
 import { isScenario, SCENARIOS } from "./options";
 
@@ -33,6 +34,8 @@ export function UserMenu() {
   const { theme, setTheme } = useTheme();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  // A submenu has nowhere to open on a phone (it lands off screen), so its choices sit in the menu itself.
+  const narrow = useMediaQuery("(max-width: 639px)");
 
   const reset = useMutation({
     mutationFn: api.demo.reset,
@@ -50,6 +53,27 @@ export function UserMenu() {
     navigate(homePath(next.role));
     toast(`You’re now seeing the app as ${next.name}`, { description: next.title });
   }
+
+  const themeChoices = (
+    <DropdownMenuRadioGroup value={theme} onValueChange={(v) => isTheme(v) && setTheme(v)}>
+      <DropdownMenuRadioItem value="light">Light</DropdownMenuRadioItem>
+      <DropdownMenuRadioItem value="dark">Dark</DropdownMenuRadioItem>
+      <DropdownMenuRadioItem value="system">Same as my device</DropdownMenuRadioItem>
+    </DropdownMenuRadioGroup>
+  );
+  const scenarioChoices = (
+    <DropdownMenuRadioGroup value={scenario} onValueChange={(v) => isScenario(v) && setScenario(v)}>
+      {SCENARIOS.map((s) => (
+        <DropdownMenuRadioItem key={s.value} value={s.value}>
+          <span className="grid leading-tight">
+            <span>{s.label}</span>
+            <span className="text-xs text-muted-foreground">{s.hint}</span>
+          </span>
+        </DropdownMenuRadioItem>
+      ))}
+    </DropdownMenuRadioGroup>
+  );
+  const ThemeIcon = THEME_ICON[theme];
 
   return (
     <DropdownMenu>
@@ -90,42 +114,37 @@ export function UserMenu() {
         <DropdownMenuSeparator />
           </>
         ) : null}
-        <DropdownMenuSub>
-          <DropdownMenuSubTrigger>
-            {(() => {
-              const Icon = THEME_ICON[theme];
-              return <Icon aria-hidden />;
-            })()}
-            Look
-          </DropdownMenuSubTrigger>
-          <DropdownMenuSubContent>
-            <DropdownMenuRadioGroup value={theme} onValueChange={(v) => isTheme(v) && setTheme(v)}>
-              <DropdownMenuRadioItem value="light">Light</DropdownMenuRadioItem>
-              <DropdownMenuRadioItem value="dark">Dark</DropdownMenuRadioItem>
-              <DropdownMenuRadioItem value="system">Same as my device</DropdownMenuRadioItem>
-            </DropdownMenuRadioGroup>
-          </DropdownMenuSubContent>
-        </DropdownMenuSub>
+        {narrow ? (
+          <>
+            <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Look</DropdownMenuLabel>
+            {themeChoices}
+          </>
+        ) : (
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>
+              <ThemeIcon aria-hidden />
+              Look
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent>{themeChoices}</DropdownMenuSubContent>
+          </DropdownMenuSub>
+        )}
         {__USE_MOCKS__ ? (
           <>
-        <DropdownMenuSub>
-          <DropdownMenuSubTrigger>
-            <FlaskConical aria-hidden />
-            Practice view: {SCENARIOS.find((s) => s.value === scenario)?.label}
-          </DropdownMenuSubTrigger>
-          <DropdownMenuSubContent className="min-w-56">
-            <DropdownMenuRadioGroup value={scenario} onValueChange={(v) => isScenario(v) && setScenario(v)}>
-              {SCENARIOS.map((s) => (
-                <DropdownMenuRadioItem key={s.value} value={s.value}>
-                  <span className="grid leading-tight">
-                    <span>{s.label}</span>
-                    <span className="text-xs text-muted-foreground">{s.hint}</span>
-                  </span>
-                </DropdownMenuRadioItem>
-              ))}
-            </DropdownMenuRadioGroup>
-          </DropdownMenuSubContent>
-        </DropdownMenuSub>
+        {narrow ? (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Practice view</DropdownMenuLabel>
+            {scenarioChoices}
+          </>
+        ) : (
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>
+              <FlaskConical aria-hidden />
+              Practice view: {SCENARIOS.find((s) => s.value === scenario)?.label}
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent className="min-w-56">{scenarioChoices}</DropdownMenuSubContent>
+          </DropdownMenuSub>
+        )}
         <DropdownMenuItem disabled={reset.isPending} onSelect={() => reset.mutate()}>
           <RotateCcw aria-hidden />
           Start practice data over

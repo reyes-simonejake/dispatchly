@@ -60,7 +60,7 @@ function JobCard({ job, lk, now, overlay = false }: { job: Job; lk: Lookups; now
   return (
     <div
       className={cn(
-        "grid min-w-0 gap-2.5 rounded-xl border border-border bg-(--row-bg) p-3 text-left text-sm transition-[box-shadow,translate,rotate] duration-(--duration-fast)",
+        "grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2.5 rounded-xl border border-border bg-(--row-bg) p-3 text-left text-sm transition-[box-shadow,translate,rotate] duration-(--duration-fast)",
         overlay ? "rotate-1 shadow-(--glass-shadow) ring-2 ring-foreground" : "hover:shadow-(--glass-shadow)",
       )}
     >
@@ -102,10 +102,13 @@ function DraggableCard({ job, lk, now, onOpen }: { job: Job; lk: Lookups; now: n
       onKeyDown={onKeyDown}
       onClick={onOpen}
       aria-roledescription="movable job"
-      aria-label={`${job.customerName}, ${lk.service(job.serviceId)}, ${formatWhen(job.startsAt, now)}. ${JOB_STATUS[job.status].label}.`}
-      className={cn("cursor-grab touch-none rounded-xl outline-none focus-visible:ring-3 focus-visible:ring-ring/50 active:cursor-grabbing", isDragging && "opacity-35")}
+      className={cn("relative cursor-grab touch-none rounded-xl outline-none focus-visible:ring-3 focus-visible:ring-ring/50 active:cursor-grabbing", isDragging && "opacity-35")}
     >
-      <JobCard job={job} lk={lk} now={now} />
+      {/* One spoken sentence that starts with the visible name; the card itself is for the eyes. */}
+      <span className="sr-only">{`${job.customerName}, ${lk.service(job.serviceId)}, ${formatWhen(job.startsAt, now)}. ${JOB_STATUS[job.status].label}.`}</span>
+      <div aria-hidden>
+        <JobCard job={job} lk={lk} now={now} />
+      </div>
     </div>
   );
 }

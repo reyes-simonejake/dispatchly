@@ -50,7 +50,7 @@ export function TextCell({ primary, secondary, leading, strong = false }: { prim
       {leading}
       <div className="grid min-w-0 gap-0.5">
         <Truncate className={cn("text-sm", strong && "font-medium")}>{primary}</Truncate>
-        {secondary ? <span title={typeof secondary === "string" ? secondary : undefined} className="line-clamp-2 text-xs break-words text-muted-foreground">{secondary}</span> : null}
+        {secondary ? <span title={typeof secondary === "string" ? secondary : undefined} className="line-clamp-1 lg:line-clamp-2 text-xs break-words text-muted-foreground">{secondary}</span> : null}
       </div>
     </div>
   );
@@ -141,4 +141,4 @@ export function RowActions({ label, children }: { label: string; children: React
 
 /** Buttons inside the floating ink bulk bar: inverted pills. */
 export const bulkButtonClass =
-  "inline-flex h-9 items-center gap-2 rounded-full bg-ink-foreground px-4 text-sm font-medium text-ink outline-none hover:bg-ink-foreground/90 focus-visible:ring-3 focus-visible:ring-ink-foreground/50 disabled:opacity-60 [&_svg]:block [&_svg]:size-4";
+  "inline-flex h-9 items-center gap-2 rounded-full bg-ink-foreground whitespace-nowrap pointer-coarse:h-11 px-4 text-sm font-medium text-ink outline-none hover:bg-ink-foreground/90 focus-visible:ring-3 focus-visible:ring-ink-foreground/50 disabled:opacity-60 [&_svg]:block [&_svg]:size-4";

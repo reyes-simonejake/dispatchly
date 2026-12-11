@@ -15,7 +15,7 @@ export function InfoTip({ label, children, className }: { label: string; childre
           type="button"
           aria-label={`About ${label}`}
           className={cn(
-            "grid size-6 shrink-0 place-items-center rounded-full text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 [&_svg]:block [&_svg]:size-3.5",
+            "relative grid size-6 shrink-0 place-items-center rounded-full pointer-coarse:after:absolute pointer-coarse:after:-inset-2.5 text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 [&_svg]:block [&_svg]:size-3.5",
             className,
           )}
         >

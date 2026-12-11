@@ -50,7 +50,7 @@ export function InvoiceRow({
       <ContextMenuTrigger asChild>
         <li
           className={cn(
-            "group/row flex h-16 items-center gap-3 rounded-2xl pr-3 pl-3 transition-colors",
+            "group/row flex h-16 items-center gap-2 rounded-2xl px-2 sm:gap-3 sm:px-3 transition-colors",
             active ? "theme-light bg-[rgb(236_241_247/0.94)] shadow-[inset_1px_1px_0_rgb(255_255_255/0.9)]" : "hover:bg-white/[0.06]",
           )}
         >
@@ -67,9 +67,12 @@ export function InvoiceRow({
               }
             }}
             aria-current={active ? "true" : undefined}
-            className="flex min-w-0 flex-1 items-center gap-3 self-stretch rounded-lg text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+            className="flex min-w-0 flex-1 items-center gap-2 self-stretch sm:gap-3 rounded-lg text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
           >
-            <PersonAvatar name={invoice.customerName} size="lg" />
+            {/* On the narrowest phones the avatar gives its room to the number and name. */}
+            <span className="hidden min-[360px]:contents">
+              <PersonAvatar name={invoice.customerName} size="lg" />
+            </span>
             <span className="grid min-w-0 flex-1 gap-0.5">
               <Truncate className="text-sm font-medium nums">{`# ${invoice.number}`}</Truncate>
               <span className="truncate text-xs sm:hidden">{invoice.customerName}</span>
@@ -78,7 +81,7 @@ export function InvoiceRow({
             <span className="hidden w-28 shrink-0 sm:block">
               <InvoiceStatusLabel status={invoice.status} />
             </span>
-            <span className="grid w-28 shrink-0 justify-items-end text-sm nums">
+            <span className="grid shrink-0 justify-items-end sm:w-28 text-sm nums">
               <span title={formatMoney(invoice.totalMinor)} className="max-w-full truncate">
                 {formatMoneyFit(invoice.totalMinor)}
               </span>

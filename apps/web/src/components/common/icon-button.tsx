@@ -9,10 +9,11 @@ type Size = "sm" | "md" | "lg";
  *   sm: 32px box, 16px icon (inside table rows)
  *   md: 40px box, 20px icon (rail, top bar)
  *   lg: 44px box, 20px icon (touch-first places)
+ * On touch screens every size is at least 44px.
  */
 const SIZE: Record<Size, string> = {
-  sm: "size-8 [&_svg]:size-4",
-  md: "size-10 [&_svg]:size-5",
+  sm: "size-8 pointer-coarse:size-11 [&_svg]:size-4",
+  md: "size-10 pointer-coarse:size-11 [&_svg]:size-5",
   lg: "size-11 [&_svg]:size-5",
 };
 

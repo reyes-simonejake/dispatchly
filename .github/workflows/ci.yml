@@ -76,6 +76,7 @@ jobs:
     outputs:
       integration: ${{ steps.scan.outputs.integration }}
       e2e: ${{ steps.e2e.outputs.e2e }}
+      lb: ${{ steps.e2e.outputs.lb }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -87,12 +88,18 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           if [ "$EVENT" != "pull_request" ]; then
-            echo "Not a pull request: e2e runs."
+            echo "Not a pull request: e2e and load-balancer jobs run."
             echo "e2e=true" >> "$GITHUB_OUTPUT"
+            echo "lb=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           changed="$(git diff --name-only HEAD^1 HEAD)"
           echo "Changed files:"; echo "$changed"
+          if echo "$changed" | grep -Eq '^(Dockerfile|\.dockerignore$|docker-compose|deploy/|apps/api/|packages/shared/|prisma/|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|\.github/)'; then
+            echo "lb=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "lb=false" >> "$GITHUB_OUTPUT"
+          fi
           if echo "$changed" | grep -Eq '^(apps/web/|e2e/|packages/shared/|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|turbo\.json$|\.nvmrc$|\.github/)'; then
             echo "e2e=true" >> "$GITHUB_OUTPUT"
           else
@@ -191,6 +198,8 @@ jobs:
           if psql "$api_url" -Atc 'select count(*) from companies' >/dev/null 2>&1; then
             echo "::error::dispatchly_api can read tenant tables without assuming the app role"; exit 1
           fi
+          # The integration tests boot the API under test on this login (fixtures stay on the owner).
+          echo "API_DATABASE_URL=$api_url" >> "$GITHUB_ENV"
       - run: pnpm test:integration
 
   # Browser tests against the web app's in-browser mock API (no database or API server needed).
@@ -241,10 +250,31 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+  # Builds the API image and boots the load-balanced stack (nginx, two replicas, one worker, Postgres, Redis).
+  # No repository secrets: lb.sh generates throwaway ones inside the runner.
+  load-balancer:
+    needs: [lint, typecheck, unit, detect]
+    if: needs.detect.outputs.lb == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate compose files and nginx config
+        run: deploy/lb/lb.sh validate
+      - name: Build, migrate, start
+        run: deploy/lb/lb.sh up
+      - name: Smoke test through the balancer
+        run: deploy/lb/lb.sh smoke
+      - name: Container logs
+        if: failure()
+        run: deploy/lb/lb.sh logs
+
   # Single required status check for branch protection.
   ci-ok:
     if: always()
-    needs: [lint, typecheck, unit, build, detect, integration, e2e]
+    needs: [lint, typecheck, unit, build, detect, integration, e2e, load-balancer]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:

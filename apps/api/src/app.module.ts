@@ -5,6 +5,7 @@ import { AuthModule } from "./auth/auth.module.js";
 import { JwtAuthGuard } from "./auth/jwt-auth.guard.js";
 import { AuditInterceptor } from "./common/audit.interceptor.js";
 import { IpRateLimitGuard, UserRateLimitGuard } from "./common/rate-limit.guard.js";
+import { RateLimitModule } from "./ratelimit/rate-limit.module.js";
 import { ProblemDetailsFilter } from "./common/problem-details.js";
 import { createValidationPipe } from "./common/validation.js";
 import { ConfigModule } from "./config/config.module.js";
@@ -24,7 +25,7 @@ import { RoutingModule } from "./routing/routing.module.js";
  * Guards are global and deny by default; routes opt out with @Public().
  */
 @Module({
-  imports: [ConfigModule, DbModule, AuthModule, HealthModule, RoutingModule, QueueModule, IntakeModule, LeadsModule, CustomersModule, ReferenceModule],
+  imports: [ConfigModule, RateLimitModule, DbModule, AuthModule, HealthModule, RoutingModule, QueueModule, IntakeModule, LeadsModule, CustomersModule, ReferenceModule],
   providers: [
     { provide: APP_GUARD, useClass: IpRateLimitGuard },
     { provide: APP_GUARD, useClass: JwtAuthGuard },

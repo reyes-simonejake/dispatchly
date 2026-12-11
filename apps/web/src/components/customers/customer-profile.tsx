@@ -90,7 +90,7 @@ function Tags({ customer }: { customer: Customer }) {
               type="button"
               aria-label={`Remove ${t}`}
               onClick={() => tags.mutate({ customer, tags: current.filter((x) => x !== t), removed: t })}
-              className="grid size-5 place-items-center rounded-full text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 [&_svg]:size-3"
+              className="relative grid size-5 place-items-center rounded-full pointer-coarse:after:absolute pointer-coarse:after:-inset-3 text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 [&_svg]:size-3"
             >
               <X aria-hidden />
             </button>
@@ -113,7 +113,7 @@ function Tags({ customer }: { customer: Customer }) {
             <button
               type="button"
               onClick={() => setAdding(true)}
-              className="inline-flex h-7 items-center gap-1 rounded-full border border-dashed border-muted-foreground/50 px-2.5 text-xs text-muted-foreground outline-none transition-colors hover:border-foreground hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 [&_svg]:size-3.5"
+              className="inline-flex h-7 items-center gap-1 rounded-full border pointer-coarse:h-11 border-dashed border-muted-foreground/50 px-2.5 text-xs text-muted-foreground outline-none transition-colors hover:border-foreground hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 [&_svg]:size-3.5"
             >
               <Plus aria-hidden />
               Add label
@@ -125,7 +125,7 @@ function Tags({ customer }: { customer: Customer }) {
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="text-xs text-muted-foreground">Ideas:</span>
           {SUGGESTED.map((s) => (
-            <button key={s} type="button" onClick={() => add(s)} className="h-6 rounded-full bg-muted px-2.5 text-xs text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50">
+            <button key={s} type="button" onClick={() => add(s)} className="h-6 rounded-full bg-muted px-2.5 pointer-coarse:h-11 text-xs text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50">
               {s}
             </button>
           ))}
@@ -176,6 +176,8 @@ type Group = "inquiry" | "job" | "bill" | "note";
 const GROUPS = { all: "All", inquiry: "Inquiries", job: "Jobs", bill: "Bills", note: "Notes" } as const;
 const SCREEN: Partial<Record<NonNullable<TimelineItem["ref"]>["type"], string>> = { lead: "/leads", job: "/jobs", invoice: "/invoices" };
 const PAGE = 20;
+/** The API words these "Lead ..."; every screen here says "inquiry". */
+const inquiryWording = (title: string) => title.replace(/^Lead\b/, "Inquiry");
 
 /** Inquiries, jobs, bills and notes for one customer, newest first, in one list. */
 function Timeline({ customerId }: { customerId: string }) {
@@ -194,6 +196,7 @@ function Timeline({ customerId }: { customerId: string }) {
     <div className="grid min-w-0 gap-4">
       <SegmentTabs
         label="Show in history"
+        noun={["entry", "entries"]}
         value={group}
         onChange={(v) => {
           setGroup(v as keyof typeof GROUPS);
@@ -219,7 +222,7 @@ function Timeline({ customerId }: { customerId: string }) {
                   <Icon />
                 </span>
                 <span className="grid min-w-0 flex-1 gap-0.5">
-                  <span className="text-sm break-words">{i.title}</span>
+                  <span className="text-sm break-words">{inquiryWording(i.title)}</span>
                   {i.text ? <span className="line-clamp-3 text-xs break-words text-muted-foreground [overflow-wrap:anywhere]">{i.text}</span> : null}
                   <span className="text-xs text-muted-foreground">
                     {formatWhen(i.at, now, false)}
@@ -364,7 +367,7 @@ export function CustomerProfile({
         <Button asChild variant="outline" size="sm" className="justify-self-start self-start">
           <Link to={`/leads?open=${detail.openLeadIds[0]}`}>
             <Inbox aria-hidden />
-            {detail.openLeadIds.length === 1 ? "Open their waiting inquiry" : `Open 1 of ${detail.openLeadIds.length} waiting inquiries`}
+            {detail.openLeadIds.length === 1 ? "Open their inquiry" : `Open 1 of ${detail.openLeadIds.length} inquiries`}
           </Link>
         </Button>
       ) : null}

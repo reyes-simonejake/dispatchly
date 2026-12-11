@@ -128,11 +128,14 @@ function secondsText(ms: number): string {
   return s < 60 ? `${s}s` : `${Math.round(s / 60)} min`;
 }
 
-function clock(at: Date, timezone: string): string {
+const DAY_NAME: Record<string, string> = { sun: "Sunday", mon: "Monday", tue: "Tuesday", wed: "Wednesday", thu: "Thursday", fri: "Friday", sat: "Saturday" };
+
+/** Pure. "Saturday 8:00 AM": plain words for non-technical readers, in the city's own time zone. */
+export function clock(at: Date, timezone: string): string {
   const p = localParts(at, timezone);
-  const hh = String(Math.floor(p.minutes / 60)).padStart(2, "0");
+  const h24 = Math.floor(p.minutes / 60);
   const mm = String(p.minutes % 60).padStart(2, "0");
-  return `${p.weekday} ${hh}:${mm}`;
+  return `${DAY_NAME[p.weekday] ?? p.weekday} ${h24 % 12 === 0 ? 12 : h24 % 12}:${mm} ${h24 < 12 ? "AM" : "PM"}`;
 }
 
 /**

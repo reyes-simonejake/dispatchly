@@ -2,7 +2,7 @@ import { createHmac, randomUUID } from "node:crypto";
 import { Inject, Injectable, Logger, type OnModuleDestroy } from "@nestjs/common";
 import type { LoginInput, LoginResponse, Role, Session } from "@dispatchly/shared";
 import { clientAddressKey } from "../common/client-address.js";
-import { FixedWindowLimiter } from "../common/rate-limiter.js";
+import { RateLimitService, type SharedLimiter } from "../ratelimit/rate-limit.service.js";
 import { ProblemException } from "../common/problem-details.js";
 import { APP_CONFIG, type AppConfig } from "../config/config.module.js";
 import { AuditService } from "../db/audit.service.js";
@@ -78,9 +78,9 @@ export class AuthService implements OnModuleDestroy {
   private readonly log = new Logger(AuthService.name);
   /** One write at a time, so a burst of bad passwords holds at most one pooled connection. */
   private securityWrites: Promise<unknown> = Promise.resolve();
-  private readonly pairLimiter = new FixedWindowLimiter(LOGIN_ACCOUNT_LIMIT, LOGIN_ACCOUNT_WINDOW_MS);
-  private readonly accountLimiter = new FixedWindowLimiter(LOGIN_ACCOUNT_CEILING, LOGIN_ACCOUNT_WINDOW_MS);
-  private readonly totpFailures = new FixedWindowLimiter(TOTP_FAILURE_LIMIT, LOGIN_ACCOUNT_WINDOW_MS);
+  private readonly pairLimiter: SharedLimiter;
+  private readonly accountLimiter: SharedLimiter;
+  private readonly totpFailures: SharedLimiter;
 
   constructor(
     private readonly db: DbContextService,
@@ -89,7 +89,13 @@ export class AuthService implements OnModuleDestroy {
     private readonly passwords: PasswordService,
     @Inject(PRINCIPAL_VALIDATOR) private readonly validator: PrincipalValidator,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
-  ) {}
+    limits: RateLimitService,
+  ) {
+    const windowSec = LOGIN_ACCOUNT_WINDOW_MS / 1000;
+    this.pairLimiter = limits.limiter("login:pair", LOGIN_ACCOUNT_LIMIT, windowSec);
+    this.accountLimiter = limits.limiter("login:account", LOGIN_ACCOUNT_CEILING, windowSec);
+    this.totpFailures = limits.limiter("login:totp", TOTP_FAILURE_LIMIT, windowSec);
+  }
 
   /** Lets queued security events reach the database before it disconnects. */
   async onModuleDestroy(): Promise<void> {
@@ -101,12 +107,12 @@ export class AuthService implements OnModuleDestroy {
     const account = `${slug}|${input.email}`;
     const pair = `${account}|${clientAddressKey(client.ip)}`;
     // The pair first: attempts refused there must not count towards the account-wide ceiling.
-    const fromHere = this.pairLimiter.hit(pair);
+    const fromHere = await this.pairLimiter.hit(pair);
     if (!fromHere.allowed) {
       if (fromHere.justBlocked) this.noteFailure("login_lockout", slug, input.email);
       throw loginLocked(fromHere.retryAfterSec);
     }
-    const overall = this.accountLimiter.hit(account);
+    const overall = await this.accountLimiter.hit(account);
     if (!overall.allowed) {
       if (overall.justBlocked) this.noteFailure("login_lockout", slug, input.email);
       throw loginLocked(overall.retryAfterSec);
@@ -122,13 +128,13 @@ export class AuthService implements OnModuleDestroy {
     // Second factor, only after the password was right. The attempt stays counted against the account until it passes.
     let totpStep: number | null = null;
     if (found.totpSecretEnc !== null) {
-      const codes = this.totpFailures.peek(account);
+      const codes = await this.totpFailures.peek(account);
       if (!codes.allowed) throw loginLocked(codes.retryAfterSec);
       try {
         totpStep = this.verifyTotp(found.id, found.totpSecretEnc, input.totp, now);
       } catch (err) {
         if (input.totp) {
-          this.totpFailures.hit(account);
+          await this.totpFailures.hit(account);
           this.noteFailure("login_failure", slug, input.email, found);
         }
         throw err;
@@ -150,7 +156,7 @@ export class AuthService implements OnModuleDestroy {
     });
     if (!issued) throw invalidCredentials();
     if (issued === "replayed") throw totpInvalid();
-    this.pairLimiter.reset(pair);
+    await this.pairLimiter.reset(pair);
     return issued;
   }
 

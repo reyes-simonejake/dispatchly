@@ -23,7 +23,7 @@ export function RouteGate({ routeId, children }: { routeId: RouteId; children: R
           description="This screen works in the demo. With your live account, only inquiries and customers are connected so far."
           action={
             <Button asChild>
-              <Link to={homePath(persona.role)}>Go to inquiries</Link>
+              <Link to={homePath(persona.role)}>Go to your home screen</Link>
             </Button>
           }
         />
