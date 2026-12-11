@@ -124,7 +124,7 @@ describe("routeLead: working hours", () => {
     expect(d).toMatchObject({ assigneeId: early.userId, offHours: true, rule: "city+service+capacity+off-hours" });
     expect(d.slaDueAt!.toISOString()).toBe("2026-12-10T00:15:00.000Z");
     expect(d.explanation).toContain("Nobody is on shift");
-    expect(d.explanation).toContain("thu 08:00");
+    expect(d.explanation).toContain("Thursday 8:00 AM");
   });
 
   it("off-hours at the weekend rolls to Monday", () => {
