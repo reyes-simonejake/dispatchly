@@ -11,6 +11,8 @@ import { Button } from "@/components/ui/button";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { formatWhen } from "@/lib/format";
+import { routingFor, routingLine } from "@/lib/routing-view";
+import { useSession } from "@/lib/session";
 import { useNow } from "@/lib/use-now";
 import { useLeadMutations } from "./use-lead-mutations";
 
@@ -34,10 +36,13 @@ const isOpen = (l: LeadDetail) => l.status === "NEW" || l.status === "ASSIGNED" 
 /** Why this person has the inquiry, and (for managers) one click to give it to someone else. */
 export function RoutingPanel({ lead, canReassign }: { lead: LeadDetail; canReassign: boolean }) {
   const now = useNow();
+  const { persona } = useSession();
+  const routing = routingFor(persona.role, lead);
   const { reassign } = useLeadMutations();
   const [choosing, setChoosing] = useState(false);
   const form = useForm<HandOver>({ resolver: zodResolver(HandOver), defaultValues: { assigneeId: "", reason: "" } });
   const latest = lead.routing.at(-1);
+  const shownLatest = routing.at(-1);
   // Everyone the router looked at, minus who has it now: those with room first, least busy first.
   const others = (latest?.candidates ?? [])
     .filter((c) => c.userId !== lead.assigneeId)
@@ -64,7 +69,7 @@ export function RoutingPanel({ lead, canReassign }: { lead: LeadDetail; canReass
           {lead.assigneeName ? <PersonAvatar name={lead.assigneeName} size="lg" /> : <span aria-hidden className="size-10 shrink-0 rounded-full border border-dashed border-muted-foreground/60" />}
           <div className="grid min-w-0 flex-1 gap-0.5">
             <span className="truncate text-sm font-medium">{lead.assigneeName ?? "No one yet"}</span>
-            <span className="text-xs text-pretty text-muted-foreground">{lead.routingExplanation ?? "No routing note was recorded."}</span>
+            <span className="text-xs text-pretty text-muted-foreground">{routingLine(persona.role, lead)}</span>
           </div>
         </div>
         {canReassign && isOpen(lead) ? (
@@ -108,10 +113,10 @@ export function RoutingPanel({ lead, canReassign }: { lead: LeadDetail; canReass
         ) : null}
       </DetailSection>
 
-      {lead.routing.length ? (
+      {routing.length ? (
         <DetailSection title="How it was routed">
           <ol className="grid gap-3">
-            {lead.routing.map((d) => (
+            {routing.map((d) => (
               <li key={d.id} className="grid gap-0.5">
                 <p className="text-sm font-medium">{KIND[d.kind]}</p>
                 {d.explanation ? <p className="text-sm break-words text-muted-foreground">{d.explanation}</p> : null}
@@ -122,14 +127,14 @@ export function RoutingPanel({ lead, canReassign }: { lead: LeadDetail; canReass
               </li>
             ))}
           </ol>
-          {latest && latest.candidates.length ? (
+          {shownLatest && shownLatest.candidates.length && persona.role !== "STAFF" ? (
             <details className="group text-sm">
               <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-md py-1 text-xs font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
                 <ChevronDown aria-hidden className="size-3.5 transition-transform group-open:rotate-180 motion-reduce:transition-none" />
-                Who was considered ({latest.candidates.length})
+                Who was considered ({shownLatest.candidates.length})
               </summary>
               <ul className="mt-2 grid gap-2">
-                {latest.candidates.map((c) => (
+                {shownLatest.candidates.map((c) => (
                   <li key={c.userId} className="grid gap-0.5 border-t border-border pt-2 text-xs">
                     <span className="flex justify-between gap-3">
                       <span className="min-w-0 truncate font-medium">
