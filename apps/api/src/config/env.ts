@@ -170,6 +170,11 @@ export const EnvSchema = z
       .string()
       .regex(/^[A-Za-z0-9_-]{1,64}$/, "must be 1-64 letters, digits, dash or underscore")
       .default("bull"),
+    /**
+     * Where API rate limits are counted. "redis" (default) shares one count across every API instance, using
+     * REDIS_URL and QUEUE_PREFIX. "memory" counts per process (tests and a single local instance only).
+     */
+    RATE_LIMIT_STORE: z.enum(["redis", "memory"]).default("redis"),
     /** Company used by POST /auth/login when the body has no companySlug (single-tenant demos). Optional. */
     LOGIN_DEFAULT_COMPANY_SLUG: z
       .string()
