@@ -1,0 +1,14 @@
+**/node_modules
+**/dist
+**/.turbo
+**/coverage
+**/.env
+**/.env.*
+.git
+.github
+.playwright-mcp
+apps/web
+e2e
+roles
+handoffs
+docs
