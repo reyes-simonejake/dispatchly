@@ -117,7 +117,7 @@ function LegendToggle({ series, hidden, onToggle }: { series: Series; hidden: bo
       type="button"
       aria-pressed={!hidden}
       onClick={onToggle}
-      className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 aria-pressed:text-foreground"
+      className="inline-flex h-7 items-center gap-1.5 rounded-full pointer-coarse:h-11 px-2.5 text-xs text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 aria-pressed:text-foreground"
     >
       <span aria-hidden className={cn("size-2.5 rounded-[3px] transition-opacity", hidden ? "border border-foreground/50 bg-transparent" : swatch)} />
       {weekConfig[series].label}

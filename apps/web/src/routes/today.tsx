@@ -60,7 +60,7 @@ function JobCard({ job, isNext, onAdvance, pending }: JobCardProps) {
           href={`https://www.openstreetmap.org/search?query=${encodeURIComponent(job.address)}`}
           target="_blank"
           rel="noreferrer"
-          className="inline-flex max-w-full items-start gap-1.5 self-start rounded-sm text-sm text-muted-foreground underline-offset-4 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50 [&_svg]:size-4"
+          className="inline-flex max-w-full items-start gap-1.5 self-start rounded-sm pointer-coarse:min-h-11 pointer-coarse:py-2.5 text-sm text-muted-foreground underline-offset-4 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50 [&_svg]:size-4"
         >
           <MapPin className="mt-0.5 shrink-0" aria-hidden />
           <span className="line-clamp-3 min-w-0 break-all" title={job.address}>

@@ -41,7 +41,7 @@ function CrewTabBar() {
   const { persona } = useSession();
   if (persona.role !== "STAFF" && persona.role !== "SUBCONTRACTOR") return null;
   return (
-    <nav aria-label="Quick" className="fixed inset-x-3 bottom-3 z-20 rounded-full glass p-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] shadow-pop md:hidden">
+    <nav aria-label="Quick" className="fixed right-[max(0.75rem,env(safe-area-inset-right))] bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-[max(0.75rem,env(safe-area-inset-left))] z-20 rounded-full glass p-1.5 shadow-pop md:hidden">
       <ul className="flex gap-1">
         {navFor(persona.role).map((item) => (
           <li key={item.id} className="flex-1">
@@ -110,14 +110,14 @@ export function AppShell() {
   }, [isCrew]);
 
   return (
-    <div className="mx-auto min-h-svh w-full max-w-[1728px] px-3 sm:px-6">
+    <div className="mx-auto min-h-svh w-full max-w-[1728px] pr-[max(0.75rem,env(safe-area-inset-right))] pl-[max(0.75rem,env(safe-area-inset-left))] sm:pr-[max(1.5rem,env(safe-area-inset-right))] sm:pl-[max(1.5rem,env(safe-area-inset-left))]">
       <a
         href="#main"
         className="sr-only z-50 rounded-full bg-card px-4 py-2 text-sm shadow-pop focus:not-sr-only focus:fixed focus:top-3 focus:left-3"
       >
         Skip to content
       </a>
-      <header className="flex h-[4.5rem] items-center gap-2 sm:gap-3">
+      <header className="flex h-[calc(4.5rem+env(safe-area-inset-top))] items-center gap-2 pt-[env(safe-area-inset-top)] sm:gap-3">
         <MobileNav />
         <Logo />
         <div className="hidden sm:block">

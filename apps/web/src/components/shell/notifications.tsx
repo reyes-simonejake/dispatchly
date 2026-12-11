@@ -49,7 +49,7 @@ function Item({ n, onOpen, onRead }: { n: AppNotification; onOpen: (n: AppNotifi
           <Icon aria-hidden />
         </span>
         <span className="grid min-w-0 flex-1 gap-0.5">
-          <span className={cn("truncate", !n.read && "font-medium")}>{n.title}</span>
+          <span className={cn("line-clamp-2 break-words sm:line-clamp-1", !n.read && "font-medium")}>{n.title}</span>
           <span className="line-clamp-2 text-xs text-muted-foreground">{n.body}</span>
           <RelativeTime iso={n.at} className="text-xs text-muted-foreground" />
         </span>

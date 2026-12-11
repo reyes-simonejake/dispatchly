@@ -11,6 +11,7 @@ import { AddStaffForm } from "@/api/schemas";
 import type { StaffMember } from "@/api/types";
 import { PersonAvatar } from "@/components/common/person-avatar";
 import { Missing, NumberCell, RowActions, TextCell, Truncate } from "@/components/data-table/cells";
+import { CardButton } from "@/components/data-table/card-button";
 import { DataTable } from "@/components/data-table/data-table";
 import { columnHelper } from "@/components/data-table/features";
 import { SearchInput, SegmentTabs } from "@/components/data-table/toolbar";
@@ -232,6 +233,7 @@ function StaffTable({ staff }: { staff: StaffMember[] }) {
         segments={
           <SegmentTabs
             label="Show team"
+            noun={["person", "people"]}
             value={url.segment}
             onChange={url.setSegment}
             segments={(Object.keys(labels) as Seg[]).map((s) => ({ value: s, label: labels[s], count: searched.filter((m) => inSeg(m, s)).length }))}
@@ -240,21 +242,17 @@ function StaffTable({ staff }: { staff: StaffMember[] }) {
         filters={<SearchInput value={url.q} onChange={url.setQ} placeholder="Search by name or phone…" />}
         renderCard={(s, menu) => (
           <div
-            role="button"
-            tabIndex={0}
-            onClick={() => actions.open(s)}
-            onKeyDown={(e) => e.key === "Enter" && actions.open(s)}
-            className="flex flex-col gap-3 rounded-xl border border-border p-4 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+            className="relative flex flex-col gap-3 rounded-xl border border-border p-4"
           >
             <div className="flex items-start gap-3">
               <PersonAvatar name={s.name} size="lg" />
               <div className="grid min-w-0 flex-1 gap-0.5">
-                <span className="truncate font-medium">{s.name}</span>
+                <CardButton onClick={() => actions.open(s)}>{s.name}</CardButton>
                 <span className="truncate text-xs text-muted-foreground">
                   {STAFF_KIND[s.kind]} · {lk.city(s.cityId)}
                 </span>
               </div>
-              {menu}
+              <span className="relative z-10">{menu}</span>
             </div>
             <div className="flex items-center justify-between text-sm">
               <span className="text-muted-foreground nums">{s.weeklyHours} hours a week</span>

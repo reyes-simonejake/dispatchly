@@ -4,6 +4,7 @@ import { type ReactNode, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { queries } from "@/api/queries";
 import type { Invoice } from "@/api/types";
+import { SecondaryActions } from "@/components/header-actions";
 import { SwitchPanel } from "@/components/common/switch-panel";
 import { bulkButtonClass } from "@/components/data-table/cells";
 import { FilterSelect, SearchInput, SegmentTabs } from "@/components/data-table/toolbar";
@@ -142,6 +143,7 @@ function InvoicesWorkspace({ invoices }: { invoices: Invoice[] }) {
           <h2 className="text-lg font-normal">{segTitle}</h2>
           <SegmentTabs
             label="Show invoices"
+            noun={["invoice", "invoices"]}
             value={url.segment}
             onChange={url.setSegment}
             segments={SEGS.map((s) => ({
@@ -227,13 +229,13 @@ function InvoicesWorkspace({ invoices }: { invoices: Invoice[] }) {
       <PrintPreview invoice={previewing} lk={lk} company={settings.data?.companyName ?? "Your company"} onClose={() => setPreviewing(null)} />
 
       {selected.size > 0 ? (
-        <div role="region" aria-label="Bulk actions" className="fixed bottom-6 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-full bg-ink py-2 pr-2 pl-5 text-sm text-ink-foreground shadow-pop">
+        <div role="region" aria-label="Bulk actions" className="fixed inset-x-3 bottom-[max(1.5rem,env(safe-area-inset-bottom))] z-30 mx-auto flex w-fit items-center gap-1 rounded-full bg-ink py-2 pr-2 pl-4 whitespace-nowrap sm:gap-2 sm:pl-5 text-sm text-ink-foreground shadow-pop">
           <span className="pr-2 whitespace-nowrap nums">{selected.size} selected</span>
           <button type="button" className={bulkButtonClass} disabled={remind.isPending} onClick={() => remind.mutate([...selected])}>
             <BellRing aria-hidden />
             Send reminder
           </button>
-          <button type="button" onClick={() => setSelected(new Set())} className="h-9 rounded-full px-3 text-sm text-ink-foreground/80 outline-none hover:text-ink-foreground focus-visible:ring-3 focus-visible:ring-ink-foreground/50">
+          <button type="button" onClick={() => setSelected(new Set())} className="h-9 rounded-full px-3 pointer-coarse:h-11 text-sm text-ink-foreground/80 outline-none hover:text-ink-foreground focus-visible:ring-3 focus-visible:ring-ink-foreground/50">
             Clear
           </button>
         </div>
@@ -254,10 +256,7 @@ function InvoicesHeader({ onExport }: { onExport?: () => void }) {
         actions={
           isSub ? null : (
             <>
-              <Button variant="outline" onClick={onExport} disabled={!onExport}>
-                <Download aria-hidden />
-                Download list
-              </Button>
+              <SecondaryActions actions={[{ label: "Download list", icon: Download, disabled: !onExport, onSelect: () => onExport?.() }]} />
               <Button onClick={() => setCreating(true)}>
                 <Plus aria-hidden />
                 Create invoice

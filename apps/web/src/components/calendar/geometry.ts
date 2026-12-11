@@ -8,7 +8,7 @@ export const START_H = 7;
 export const END_H = 20;
 export const SPAN_H = END_H - START_H;
 export const TICKS = Array.from({ length: SPAN_H + 1 }, (_, i) => START_H + i);
-export const CREW_COL = "13rem";
+export const CREW_COL = "var(--crew-col)";
 export const LANE_H = 48;
 export const LANE_GAP = 6;
 export const ROW_PAD = 8;

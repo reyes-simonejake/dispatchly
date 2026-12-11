@@ -17,7 +17,7 @@ function CustomersLink({ names, onShow }: { names: string[]; onShow: () => void 
     <button
       type="button"
       onClick={onShow}
-      className="inline-flex h-8 items-center gap-1 self-start rounded-full bg-secondary pr-2 pl-3 text-sm outline-none transition-colors hover:bg-accent focus-visible:ring-3 focus-visible:ring-ring/50 nums [&_svg]:size-4"
+      className="inline-flex h-8 items-center gap-1 self-start pointer-coarse:h-11 rounded-full bg-secondary pr-2 pl-3 text-sm outline-none transition-colors hover:bg-accent focus-visible:ring-3 focus-visible:ring-ring/50 nums [&_svg]:size-4"
     >
       {count} {count === 1 ? "customer" : "customers"}
       <ChevronRight aria-hidden />

@@ -100,7 +100,6 @@ function JobBlock({
           onClickCapture={onClickCapture}
           aria-roledescription={editable ? "movable job" : undefined}
           aria-describedby={editable ? "cal-move-help" : undefined}
-          aria-label={`${job.customerName}, ${lk.service(job.serviceId)}, ${time}, ${status.label}${clash ? ", clashes with another job" : ""}`}
           style={{
             left: `calc(${pct(start)}% + 2px)`,
             width: `max(1.75rem, calc(${pct(end - start)}% - 4px))`,
@@ -122,8 +121,9 @@ function JobBlock({
               <span aria-hidden className={cn(handle, "right-0.5")} onPointerDown={(e) => (e.stopPropagation(), onPointerDown(e, "end"))} />
             </>
           ) : null}
+          <span className="sr-only">{`${job.customerName}, ${lk.service(job.serviceId)}, ${time}, ${status.label}${clash ? ", clashes with another job" : ""}`}</span>
           {clash ? <TriangleAlert aria-hidden className="mt-px size-3.5 shrink-0" /> : <Icon aria-hidden className="mt-px size-3.5 shrink-0" />}
-          <span className="grid min-w-0 gap-0.5 leading-tight">
+          <span aria-hidden className="grid min-w-0 gap-0.5 leading-tight">
             <span className={cn("truncate font-medium", job.status === "CANCELLED" && "line-through")}>{job.customerName}</span>
             {short && !editing ? null : (
               <span className={cn("truncate nums", job.status === "IN_PROGRESS" ? "text-ink-foreground/75" : "text-muted-foreground")}>{editing ? time : `${lk.service(job.serviceId)} · ${formatTime(job.startsAt)}`}</span>
@@ -348,7 +348,7 @@ export function DayTimeline({ jobs, day, isToday, people, canEdit }: { jobs: Job
         {announce}
       </p>
       <div className="max-h-[calc(100svh-15rem)] min-h-72 overflow-auto rounded-[calc(var(--radius-card-size)-0.5rem)]">
-        <div ref={gridRef} className="relative grid min-w-[65rem]" style={{ gridTemplateColumns: `${CREW_COL} minmax(0, 1fr)` }}>
+        <div ref={gridRef} className="relative grid min-w-[65rem] [--crew-col:10rem] sm:[--crew-col:13rem]" style={{ gridTemplateColumns: `${CREW_COL} minmax(0, 1fr)` }}>
           <div className="sticky top-0 left-0 z-40 flex h-11 items-center bg-muted pl-4 text-[13px] text-muted-foreground">Cleaner</div>
           <div className="sticky top-0 z-30 h-11 bg-muted">
             <div className="relative mx-4 h-full">
@@ -375,8 +375,10 @@ export function DayTimeline({ jobs, day, isToday, people, canEdit }: { jobs: Job
             const rowDraft = draft?.assigneeId === row.assigneeId ? draft : null;
             return (
               <div key={row.assigneeId} className="group/row contents">
-                <div className={cn("sticky left-0 z-20 flex min-w-0 items-center gap-3 border-b border-border bg-(--row-bg) pr-2 pl-4", isTarget && "bg-accent-soft")} style={{ height }}>
-                  <PersonAvatar name={row.name} size="md" />
+                <div className={cn("sticky left-0 z-20 flex min-w-0 items-center gap-1 sm:gap-3 border-b border-border bg-(--row-bg) pr-2 pl-3 sm:pl-4", isTarget && "bg-accent-soft")} style={{ height }}>
+                  <span className="hidden sm:contents">
+                    <PersonAvatar name={row.name} size="md" />
+                  </span>
                   <span className="grid min-w-0 flex-1">
                     <span className="truncate text-sm font-medium">{row.name}</span>
                     <span className="truncate text-xs text-muted-foreground nums">
@@ -391,7 +393,7 @@ export function DayTimeline({ jobs, day, isToday, people, canEdit }: { jobs: Job
                       type="button"
                       onClick={() => openDraftFor(row.assigneeId)}
                       aria-label={`Book a job for ${row.name}`}
-                      className="grid size-7 shrink-0 place-items-center rounded-full text-muted-foreground opacity-0 outline-none transition-opacity group-hover/row:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:ring-3 focus-visible:ring-ring/50 [&_svg]:size-4"
+                      className="grid size-7 shrink-0 place-items-center rounded-full pointer-coarse:size-11 pointer-coarse:opacity-100 text-muted-foreground opacity-0 outline-none transition-opacity group-hover/row:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:ring-3 focus-visible:ring-ring/50 [&_svg]:size-4"
                     >
                       <Plus aria-hidden />
                     </button>

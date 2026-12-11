@@ -1,5 +1,5 @@
 import { Search, X } from "lucide-react";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
@@ -10,35 +10,88 @@ export interface Segment {
   count?: number;
 }
 
+const COUNT = new Intl.NumberFormat("en-PH");
+/** Room the selected tab keeps from either edge of a scrolled strip: the width of the fade. */
+const EDGE = 28;
+
+/** Scrolls only the strip (never the page) so `el` is clear of the faded edges. */
+function reveal(strip: HTMLElement, el: HTMLElement) {
+  const left = el.offsetLeft - EDGE;
+  const right = el.offsetLeft + el.offsetWidth + EDGE - strip.clientWidth;
+  if (strip.scrollLeft > left) strip.scrollLeft = left;
+  else if (strip.scrollLeft < right) strip.scrollLeft = right;
+}
+
 /**
- * Segmented tabs with counts (the CRM shot's "Draft 3 · Unpaid 5"). Radix ToggleGroup
- * gives arrow-key movement; the active segment is solid ink, drawn as one indicator
- * that slides between items (transform only) instead of jumping.
+ * Segmented tabs with counts (the CRM shot's "Draft 3 · Unpaid 5"): toggle buttons
+ * (`aria-pressed`) with arrow-key movement from Radix. The selected one is solid ink,
+ * drawn as one indicator that slides between items. Always one row: when it is wider
+ * than its space it scrolls sideways, fades the edge that has more behind it and keeps
+ * the selection in view. 36px high with a mouse, 44px targets on touch screens.
  */
-export function SegmentTabs({ segments, value, onChange, label, className }: { segments: Segment[]; value: string; onChange: (v: string) => void; label: string; className?: string }) {
+export function SegmentTabs({
+  segments,
+  value,
+  onChange,
+  label,
+  noun,
+  className,
+}: {
+  segments: Segment[];
+  value: string;
+  onChange: (v: string) => void;
+  label: string;
+  /** What the counts count, as [one, many], so a screen reader hears "Today, 3 jobs". */
+  noun?: [string, string];
+  className?: string;
+}) {
   const rootRef = useRef<HTMLDivElement>(null);
   const [indicator, setIndicator] = useState<{ x: number; w: number } | null>(null);
+  const [fade, setFade] = useState({ start: false, end: false });
+  const measureFade = useCallback(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    const start = root.scrollLeft > 1;
+    const end = root.scrollLeft + root.clientWidth < root.scrollWidth - 1;
+    setFade((f) => (f.start === start && f.end === end ? f : { start, end }));
+  }, []);
   useLayoutEffect(() => {
     const root = rootRef.current;
     if (!root) return;
     const measure = () => {
       const active = root.querySelector<HTMLElement>('[data-state="on"]');
       setIndicator(active ? { x: active.offsetLeft, w: active.offsetWidth } : null);
+      if (active) reveal(root, active);
+      measureFade();
     };
-    measure();
-    const ro = new ResizeObserver(measure);
+    const ro = new ResizeObserver(measure); // also fires once on observe
     ro.observe(root);
+    // Items change width on their own too: a count ticks up, the web font arrives.
+    root.querySelectorAll("button").forEach((b) => ro.observe(b));
+    measure();
     return () => ro.disconnect();
-  }, [value, segments.length]);
+  }, [value, segments.length, measureFade]);
+  const mask =
+    fade.start || fade.end
+      ? `linear-gradient(to right, ${fade.start ? "transparent" : "#000"}, #000 ${EDGE}px, #000 calc(100% - ${EDGE}px), ${fade.end ? "transparent" : "#000"})`
+      : undefined;
   return (
     <ToggleGroup
       ref={rootRef}
       type="single"
       value={value}
       onValueChange={(v) => v && onChange(v)}
+      // A group of toggle buttons (Radix would call it a radio group).
+      role="group"
       aria-label={label}
       spacing={0}
-      className={cn("relative h-9 max-w-full shrink-0 gap-0.5 overflow-x-auto rounded-full bg-muted p-1 [scrollbar-width:none]", className)}
+      onScroll={measureFade}
+      onFocus={(e) => e.target !== e.currentTarget && reveal(e.currentTarget, e.target)}
+      style={{ maskImage: mask }}
+      className={cn(
+        "relative h-9 max-w-full min-w-0 justify-start gap-0.5 overflow-x-auto overflow-y-hidden overscroll-x-contain rounded-full bg-muted px-1 [scrollbar-width:none] pointer-coarse:h-11",
+        className,
+      )}
     >
       {indicator ? (
         <span
@@ -47,27 +100,39 @@ export function SegmentTabs({ segments, value, onChange, label, className }: { s
           style={{ transform: `translateX(${indicator.x}px)`, width: indicator.w }}
         />
       ) : null}
-      {segments.map((s) => (
-        <ToggleGroupItem
-          key={s.value}
-          value={s.value}
-          aria-label={s.count === undefined ? undefined : `${s.label}, ${s.count}`}
-          className={cn(
-            "relative z-10 h-7 shrink-0 gap-2 rounded-full! bg-transparent! px-3 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground data-[state=on]:text-ink-foreground",
-            !indicator && "data-[state=on]:bg-ink!",
-          )}
-        >
-          {s.label}
-          {s.count === undefined ? null : (
-            <span
-              aria-hidden
-              className="grid h-[1.125rem] min-w-[1.125rem] place-items-center rounded-full bg-card px-1.5 text-[11px] leading-none text-foreground transition-colors nums in-data-[state=on]:bg-ink-foreground/20 in-data-[state=on]:text-ink-foreground"
-            >
-              {s.count}
-            </span>
-          )}
-        </ToggleGroupItem>
-      ))}
+      {segments.map((s) => {
+        const on = s.value === value;
+        return (
+          <ToggleGroupItem
+            key={s.value}
+            value={s.value}
+            // A pressed button, not Radix's default radio: these switch what is on screen.
+            role={undefined}
+            aria-checked={undefined}
+            aria-pressed={on}
+            className={cn(
+              "relative z-10 h-full shrink-0 gap-1.5 pointer-coarse:min-w-11 rounded-full! border-0 bg-transparent! px-3 text-sm leading-none font-medium whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-0 focus-visible:inset-ring-2 focus-visible:inset-ring-ring data-[state=on]:text-ink-foreground",
+              !indicator && "data-[state=on]:bg-ink!",
+            )}
+          >
+            {s.count === undefined ? (
+              s.label
+            ) : (
+              <>
+                {/* Read as one phrase ("Today, 3 jobs"); the two visual parts are for the eyes. */}
+                <span className="sr-only">{`${s.label}, ${COUNT.format(s.count)}${noun ? ` ${noun[s.count === 1 ? 0 : 1]}` : ""}`}</span>
+                <span aria-hidden>{s.label}</span>
+                <span
+                  aria-hidden
+                  className="grid h-5 min-w-5 place-items-center rounded-full bg-card px-1.5 text-[11px] leading-none text-foreground transition-colors nums in-data-[state=on]:bg-ink-foreground/20 in-data-[state=on]:text-ink-foreground"
+                >
+                  {COUNT.format(s.count)}
+                </span>
+              </>
+            )}
+          </ToggleGroupItem>
+        );
+      })}
     </ToggleGroup>
   );
 }
@@ -110,7 +175,7 @@ export function SearchInput({ value, onChange, placeholder }: { value: string; o
         placeholder={placeholder.endsWith("…") ? placeholder : `${placeholder}…`}
         autoComplete="off"
         spellCheck={false}
-        className="h-9 w-full rounded-lg border border-border bg-card pr-8 pl-9 text-sm outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 [&::-webkit-search-cancel-button]:hidden"
+        className="h-9 w-full rounded-lg border border-border bg-card pr-8 pl-9 pointer-coarse:h-11 text-sm outline-none text-ellipsis placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 [&::-webkit-search-cancel-button]:hidden"
       />
       {draft ? null : (
         <kbd aria-hidden className="pointer-events-none absolute top-1/2 right-2 hidden h-5 min-w-5 -translate-y-1/2 place-items-center rounded-md border border-border bg-muted px-1 font-sans text-[11px] text-muted-foreground lg:grid">
@@ -122,7 +187,7 @@ export function SearchInput({ value, onChange, placeholder }: { value: string; o
           type="button"
           aria-label="Clear search"
           onClick={() => setDraft("")}
-          className="absolute top-1/2 right-1.5 grid size-6 -translate-y-1/2 place-items-center rounded-md text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 [&_svg]:block [&_svg]:size-3.5"
+          className="absolute top-1/2 right-1.5 grid size-6 -translate-y-1/2 pointer-coarse:right-0 pointer-coarse:size-11 place-items-center rounded-md text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 [&_svg]:block [&_svg]:size-3.5"
         >
           <X aria-hidden />
         </button>
@@ -151,7 +216,7 @@ export function FilterSelect({
 }) {
   return (
     <Select value={value ?? ANY} onValueChange={(v) => onChange(v === ANY ? null : v)}>
-      <SelectTrigger aria-label={label} className={cn("h-9! w-full rounded-lg border-border bg-card sm:w-44", className)}>
+      <SelectTrigger aria-label={label} className={cn("h-9! w-full rounded-lg pointer-coarse:h-11! border-border bg-card sm:w-44", className)}>
         <SelectValue />
       </SelectTrigger>
       <SelectContent align="end">

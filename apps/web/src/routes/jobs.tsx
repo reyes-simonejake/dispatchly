@@ -10,8 +10,10 @@ import { api } from "@/api";
 import { queries } from "@/api/queries";
 import { NewJobForm } from "@/api/schemas";
 import type { Job } from "@/api/types";
+import { SecondaryActions } from "@/components/header-actions";
 import { PersonAvatar } from "@/components/common/person-avatar";
 import { bulkButtonClass, DateCell, IdCell, MoneyCell, PersonCell, RowActions, TextCell } from "@/components/data-table/cells";
+import { CardButton } from "@/components/data-table/card-button";
 import { DataTable } from "@/components/data-table/data-table";
 import { columnHelper } from "@/components/data-table/features";
 import { FilterSelect, SearchInput, SegmentTabs } from "@/components/data-table/toolbar";
@@ -333,7 +335,7 @@ function JobsTable({ jobs }: { jobs: Job[] }) {
       <button
         type="button"
         onClick={() => (url.setFilter("from", null), url.setFilter("to", null))}
-        className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-ink pr-2.5 pl-3.5 text-sm font-medium text-ink-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+        className="inline-flex h-9 shrink-0 items-center pointer-coarse:h-11 gap-1.5 rounded-full bg-ink pr-2.5 pl-3.5 text-sm font-medium text-ink-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
       >
         Week of {formatDate(new Date(Date.parse(from) + DAY).toISOString())}
         <X aria-hidden className="size-4" />
@@ -411,7 +413,7 @@ function JobsTable({ jobs }: { jobs: Job[] }) {
         activeRowId={url.open}
         panelKey={url.segment}
         panelOrder={segs}
-        segments={<SegmentTabs label="Show jobs" value={url.segment} onChange={url.setSegment} segments={segs.map((s) => ({ value: s, label: labels[s], count: searched.filter((j) => inSeg(j, s, now)).length }))} />}
+        segments={<SegmentTabs label="Show jobs" noun={["job", "jobs"]} value={url.segment} onChange={url.setSegment} segments={segs.map((s) => ({ value: s, label: labels[s], count: searched.filter((j) => inSeg(j, s, now)).length }))} />}
         filters={toolbar}
         bulkActions={(selected) => (
           <button type="button" className={bulkButtonClass} onClick={() => exportCsv(selected)}>
@@ -421,24 +423,20 @@ function JobsTable({ jobs }: { jobs: Job[] }) {
         )}
         renderCard={(j, menu) => (
           <div
-            role="button"
-            tabIndex={0}
-            onClick={() => url.setOpen(j.id)}
-            onKeyDown={(e) => e.key === "Enter" && url.setOpen(j.id)}
-            className="flex flex-col gap-3 rounded-xl border border-border p-4 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+            className="relative flex flex-col gap-3 rounded-xl border border-border p-4"
           >
             <div className="flex items-start gap-3">
               <PersonAvatar name={j.customerName} size="lg" />
               <div className="grid min-w-0 flex-1 gap-0.5">
-                <span className="truncate font-medium">{j.customerName}</span>
+                <CardButton onClick={() => url.setOpen(j.id)}>{j.customerName}</CardButton>
                 <span className="truncate text-xs text-muted-foreground">
                   {j.reference} · {lk.service(j.serviceId)}
                 </span>
               </div>
-              {menu}
+              <span className="relative z-10">{menu}</span>
             </div>
-            <div className="flex items-center justify-between gap-3 text-sm">
-              <span className="nums">{formatDateTime(j.startsAt)}</span>
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 text-sm">
+              <span className="whitespace-nowrap nums">{formatDateTime(j.startsAt)}</span>
               <JobStatusLabel status={j.status} />
             </div>
           </div>
@@ -460,10 +458,15 @@ function JobsHeader({ onExport, viewToggle }: { onExport?: () => void; viewToggl
         actions={
           <>
             {viewToggle}
-            <Button variant="outline" onClick={onExport} disabled={!onExport}>
-              <Download aria-hidden />
-              Download list
-            </Button>
+            {/* With nothing to book, the download is the only action and stays a button. */}
+            {canBook ? (
+              <SecondaryActions actions={[{ label: "Download list", icon: Download, disabled: !onExport, onSelect: () => onExport?.() }]} />
+            ) : (
+              <Button variant="outline" onClick={onExport} disabled={!onExport}>
+                <Download aria-hidden />
+                Download list
+              </Button>
+            )}
             {canBook ? (
               <Button onClick={() => setAdding(true)}>
                 <Plus aria-hidden />

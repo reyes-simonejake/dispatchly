@@ -27,7 +27,7 @@ const LEGEND: Job["status"][] = ["SCHEDULED", "IN_PROGRESS", "DONE", "CANCELLED"
 
 /** Day/week switcher row: the same 36px controls as the list toolbars, with the legend on the right. */
 function CalendarToolbar({ view, setView, day, today, offset, setOffset }: { view: View; setView: (v: View) => void; day: Date; today: Date; offset: number; setOffset: (n: number) => void }) {
-  const control = iconButtonClass("sm", "size-9 rounded-lg border border-border bg-card hover:bg-muted [&_svg]:size-4");
+  const control = iconButtonClass("sm", "size-9 rounded-lg border border-border bg-card hover:bg-muted pointer-coarse:size-11 [&_svg]:size-4");
   const step = view === "week" ? 7 : 1;
   const monday = mondayOf(day);
   const sunday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 6);
@@ -40,6 +40,7 @@ function CalendarToolbar({ view, setView, day, today, offset, setOffset }: { vie
       <div className="flex flex-wrap items-center gap-2" role="group" aria-label={view === "week" ? "Choose a week" : "Choose a day"}>
         <SegmentTabs
           label="Show"
+          className="max-sm:w-full max-sm:bg-card max-sm:*:data-[slot=toggle-group-item]:flex-1"
           value={view}
           onChange={(v) => setView(v as View)}
           segments={[
@@ -47,15 +48,17 @@ function CalendarToolbar({ view, setView, day, today, offset, setOffset }: { vie
             { value: "week", label: "Week" },
           ]}
         />
-        <button type="button" className={control} aria-label={view === "week" ? "Week before" : "Day before"} onClick={() => setOffset(offset - step)}>
-          <ChevronLeft aria-hidden />
-        </button>
-        <span className="inline-flex h-9 min-w-56 items-center justify-center rounded-lg bg-card px-3 text-sm font-medium whitespace-nowrap" aria-live="polite">
-          {label}
-        </span>
-        <button type="button" className={control} aria-label={view === "week" ? "Week after" : "Day after"} onClick={() => setOffset(offset + step)}>
-          <ChevronRight aria-hidden />
-        </button>
+        <div className="flex items-center gap-2 max-sm:w-full">
+          <button type="button" className={control} aria-label={view === "week" ? "Week before" : "Day before"} onClick={() => setOffset(offset - step)}>
+            <ChevronLeft aria-hidden />
+          </button>
+          <span className="inline-flex min-h-9 min-w-0 flex-1 items-center justify-center rounded-lg bg-card px-3 text-center text-sm leading-tight font-medium text-balance pointer-coarse:min-h-11 sm:min-w-56" aria-live="polite">
+            {label}
+          </span>
+          <button type="button" className={control} aria-label={view === "week" ? "Week after" : "Day after"} onClick={() => setOffset(offset + step)}>
+            <ChevronRight aria-hidden />
+          </button>
+        </div>
         {atHome ? null : (
           <Button variant="outline" size="sm" onClick={() => setOffset(0)}>
             {view === "week" ? "Back to this week" : "Back to today"}

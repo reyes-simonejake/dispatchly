@@ -10,8 +10,10 @@ import type { z } from "zod";
 import { crm } from "@/api/crm";
 import { queries } from "@/api/queries";
 import { AddCustomerForm } from "@/api/schemas";
+import { SecondaryActions } from "@/components/header-actions";
 import { PersonAvatar } from "@/components/common/person-avatar";
 import { bulkButtonClass, DateCell, Missing, MoneyCell, NumberCell, RowActions, TextCell, Truncate } from "@/components/data-table/cells";
+import { CardButton } from "@/components/data-table/card-button";
 import { DataTable } from "@/components/data-table/data-table";
 import { columnHelper } from "@/components/data-table/features";
 import { SearchInput, SegmentTabs } from "@/components/data-table/toolbar";
@@ -210,6 +212,7 @@ function CustomersTable({ customers }: { customers: Customer[] }) {
         segments={
           <SegmentTabs
             label="Show customers"
+            noun={["customer", "customers"]}
             value={url.segment}
             onChange={url.setSegment}
             segments={(Object.keys(labels) as Seg[]).map((s) => ({ value: s, label: labels[s], count: searched.filter((c) => inSeg(c, s, now, dups)).length }))}
@@ -224,21 +227,17 @@ function CustomersTable({ customers }: { customers: Customer[] }) {
         )}
         renderCard={(c, menu) => (
           <div
-            role="button"
-            tabIndex={0}
-            onClick={() => open(c)}
-            onKeyDown={(e) => e.key === "Enter" && open(c)}
-            className="flex flex-col gap-3 rounded-xl border border-border p-4 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+            className="relative flex flex-col gap-3 rounded-xl border border-border p-4"
           >
             <div className="flex items-start gap-3">
               <PersonAvatar name={c.name} size="lg" />
               <div className="grid min-w-0 flex-1 gap-0.5">
-                <span className="truncate font-medium">{c.name}</span>
+                <CardButton onClick={() => open(c)}>{c.name}</CardButton>
                 <span className="truncate text-xs text-muted-foreground">
                   {lk.city(c.cityId)} · {c.jobsCount} {c.jobsCount === 1 ? "job" : "jobs"}
                 </span>
               </div>
-              {menu}
+              <span className="relative z-10">{menu}</span>
             </div>
             <div className="flex items-center justify-between text-sm">
               <span className="text-muted-foreground">Total spent</span>
@@ -271,10 +270,7 @@ function CustomersHeader({ onExport }: { onExport?: () => void }) {
         routeId="customers"
         actions={
           <>
-            <Button variant="outline" onClick={onExport} disabled={!onExport}>
-              <Download aria-hidden />
-              Download list
-            </Button>
+            <SecondaryActions actions={[{ label: "Download list", icon: Download, disabled: !onExport, onSelect: () => onExport?.() }]} />
             <Button onClick={() => setAdding(true)}>
               <Plus aria-hidden />
               Add customer
