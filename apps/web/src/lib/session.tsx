@@ -1,6 +1,7 @@
 import type { LoginResponse, Session as ApiSession } from "@dispatchly/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { createContext, type ReactNode, use, useCallback, useEffect, useMemo, useState } from "react";
+import { createContext, type ReactNode, use, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router";
 import { getRequestContext, onSignedOut, setRequestContext, type SignOutReason } from "@/api/client";
 import { crm } from "@/api/crm";
 import { queries } from "@/api/queries";
@@ -9,6 +10,19 @@ import type { QueryScope } from "@/api/queries";
 import type { MockScenario, Persona } from "@/api/types";
 
 const CITY_SCOPE_KEY = "dispatchly.city-scope";
+/** Stored UI choices that belong to a person (not the device) start with this, so signing out can drop them. */
+export const USER_UI_PREFIX = "dispatchly.ui.";
+
+/** Forget what the last person left behind on this device: remembered city, their stored view choices. Theme stays; it is the device's. */
+export function clearUserUiState() {
+  for (const store of [localStorage, sessionStorage]) {
+    try {
+      for (const key of Object.keys(store)) if (key === CITY_SCOPE_KEY || key.startsWith(USER_UI_PREFIX)) store.removeItem(key);
+    } catch {
+      // Storage blocked: nothing was kept there.
+    }
+  }
+}
 
 interface Session {
   persona: Persona;
@@ -99,6 +113,8 @@ interface RealProviderProps {
 /** Real session: lives in memory with the tokens, so nothing about it survives a reload. */
 function RealSessionProvider({ children, signIn }: RealProviderProps) {
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const lastUserId = useRef<string | null>(null);
   const [session, setSession] = useState<ApiSession | null>(null);
   const [notice, setNotice] = useState<SignOutReason | null>(null);
   const [cityScope, setCityScope] = useState<string | null>(null);
@@ -110,8 +126,27 @@ function RealSessionProvider({ children, signIn }: RealProviderProps) {
       setCityScope(null);
       setNotice(reason);
       setSession(null);
+      // A sign-out leaves no search or open record in the address for the next person. When the sign-in only ran out, the same person comes back to where they were.
+      if (reason !== "expired") {
+        lastUserId.current = null;
+        clearUserUiState();
+        void navigate("/", { replace: true });
+      }
     },
-    [queryClient],
+    [queryClient, navigate],
+  );
+  const signedIn = useCallback(
+    (res: LoginResponse) => {
+      // Someone else signing in on the same screen starts clean too.
+      if (lastUserId.current && lastUserId.current !== res.session.user.id) {
+        queryClient.clear();
+        clearUserUiState();
+        void navigate("/", { replace: true });
+      }
+      lastUserId.current = res.session.user.id;
+      setSession(res.session);
+    },
+    [queryClient, navigate],
   );
   useEffect(() => {
     onSignedOut(clear);
@@ -136,7 +171,7 @@ function RealSessionProvider({ children, signIn }: RealProviderProps) {
     };
   }, [session, cityScope, clear]);
 
-  if (!value) return signIn(notice, (res) => setSession(res.session));
+  if (!value) return signIn(notice, signedIn);
   return <SessionContext value={value}>{children}</SessionContext>;
 }
 
