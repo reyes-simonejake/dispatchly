@@ -58,3 +58,26 @@ describe("UserRateLimitGuard", () => {
     expect(await guard.canActivate(ctx({ principal: { userId: "u2" } }).context)).toBe(true);
   });
 });
+
+describe("IpRateLimitGuard with the shared store down", () => {
+  const brokenStore = {
+    hit: async () => { throw new Error("down"); },
+    peek: async () => { throw new Error("down"); },
+    reset: async () => { throw new Error("down"); },
+    close: async () => undefined,
+  };
+  const limits = () => new RateLimitService({ prefix: "t", secret: "unit-test-secret-value", store: brokenStore });
+
+  it("closes a route marked onDown closed with a 503 (the filter adds Retry-After)", async () => {
+    const guard = new IpRateLimitGuard(reflectorWith({ [RATE_LIMIT]: { limit: 10, windowSec: 60, onDown: "closed" } }), limits());
+    await expect(guard.canActivate(ctx({}).context)).rejects.toMatchObject({ problem: { status: 503, code: "rate_limit_unavailable" }, retryAfterSec: 5 });
+  });
+
+  it("keeps limiting other routes per instance instead of failing", async () => {
+    const guard = new IpRateLimitGuard(reflectorWith({ [RATE_LIMIT]: { limit: 2, windowSec: 60 } }), limits());
+    const c = ctx({});
+    expect(await guard.canActivate(c.context)).toBe(true);
+    expect(await guard.canActivate(c.context)).toBe(true);
+    await expect(guard.canActivate(c.context)).rejects.toMatchObject({ problem: { status: 429 } });
+  });
+});
