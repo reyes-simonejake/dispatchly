@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { describeFailure } from "../../src/routing/lead-jobs.processor.js";
-import { clampDecidedInMs, INT4_MAX as CAP, insertDecision, type DecisionRow } from "../../src/routing/lead-writes.js";
+import { clampDecidedInMs, insertDecision, type DecisionRow } from "../../src/routing/lead-writes.js";
 import type { Tx } from "../../src/db/db-context.service.js";
 
 /** `lead_routing_decisions.decidedInMs` is a Postgres INT4. */
