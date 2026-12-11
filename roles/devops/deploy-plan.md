@@ -54,7 +54,7 @@ Migrations must be **expand/contract** (add column, backfill, deploy code, drop 
 |---|---|
 | Why nginx, not Caddy | `limit_req` / `limit_conn` are built in; Caddy needs a rate-limit plugin and a custom build. Trade-off: open-source nginx has only passive health checks (Caddy also has active ones). |
 | Upstream health | 3 failures remove a replica for 10 s; DNS is re-resolved every 5 s; each container has a liveness `HEALTHCHECK` (Docker reports it, does not restart on it). |
-| Retries | Connection errors and timeouts only, one other replica, POST/PATCH never re-sent. |
+| Retries | Connection errors and timeouts only, one other replica, POST/PATCH never re-sent. Known gap (seen in CI): when a replica disappears and DNS is re-read while a request is waiting on it, and only one replica remains, that request gets 504 with no retry. Window of a few seconds per removal. |
 | Client address | nginx **overwrites** `X-Forwarded-For` with the peer address; API `TRUST_PROXY=1`. With another proxy or TLS terminator in front of nginx, configure nginx `real_ip` for that proxy's address only (do not just raise `TRUST_PROXY`). On Docker Desktop all local clients appear as one gateway address. |
 | Limits | Body 32 KB, header/body read 10 s, upstream read 35 s, 50 connections per address. |
 | Edge rate limit | Per address: 20 r/s (burst 40) overall, login 30/min (burst 10), public `POST /leads` 20/min (burst 5). `/health` exempt. Answers 429 `edge_rate_limited` with `Retry-After`. These nginx responses carry no CORS headers, so a browser sees a network error; keep the edge looser than the API. |

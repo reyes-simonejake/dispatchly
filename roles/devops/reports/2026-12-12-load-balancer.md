@@ -22,7 +22,10 @@ Revert the PR. No schema or application code change; nothing hosted. To disable 
 
 ## Verification
 - Local: the build and prune steps of the image run outside a container and the pruned API answers `/health`; `docker compose config` passes; `bash -n`.
-- Not run locally (Docker daemon not running): image build, `nginx -t`, the stack, the smoke test. CI is the container test.
+- Not run locally (Docker daemon not running): image build, `nginx -t`, the stack, the smoke test. CI is the container test (`load-balancer` job on PR #46).
+
+## Found in CI
+The first run failed the failover check: one `GET /health` got 504 just after a replica was stopped. nginx drops its retry when DNS re-resolution leaves one peer while the request is in flight. `resolve` is kept (recreated containers would otherwise leave stale addresses); the smoke test now checks failover after the DNS refresh, and the gap is documented. Retry on a failed peer is therefore configured but not covered by a test.
 
 ## Not done
 - Shared (Redis) application rate limiter: backend.
