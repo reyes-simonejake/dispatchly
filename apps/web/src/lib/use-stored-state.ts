@@ -10,7 +10,7 @@ function read<T>(key: string, fallback: T): T {
   }
 }
 
-/** A small UI preference that survives reload (not server data, so not in TanStack Query). */
+/** A small UI preference that survives reload (not server data, so not in TanStack Query). A key that belongs to a person starts with USER_UI_PREFIX, so sign-out clears it. */
 export function useStoredState<T>(key: string, fallback: T) {
   const [value, setValue] = useState<T>(() => read(key, fallback));
   const set = useCallback(

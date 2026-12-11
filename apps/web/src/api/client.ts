@@ -1,4 +1,5 @@
 import type { LoginResponse } from "@dispatchly/shared";
+import { formatWait } from "@/lib/format";
 import { PERSONA_HEADER, SCENARIO_HEADER } from "./demo-headers";
 import type { MockScenario } from "./types";
 
@@ -84,7 +85,7 @@ export const contract = (path: string) => (__USE_MOCKS__ ? `/api/v1${path}` : pa
 const MESSAGES: Record<string, string> = {
   invalid_credentials: "That email and password don’t match.",
   totp_not_supported: "This account uses a sign-in code, which this screen can’t take yet.",
-  too_many_requests: "Too many tries. Please wait a minute, then try again.",
+  too_many_requests: "Too many tries. Please wait a while, then try again.",
   validation_failed: "Please check the highlighted fields.",
   lead_closed: "This inquiry is already closed, so it can’t be changed.",
   lead_unassigned: "Nobody is looking after this inquiry yet. Give it to someone first.",
@@ -111,8 +112,9 @@ async function toError(response: Response): Promise<ApiError> {
         : "That didn’t work.";
   // The demo mock writes friendly text in `title`; the real API's title is a bare HTTP phrase, so prefer its detail.
   const said = __USE_MOCKS__ && typeof body.title === "string" ? body.title : typeof body.detail === "string" ? body.detail : undefined;
-  const message = (code && MESSAGES[code]) || (response.status < 500 && response.status !== 404 && said) || (__USE_MOCKS__ && said) || fallback;
   const retry = Number(response.headers.get("retry-after"));
+  const waited = retry > 0 && code === "too_many_requests" ? `Too many tries. Please try again in ${formatWait(retry)}.` : undefined;
+  const message = waited || (code && MESSAGES[code]) || (response.status < 500 && response.status !== 404 && said) || (__USE_MOCKS__ && said) || fallback;
   const fields = Array.isArray(body.errors) ? (body.errors as ApiError["fields"]) : [];
   return new ApiError(response.status, message, code, fields, retry > 0 ? retry : undefined);
 }

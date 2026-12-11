@@ -176,6 +176,8 @@ type Group = "inquiry" | "job" | "bill" | "note";
 const GROUPS = { all: "All", inquiry: "Inquiries", job: "Jobs", bill: "Bills", note: "Notes" } as const;
 const SCREEN: Partial<Record<NonNullable<TimelineItem["ref"]>["type"], string>> = { lead: "/leads", job: "/jobs", invoice: "/invoices" };
 const PAGE = 20;
+/** The API words these "Lead ..."; every screen here says "inquiry". */
+const inquiryWording = (title: string) => title.replace(/^Lead\b/, "Inquiry");
 
 /** Inquiries, jobs, bills and notes for one customer, newest first, in one list. */
 function Timeline({ customerId }: { customerId: string }) {
@@ -220,7 +222,7 @@ function Timeline({ customerId }: { customerId: string }) {
                   <Icon />
                 </span>
                 <span className="grid min-w-0 flex-1 gap-0.5">
-                  <span className="text-sm break-words">{i.title}</span>
+                  <span className="text-sm break-words">{inquiryWording(i.title)}</span>
                   {i.text ? <span className="line-clamp-3 text-xs break-words text-muted-foreground [overflow-wrap:anywhere]">{i.text}</span> : null}
                   <span className="text-xs text-muted-foreground">
                     {formatWhen(i.at, now, false)}
@@ -365,7 +367,7 @@ export function CustomerProfile({
         <Button asChild variant="outline" size="sm" className="justify-self-start self-start">
           <Link to={`/leads?open=${detail.openLeadIds[0]}`}>
             <Inbox aria-hidden />
-            {detail.openLeadIds.length === 1 ? "Open their waiting inquiry" : `Open 1 of ${detail.openLeadIds.length} waiting inquiries`}
+            {detail.openLeadIds.length === 1 ? "Open their inquiry" : `Open 1 of ${detail.openLeadIds.length} inquiries`}
           </Link>
         </Button>
       ) : null}

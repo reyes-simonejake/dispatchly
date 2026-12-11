@@ -126,3 +126,15 @@ export function formatWhen(iso: string, now: number, withTime = true): string {
 
 /** The full timestamp, for tooltips: "Saturday, 6 December 2026 at 9:29 PM". */
 export const formatFull = (iso: string) => full.format(new Date(iso));
+
+/** A wait in words a visitor understands: "45 seconds", "5 minutes", "1 hour". Rounds up, so it is never too short. */
+export function formatWait(seconds: number): string {
+  const s = Math.max(1, Math.ceil(seconds));
+  if (s < 60) return s === 1 ? "1 second" : `${s} seconds`;
+  const m = Math.ceil(s / 60);
+  if (m < 60) return m === 1 ? "1 minute" : `${m} minutes`;
+  const h = Math.ceil(m / 60);
+  if (h < 24) return h === 1 ? "1 hour" : `${h} hours`;
+  const d = Math.ceil(h / 24);
+  return d === 1 ? "1 day" : `${d} days`;
+}
