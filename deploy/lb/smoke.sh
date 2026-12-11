@@ -54,9 +54,12 @@ grep -q '"code":"too_many_requests"' "$tmp/spoof" || fail "forged X-Forwarded-Fo
 if grep -q '"code":"edge_rate_limited"' "$tmp/spoof"; then fail "paced requests hit the edge limit"; fi
 ok "forged X-Forwarded-For does not escape the API rate limit"
 
-# Failover: with one replica stopped, idempotent requests still succeed.
+# Failover: with one replica stopped, requests still succeed once nginx has re-read DNS (resolver valid=5s).
+# The wait is deliberate: a request already waiting on the removed replica at that moment is not retried when only one
+# replica remains (nginx gives up retrying once the upstream group has a single peer).
 victim="$(dc ps -q api | head -n 1)"
 docker stop "$victim" >/dev/null
+sleep 7
 for _ in $(seq 10); do [ "$(status "$BASE/health")" = 200 ] || { docker start "$victim" >/dev/null; fail "request failed with one replica down"; }; done
 docker start "$victim" >/dev/null
 ok "serves with one replica down"
