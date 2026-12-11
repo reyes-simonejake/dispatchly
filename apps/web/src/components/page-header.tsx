@@ -13,8 +13,9 @@ interface PageHeaderProps {
  */
 export function PageHeader({ title, description, actions }: PageHeaderProps) {
   return (
-    <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-      <div className="min-w-0">
+    <header className="flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between">
+      {/* Below 14rem for the title, the actions move to their own line instead of squeezing it. */}
+      <div className="min-w-0 sm:min-w-56 sm:flex-1">
         <h1 className="text-[1.75rem] leading-tight font-normal tracking-[-0.02em] text-balance sm:text-[2rem]">{title}</h1>
         {description ? <p className="mt-1.5 max-w-[65ch] text-sm text-muted-foreground text-pretty">{description}</p> : null}
       </div>

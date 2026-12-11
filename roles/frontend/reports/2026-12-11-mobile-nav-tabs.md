@@ -59,7 +59,7 @@ accessible dialog, and Drawer adds a dependency), `ScrollArea` (native scrolling
 Screens not listed here were left as they were.
 
 ## Verified
-- `pnpm typecheck`, `pnpm lint` (no errors; web has warnings), web unit tests 26 passed,
+- `pnpm typecheck`, `pnpm lint` (no errors; web has warnings), web unit tests passed,
   web build (no MSW in `dist/assets`), contrast script 68 pairs with 0 failing.
 - `VITE_USE_MOCKS=true pnpm e2e`: 132 passed, including the axe spec.
 - Extra axe run (WCAG 2.0-2.2 A and AA), 390 and 1280, light and dark, main routes and the
@@ -84,17 +84,17 @@ were not run. They informed the touch-target, focus, semantics and one-primary-a
 choices. No data fetching or chart encoding changed, so the TanStack and dataviz skills
 changed nothing.
 
-## PR #44 overlap
-Both add a `className` prop to `SegmentTabs`. On conflict keep this branch's `toolbar.tsx`,
-and drop #44's dashboard `className`, which would force 28px items back on touch tablets.
-`invoices.tsx`, `data-table.tsx` and `dashboard.tsx` also overlap, in different hunks.
+## After PR #44 merged
+`main` was merged into this branch. This branch's tab strip is kept; #44's dashboard
+`className` on `SegmentTabs` is dropped (it held the tabs at 28px on touch tablets). #44's
+pager and phone lists are kept, and the pager and page-size select are now 44px on touch
+screens. Also fixed: page header actions now wrap below the title instead of squeezing it
+(the dashboard greeting ran to three lines at 768). Checked dashboard and Jobs at 390, 768
+and 1280 (`screenshots/mobile-nav/after/merged-*`).
 
 ## Left
-- Page-size select and page numbers are 36px on touch screens 640px and wider (#44
-  rewrites that footer).
 - The booking form's hidden honeypot field is small on purpose.
 - Calendar grids scroll sideways inside their own card, by design.
-- Dashboard to-do and sources tables on phones (#44).
 - `theme-color` follows the operating system, not the app theme.
 - No real iOS device or notch test. Spacing was not audited against an 8pt grid screen by screen.
 
