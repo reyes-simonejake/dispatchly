@@ -14,6 +14,7 @@ import { HealthModule } from "./health/health.module.js";
 import { CustomersModule } from "./customers/customers.module.js";
 import { IntakeModule } from "./intake/intake.module.js";
 import { LeadsModule } from "./leads/leads.module.js";
+import { ReferenceModule } from "./reference/reference.module.js";
 import { QueueModule } from "./queue/queue.module.js";
 import { RoutingModule } from "./routing/routing.module.js";
 
@@ -23,7 +24,7 @@ import { RoutingModule } from "./routing/routing.module.js";
  * Guards are global and deny by default; routes opt out with @Public().
  */
 @Module({
-  imports: [ConfigModule, DbModule, AuthModule, HealthModule, RoutingModule, QueueModule, IntakeModule, LeadsModule, CustomersModule],
+  imports: [ConfigModule, DbModule, AuthModule, HealthModule, RoutingModule, QueueModule, IntakeModule, LeadsModule, CustomersModule, ReferenceModule],
   providers: [
     { provide: APP_GUARD, useClass: IpRateLimitGuard },
     { provide: APP_GUARD, useClass: JwtAuthGuard },

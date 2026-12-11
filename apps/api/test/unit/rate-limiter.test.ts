@@ -46,3 +46,16 @@ describe("FixedWindowLimiter", () => {
     expect(() => new FixedWindowLimiter(1, 0)).toThrow();
   });
 });
+
+describe("FixedWindowLimiter.peek", () => {
+  it("reports whether a key is used up without counting", () => {
+    let t = 0;
+    const l = new FixedWindowLimiter(1, 1000, () => t);
+    expect(l.peek("k").allowed).toBe(true);
+    expect(l.peek("k").allowed).toBe(true);
+    l.hit("k");
+    expect(l.peek("k")).toMatchObject({ allowed: false, retryAfterSec: 1 });
+    t = 1000;
+    expect(l.peek("k").allowed).toBe(true);
+  });
+});

@@ -27,7 +27,8 @@ export type LeadSla = z.infer<typeof LeadSla>;
 
 /**
  * Owner: backend. One row of the lead inbox: the `Lead` contract plus the names the screen needs and the SLA
- * clock. `routingExplanation` is the explanation of the latest routing decision.
+ * clock. `routingExplanation` is the explanation of the latest routing decision. For STAFF it never carries a
+ * manager's words: it is the automatic explanation that gave them the lead, else "Assigned to you by a manager".
  */
 export const InboxLead = Lead.omit({ events: true }).extend({
   assigneeName: z.string().nullable(),
@@ -35,6 +36,12 @@ export const InboxLead = Lead.omit({ events: true }).extend({
   cityName: z.string(),
   sla: LeadSla,
   routingExplanation: z.string().nullable(),
+  /**
+   * The website form linked this lead to a customer by email only (the phone differs): confirm who you are talking
+   * to. The API always sends it; optional so existing client fixtures still type-check.
+   * A manager clears it with `POST /leads/:id/verify-match`.
+   */
+  matchUnverified: z.boolean().optional(),
 });
 export type InboxLead = z.infer<typeof InboxLead>;
 

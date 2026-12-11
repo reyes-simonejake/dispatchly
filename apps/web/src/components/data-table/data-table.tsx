@@ -8,8 +8,9 @@ import {
   type Updater,
   useTable,
 } from "@tanstack/react-table";
-import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, ChevronsUpDown, Columns3, SearchX, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronsUpDown, Columns3, SearchX, X } from "lucide-react";
 import { type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { PageRange, Pager } from "@/components/data-table/pager";
 import { iconButtonClass } from "@/components/common/icon-button";
 import { SwitchPanel } from "@/components/common/switch-panel";
 import { EmptyState } from "@/components/states/states";
@@ -74,19 +75,6 @@ export interface DataTableProps<T extends RowData> {
 const isTyping = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || Boolean(t.closest("input, textarea, select, [role=combobox]")));
 const MIN_COL = 72;
 const MAX_COL = 640;
-
-/** Page buttons with ellipses: 1 … 4 5 6 … 12. */
-function pageList(current: number, count: number): Array<number | "gap"> {
-  if (count <= 7) return Array.from({ length: count }, (_, i) => i);
-  const set = new Set([0, count - 1, current - 1, current, current + 1].filter((p) => p >= 0 && p < count));
-  const sorted = [...set].sort((a, b) => a - b);
-  const out: Array<number | "gap"> = [];
-  sorted.forEach((p, i) => {
-    if (i > 0 && p - (sorted[i - 1] ?? p) > 1) out.push("gap");
-    out.push(p);
-  });
-  return out;
-}
 
 const clampCol = (w: number) => Math.min(MAX_COL, Math.max(MIN_COL, Math.round(w)));
 
@@ -497,9 +485,7 @@ export function DataTable<T extends RowData>(props: DataTableProps<T>) {
       {/* Footer: count, page size, pager. */}
       {total > 0 ? (
         <div className="flex flex-col gap-3 border-t border-border pt-4 sm:flex-row sm:items-center sm:justify-between">
-          <p className="text-sm text-muted-foreground nums" aria-live="polite">
-            Showing <span className="text-foreground">{from}–{to}</span> of <span className="text-foreground">{total}</span> {noun}
-          </p>
+          <PageRange from={from} to={to} total={total} noun={noun} />
           <div className="flex items-center gap-4">
             <div className="hidden items-center gap-2 sm:flex">
               <span className="text-sm text-muted-foreground" id={`${noun}-size`}>
@@ -518,50 +504,7 @@ export function DataTable<T extends RowData>(props: DataTableProps<T>) {
                 </SelectContent>
               </Select>
             </div>
-            <nav aria-label={`${caption} pages`} className="ml-auto flex items-center gap-1">
-              <button
-                type="button"
-                aria-label="Previous page"
-                disabled={pageIndex === 0}
-                onClick={() => table.setPageIndex(pageIndex - 1)}
-                className={iconButtonClass("sm", "size-9 rounded-lg border border-border bg-card hover:bg-muted [&_svg]:size-4")}
-              >
-                <ChevronLeft aria-hidden />
-              </button>
-              {pageList(pageIndex, pageCount).map((p, i) =>
-                p === "gap" ? (
-                  <span key={`gap-${i}`} aria-hidden className="grid size-9 place-items-center text-sm text-muted-foreground">
-                    …
-                  </span>
-                ) : (
-                  <button
-                    key={p}
-                    type="button"
-                    aria-label={`Page ${p + 1}`}
-                    aria-current={p === pageIndex ? "page" : undefined}
-                    onClick={() => table.setPageIndex(p)}
-                    className={cn(
-                      "hidden size-9 place-items-center rounded-lg text-sm leading-none outline-none nums focus-visible:ring-3 focus-visible:ring-ring/50 sm:grid",
-                      p === pageIndex ? "bg-ink text-ink-foreground" : "text-foreground hover:bg-muted",
-                    )}
-                  >
-                    {p + 1}
-                  </button>
-                ),
-              )}
-              <span className="px-2 text-sm text-muted-foreground nums sm:hidden">
-                {pageIndex + 1} / {pageCount}
-              </span>
-              <button
-                type="button"
-                aria-label="Next page"
-                disabled={pageIndex >= pageCount - 1}
-                onClick={() => table.setPageIndex(pageIndex + 1)}
-                className={iconButtonClass("sm", "size-9 rounded-lg border border-border bg-card hover:bg-muted [&_svg]:size-4")}
-              >
-                <ChevronRight aria-hidden />
-              </button>
-            </nav>
+            <Pager label={`${caption} pages`} pageIndex={pageIndex} pageCount={pageCount} onPageChange={(p) => table.setPageIndex(p)} />
           </div>
         </div>
       ) : null}

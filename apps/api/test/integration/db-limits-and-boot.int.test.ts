@@ -2,9 +2,7 @@
  * Database-backed checks that the fake-Prisma unit tests cannot make:
  *  - SEC-13: Postgres itself cancels a runaway statement (statement_timeout from DbContextService). PGlite does not
  *    enforce statement_timeout, so this runs only on a real PostgreSQL (the CI integration job) and is skipped on PGlite.
- *  - SEC-08: a production boot refuses a superuser / BYPASSRLS login. NOT IMPLEMENTED YET (backend), so it is an
- *    expected failure (it.fails) with the handoff in handoffs/2026-12-07-qa-to-backend-sec08-boot-check.md.
- *    When backend ships the check this test starts "unexpectedly passing": delete `.fails`.
+ *  - SEC-08: a production boot refuses a superuser, BYPASSRLS or table-owner login, and accepts dispatchly_api.
  * Needs DATABASE_URL at a migrated database, like rls.int.test.ts.
  */
 import { randomBytes } from "node:crypto";
@@ -15,6 +13,7 @@ import { AppModule } from "../../src/app.module.js";
 import { mapDatabaseError } from "../../src/common/db-errors.js";
 import { loadConfig } from "../../src/config/env.js";
 import { DbContextService } from "../../src/db/db-context.service.js";
+import { dbLoginProblem, readDbLoginPowers } from "../../src/db/db-login.guard.js";
 import { PrismaService } from "../../src/db/prisma.service.js";
 
 const url = process.env.DATABASE_URL;
@@ -57,25 +56,39 @@ describe("SEC-13: statement_timeout is enforced by Postgres", () => {
 });
 
 describe("SEC-08: production boot refuses a superuser or BYPASSRLS login", () => {
-  // Expected failure until backend adds the boot check (the integration DB logs in as the owner/superuser).
-  it.fails("application init rejects when session_user is a superuser or has BYPASSRLS", async () => {
+  it("application init rejects when session_user is a superuser or has BYPASSRLS", async () => {
     expect(loginIsPrivileged, "this test needs a privileged DATABASE_URL login to be meaningful").toBe(true);
-    const keys = ["NODE_ENV", "DATABASE_URL", "JWT_ACCESS_SECRET", "TRUST_PROXY"] as const;
-    const saved = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
-    process.env.NODE_ENV = "production";
-    process.env.DATABASE_URL = url;
-    process.env.JWT_ACCESS_SECRET = randomBytes(24).toString("hex");
-    process.env.TRUST_PROXY = "1";
-    const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
-    const app = moduleRef.createNestApplication({ logger: false });
+    const env = {
+      NODE_ENV: "production",
+      DATABASE_URL: url,
+      JWT_ACCESS_SECRET: randomBytes(24).toString("hex"),
+      JWT_REFRESH_SECRET: randomBytes(24).toString("hex"),
+      REDIS_URL: "rediss://localhost:6379",
+      TRUST_PROXY: "1",
+      QUEUE_WORKER_ENABLED: "false",
+    };
+    const saved = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
+    Object.assign(process.env, env);
     try {
-      await expect(app.init()).rejects.toThrow(/superuser|BYPASSRLS|owner/i);
+      const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+      const app = moduleRef.createNestApplication({ logger: false });
+      try {
+        await expect(app.init()).rejects.toThrow(/superuser|BYPASSRLS|owner/i);
+      } finally {
+        await app.close().catch(() => undefined);
+      }
     } finally {
-      await app.close().catch(() => undefined);
-      for (const k of keys) {
-        if (saved[k] === undefined) delete process.env[k];
-        else process.env[k] = saved[k];
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
       }
     }
+  });
+
+  it("accepts the dispatchly_api login and refuses the owner", async () => {
+    const asApi = await readDbLoginPowers(owner, "dispatchly_api");
+    expect(asApi).toEqual({ superuser: false, bypassRls: false, ownsTables: false });
+    expect(dbLoginProblem(asApi)).toBeNull();
+    expect(dbLoginProblem(await readDbLoginPowers(owner))).toMatch(/superuser/);
   });
 });
