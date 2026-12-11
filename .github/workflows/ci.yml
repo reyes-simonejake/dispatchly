@@ -191,6 +191,8 @@ jobs:
           if psql "$api_url" -Atc 'select count(*) from companies' >/dev/null 2>&1; then
             echo "::error::dispatchly_api can read tenant tables without assuming the app role"; exit 1
           fi
+          # The integration tests boot the API under test on this login (fixtures stay on the owner).
+          echo "API_DATABASE_URL=$api_url" >> "$GITHUB_ENV"
       - run: pnpm test:integration
 
   # Browser tests against the web app's in-browser mock API (no database or API server needed).
