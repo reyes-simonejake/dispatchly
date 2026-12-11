@@ -27,8 +27,11 @@ replicas="$(dc logs --no-color lb | grep '"GET /health"' | sed -n 's/.* upstream
 [ "$replicas" -ge 2 ] || fail "expected 2 replicas to serve /health, saw $replicas"
 ok "$replicas replicas served requests"
 
-dc logs --no-color api | grep -q 'Queue worker disabled' || fail "API replicas should not run the queue worker"
-if dc logs --no-color worker | grep -q 'Queue worker disabled'; then fail "the worker service has the queue worker off"; fi
+# Logs go to a file first: `dc logs | grep -q` fails at random under pipefail (grep exits early, SIGPIPE).
+dc logs --no-color api >"$tmp/api.log"
+dc logs --no-color worker >"$tmp/worker.log"
+grep -q 'Queue worker disabled' "$tmp/api.log" || fail "API replicas should not run the queue worker"
+if grep -q 'Queue worker disabled' "$tmp/worker.log"; then fail "the worker service has the queue worker off"; fi
 ok "only the worker service consumes the queue"
 
 curl -s -D "$tmp/h" -o /dev/null "$BASE/health"
