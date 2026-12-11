@@ -16,6 +16,7 @@ import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { captureAttribution } from "@/lib/attribution";
+import { formatWait } from "@/lib/format";
 import { widgetConfig } from "@/lib/widget";
 
 type Values = z.input<typeof BookingForm>;
@@ -25,8 +26,9 @@ const FIELDS = ["serviceId", "cityId", "name", "phone", "email", "message"] as c
 function bookingProblem(error: Error): string {
   if (!(error instanceof ApiError)) return "Something went wrong. Please try again.";
   if (error.status === 429) {
-    const wait = error.retryAfterSec ? `${Math.ceil(error.retryAfterSec / 60)} min` : "a minute";
-    return `You’ve sent a few requests in a short time. Wait about ${wait}, then send it again. What you typed is still here.`;
+    // Only promise a time the server gave us.
+    const when = error.retryAfterSec ? `Please try again in ${formatWait(error.retryAfterSec)}` : "Please try again later";
+    return `You’ve sent a few requests in a short time. ${when}. What you typed is still here.`;
   }
   if (error.status === 404) return "Online booking is switched off right now. Please call us instead.";
   if (error.status === 413) return "Your message is too long. Shorten it and send it again.";
@@ -121,7 +123,7 @@ export default function BookRoute() {
     };
   }, []);
   return (
-    <PublicPage title="Book a cleaning" description="Tell us where and what. Someone from your city replies, usually within 15 minutes.">
+    <PublicPage title="Book a cleaning" description="Tell us where and what. Someone from your city replies within 15 minutes in the day. Requests sent at night are answered from 8:00 am.">
       {config.isPending ? (
         <LoadingState rows={4} label="Loading the booking form" />
       ) : config.isError ? (
