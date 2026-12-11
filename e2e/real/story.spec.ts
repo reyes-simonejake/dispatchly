@@ -249,8 +249,7 @@ test("the manager merges a duplicate record into the customer", async () => {
 test("the merged customer record still opens, however many records were merged into it", async ({ request }) => {
   // BUG (backend): GET /customers/:id answers 500 once a merge note has an id the UUID schema rejects. The id is
   // random (about 7 in 8 fail), so merge five duplicates: all five passing by luck is under 1 in 30,000.
-  // Fixed by PR #43; delete the next line when it is merged. handoffs/2026-12-12-qa-to-backend-real-api.md
-  test.fail(true, "500 on GET /customers/:id after a merge");
+  // Was a 500 (backend, fixed by PR #43). Kept as a regression test. handoffs/2026-12-12-qa-to-backend-real-api.md
   const headers = bearer(await apiToken(request, USERS.managerA));
   for (let i = 0; i < 5; i += 1) {
     const extra = visitor(`Merge${i}`);
