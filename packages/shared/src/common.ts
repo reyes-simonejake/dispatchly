@@ -1,7 +1,10 @@
 import { z } from "zod";
 
-/** Owner: backend. Every primary and foreign key is a UUID (Postgres `uuid`). */
-export const Uuid = z.uuid();
+/**
+ * Owner: backend. Every primary and foreign key is a Postgres `uuid`: any 8-4-4-4-12 hex value. NOT `z.uuid()`,
+ * which demands RFC version bits; the database derives some ids from md5() (the customer-merge note).
+ */
+export const Uuid = z.guid();
 export type Uuid = z.infer<typeof Uuid>;
 
 /**

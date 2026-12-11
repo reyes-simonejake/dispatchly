@@ -12,6 +12,8 @@ const PagedInboxLead = paged(InboxLead);
 /**
  * Lead inbox. City scoping is enforced twice: Postgres RLS hides other cities' rows (so an id from another city
  * is a 404, never a 403 that would confirm it exists) and staff are narrowed to their own leads in the query.
+ * STAFF never receive a manager's reassignment reason (SEC-17): `routingExplanation` says "Assigned to you by a
+ * manager", and `routing` and `events` leave the manager's entries out.
  * SUBCONTRACTOR never reaches these routes (role guard) and has no table access (RLS).
  */
 @ApiTags("leads")
@@ -47,6 +49,18 @@ export class LeadsController {
   @ApiResponse({ status: 422, ...problemResponse("`assignee_not_eligible` (not active, wrong city or service, or not staff) or `same_assignee`.") })
   reassign(@Param("id", { schema: Uuid }) id: string, @Body({ schema: ReassignLeadInput }) body: ReassignLeadInput, @CurrentPrincipal() principal: Principal) {
     return this.leads.reassign(id, body, principal);
+  }
+
+  /** Clears `matchUnverified`: a manager confirmed who the person is. Calling it again changes nothing. */
+  @Roles("ADMIN", "CITY_MANAGER")
+  @Audited({ entity: "lead", action: "UPDATE" })
+  @Post(":id/verify-match")
+  @HttpCode(200)
+  @ApiOkResponse({ description: "The updated lead (`matchUnverified: false`).", schema: zodToOpenApi(LeadDetail) })
+  @ApiResponse({ status: 403, ...problemResponse("Managers and admins only.") })
+  @ApiResponse({ status: 404, ...problemResponse("No such lead in your scope.") })
+  verifyMatch(@Param("id", { schema: Uuid }) id: string, @CurrentPrincipal() principal: Principal) {
+    return this.leads.verifyMatch(id, principal);
   }
 
   /** First contact made. Stops the SLA clock. Calling it again changes nothing. */

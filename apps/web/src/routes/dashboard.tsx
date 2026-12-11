@@ -22,6 +22,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { formatMoneyWhole, formatPercent } from "@/lib/format";
 import { type Lookups, useLookups } from "@/lib/lookups";
 import { useScope, useSession } from "@/lib/session";
+import { useNeedsYou } from "@/lib/use-needs-you";
 import { useNow } from "@/lib/use-now";
 import { cn } from "@/lib/utils";
 import { LeadSourcesTable, NeedsAttentionTable } from "./needs-attention";
@@ -231,12 +232,14 @@ function BottomCard({ summary }: { summary: DashboardSummary }) {
   const [params, setParams] = useSearchParams();
   const tab = params.get("table") === "sources" ? "sources" : "attention";
   const setTab = (v: "attention" | "sources") => setParams((p) => (v === "attention" ? p.delete("table") : p.set("table", v), p), { replace: true });
+  const { items } = useNeedsYou();
   return (
     <Card
       labelledBy="bottom-card"
       title={tab === "attention" ? "Needs you now" : "Where customers found us"}
+      count={tab === "attention" && items?.length ? items.length : undefined}
       info={tab === "attention" ? "Your to-do list: people still waiting for a reply, inquiries nobody is looking after yet, and customers who are late paying." : "How people found you: each ad or other way in, how many asked, how many booked, and what the ads cost. The less you pay per booking, the better."}
-      description={tab === "attention" ? "Most urgent at the top. Click one to deal with it." : `${summary.periodLabel[0]?.toUpperCase()}${summary.periodLabel.slice(1)}. The less an ad costs per booking, the better.`}
+      description={tab === "attention" ? "Most urgent first." : `${summary.periodLabel[0]?.toUpperCase()}${summary.periodLabel.slice(1)}. The less an ad costs per booking, the better.`}
       className="h-full"
       action={
         <SegmentTabs
