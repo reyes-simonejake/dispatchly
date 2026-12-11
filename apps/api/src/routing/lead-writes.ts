@@ -20,6 +20,19 @@ export interface DecisionRow {
   detail?: Prisma.InputJsonValue;
 }
 
+/** `lead_routing_decisions.decidedInMs` is a Postgres INT4. */
+export const INT4_MAX = 2_147_483_647;
+
+/**
+ * Pure. How long a lead waited, in a value the INT4 column can hold. A lead older than about 24.8 days (an outage,
+ * or the seeded demo leads) would otherwise overflow, Prisma would throw and the lead could never be routed.
+ * Capped at the column maximum: past it the exact figure stops mattering (the timeline shows the real dates).
+ */
+export function clampDecidedInMs(ms: number | null): number | null {
+  if (ms === null || !Number.isFinite(ms)) return null;
+  return Math.min(INT4_MAX, Math.max(0, Math.round(ms)));
+}
+
 /** Appends one row to the routing log (append-only in the database). Returns its id. */
 export async function insertDecision(tx: Tx, row: DecisionRow): Promise<string> {
   const created = await tx.leadRoutingDecision.create({
@@ -34,7 +47,7 @@ export async function insertDecision(tx: Tx, row: DecisionRow): Promise<string> 
       explanation: row.explanation.slice(0, 2000),
       candidates: row.candidates as unknown as Prisma.InputJsonValue,
       previousAssigneeId: row.previousAssigneeId,
-      decidedInMs: row.decidedInMs === null ? null : Math.max(0, Math.round(row.decidedInMs)),
+      decidedInMs: clampDecidedInMs(row.decidedInMs),
       actorId: row.actorId ?? null,
       reason: row.reason ?? null,
       detail: row.detail ?? Prisma.DbNull,
