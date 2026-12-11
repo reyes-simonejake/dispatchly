@@ -44,7 +44,7 @@
 ## Tests
 - Unit: `rate-limit-service.test.ts` (shared counts, two instances, key format and no clear values, Retry-After, one command per check, down fallback, log once, breaker, closed 503, recovery), `rate-limit-guard.test.ts` (async guards, closed route), `routing-decision-int4.test.ts`, `intake-echo.test.ts`.
 - Integration (real Redis): `rate-limit-redis.int.test.ts` (100 concurrent hits allow exactly the limit, TTL, Retry-After equal on both instances, one EVALSHA per check, keys under prefix with no clear value, Redis unreachable; two booted apps share the `/auth/refresh` limit of 60; closed intake and still-limited login while down), `security-intake.int.test.ts` (device wait + CORS), `inbox-customers.int.test.ts` (no duplicate line).
-- Run on throwaway PGlite and Redis 7.2.4 (redis-memory-server): lint, typecheck, unit 285, integration 164 (2 skipped as before).
+- Run on throwaway PGlite and Redis 7.2.4 (redis-memory-server): lint, typecheck, unit 285, integration 165 (2 skipped as before).
 
 ## Open points
 - The device wait is a hint: it opens at the same moment as the oldest of the device's leads leaves the hour only while the counter exists. After an API restart or a Redis flush it falls back to 600 s. Exact value needs the database to say it (handoff to db: put the seconds in the `P0429` error `DETAIL`).
