@@ -25,7 +25,7 @@ services:
       start_period: 10s
 
   redis:
-    image: redis:7-alpine
+    image: redis:8-alpine
     restart: unless-stopped
     # AOF so queued BullMQ jobs survive a container restart; noeviction is what BullMQ requires.
     command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
