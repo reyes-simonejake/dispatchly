@@ -1,0 +1,231 @@
+import { Injectable, Logger } from "@nestjs/common";
+import {
+  type AcceptQuoteInput,
+  computeQuoteMoney,
+  type CreateQuoteInput,
+  type DeclineQuoteInput,
+  type Paged,
+  type PublicQuote,
+  type Quote,
+  type QuoteListQuery,
+  type SendQuoteInput,
+} from "@dispatchly/shared";
+import { Prisma } from "@prisma/client";
+import type { Principal } from "../auth/principal.js";
+import { tooManyRequests } from "../common/rate-limit.guard.js";
+import { ProblemException } from "../common/problem-details.js";
+import { AuditService } from "../db/audit.service.js";
+import { DbContextService, type Tx } from "../db/db-context.service.js";
+import { insertLeadEvent } from "../routing/lead-writes.js";
+import { RateLimitService, type SharedLimiter } from "../ratelimit/rate-limit.service.js";
+import { toPublicQuote, toQuote } from "./quote-mapper.js";
+import { isPastValidity, quoteNeedsManager, resolveQuoteLines, type PriceItemRow, validUntilFrom } from "./quote-policy.js";
+
+const problem = (status: number, title: string, code: string, detail: string) => new ProblemException({ type: "about:blank", title, status, detail, code });
+const notFound = () => problem(404, "Not Found", "not_found", "The quote does not exist or you cannot access it.");
+/** The ONE answer for a public token that does not work: unknown, draft, mistyped. It must not say which. */
+const publicNotFound = () => problem(404, "Not Found", "not_found", "This quote link is not valid.");
+
+/** Most expired quotes one sweep audits (the rest are picked up next time). */
+export const EXPIRY_BATCH = 500;
+const PRE_SALE_LEAD_STATUSES = ["NEW", "ASSIGNED", "CONTACTED"] as const;
+
+@Injectable()
+export class QuotesService {
+  private readonly log = new Logger(QuotesService.name);
+  /** One public token may be answered this many times an hour (accept, decline, repeats). Shared (Redis); closed when it is down. */
+  private readonly answersPerToken: SharedLimiter;
+
+  constructor(
+    private readonly db: DbContextService,
+    private readonly audit: AuditService,
+    limits: RateLimitService,
+  ) {
+    this.answersPerToken = limits.limiter("quote-answer:token", 20, 3600, { onDown: "closed" });
+  }
+
+  // ───────────── staff ─────────────
+
+  async list(query: QuoteListQuery): Promise<Paged<Quote>> {
+    const where: Prisma.QuoteWhereInput = {
+      deletedAt: null,
+      ...(query.status ? { status: query.status } : {}),
+      ...(query.cityId ? { cityId: query.cityId } : {}),
+      ...(query.leadId ? { leadId: query.leadId } : {}),
+      ...(query.customerId ? { customerId: query.customerId } : {}),
+    };
+    const tx = this.db.tx;
+    const [rows, total] = await Promise.all([
+      tx.quote.findMany({ where, orderBy: [{ createdAt: "desc" }, { id: "desc" }], skip: (query.page - 1) * query.pageSize, take: query.pageSize, include: { customer: { select: { name: true } } } }),
+      tx.quote.count({ where }),
+    ]);
+    return { items: rows.map((r) => toQuote(r, r.customer?.name ?? "Customer")), total };
+  }
+
+  async get(id: string): Promise<Quote> {
+    const row = await this.db.tx.quote.findFirst({ where: { id, deletedAt: null }, include: { customer: { select: { name: true } } } });
+    if (!row) throw notFound();
+    return toQuote(row, row.customer?.name ?? "Customer");
+  }
+
+  async create(input: CreateQuoteInput, principal: Principal): Promise<Quote> {
+    const tx = this.db.tx;
+    if (quoteNeedsManager(principal.role, input)) {
+      throw problem(403, "Forbidden", "quote_needs_manager", "A custom price or a discount needs a manager. Use the price list, or ask your manager.");
+    }
+    if (principal.role === "STAFF" && !input.leadId) {
+      throw problem(403, "Forbidden", "forbidden", "Write a quote from one of your own leads.");
+    }
+    const customer = await tx.customer.findFirst({ where: { id: input.customerId, deletedAt: null }, select: { id: true, name: true, cityId: true } });
+    if (!customer) throw problem(422, "Unprocessable Content", "customer_not_found", "That customer does not exist or you cannot access them.");
+    if (customer.cityId !== input.cityId) throw problem(422, "Unprocessable Content", "city_mismatch", "The customer belongs to a different city.");
+    if (input.leadId) {
+      const lead = await tx.lead.findFirst({ where: { id: input.leadId, deletedAt: null }, select: { customerId: true, cityId: true } });
+      if (!lead || lead.cityId !== input.cityId || lead.customerId !== input.customerId) {
+        throw problem(422, "Unprocessable Content", "lead_mismatch", "That lead does not belong to this customer and city.");
+      }
+    }
+
+    const ids = [...new Set(input.lines.flatMap((l) => ("priceItemId" in l ? [l.priceItemId] : [])))];
+    const items = ids.length ? await tx.priceItem.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, sizeLabel: true, unitPriceMinor: true, active: true, cityId: true } }) : [];
+    const resolved = resolveQuoteLines(input.lines, new Map<string, PriceItemRow>(items.map((i) => [i.id, i])), input.cityId);
+    if (!resolved.ok) {
+      throw problem(422, "Unprocessable Content", resolved.reason, resolved.reason === "unknown_price_item" ? "A price-list item is missing or no longer sold." : "A price-list item belongs to another city.");
+    }
+    let money;
+    try {
+      money = computeQuoteMoney({ lines: resolved.lines.map((l) => ({ qty: l.qty, unitPriceMinor: l.unitPriceMinor })), discountMinor: input.discountMinor });
+    } catch (err) {
+      if (err instanceof RangeError) throw problem(422, "Unprocessable Content", "amount_invalid", "The discount is larger than the subtotal, or the total is too large.");
+      throw err;
+    }
+    const row = await tx.quote.create({
+      data: {
+        companyId: principal.companyId,
+        cityId: input.cityId,
+        customerId: input.customerId,
+        leadId: input.leadId ?? null,
+        status: "DRAFT",
+        currency: "PHP",
+        lines: resolved.lines as unknown as Prisma.InputJsonValue,
+        subtotalMinor: money.subtotalMinor,
+        discountMinor: money.discountMinor,
+        taxMinor: money.taxMinor,
+        totalMinor: money.totalMinor,
+      },
+    });
+    await this.audit.record({ action: "CREATE", entity: "quote", entityId: row.id, cityId: row.cityId, after: { status: "DRAFT", totalMinor: row.totalMinor, lines: resolved.lines.length } });
+    return toQuote(row, customer.name);
+  }
+
+  /** DRAFT to SENT: stamps the dates, moves an early-stage lead to QUOTED and returns the quote with the customer link token. */
+  async send(id: string, input: SendQuoteInput, principal: Principal, now: Date = new Date()): Promise<Quote> {
+    const tx = this.db.tx;
+    const current = await tx.quote.findFirst({ where: { id, deletedAt: null }, select: { id: true, status: true, leadId: true, cityId: true, companyId: true } });
+    if (!current) throw notFound();
+    if (current.status !== "DRAFT") throw problem(409, "Conflict", "quote_invalid_transition", "Only a draft quote can be sent.");
+    const validUntil = validUntilFrom(now, input.validDays);
+    const moved = await tx.quote.updateMany({ where: { id, status: "DRAFT" }, data: { status: "SENT", sentAt: now, validUntil } });
+    if (moved.count === 0) throw problem(409, "Conflict", "quote_invalid_transition", "Only a draft quote can be sent.");
+    await this.audit.record({ action: "UPDATE", entity: "quote", entityId: id, cityId: current.cityId, before: { status: "DRAFT" }, after: { status: "SENT", validUntil: validUntil.toISOString() } });
+    if (current.leadId) {
+      const bumped = await tx.lead.updateMany({ where: { id: current.leadId, status: { in: [...PRE_SALE_LEAD_STATUSES] } }, data: { status: "QUOTED" } });
+      await insertLeadEvent(tx, { companyId: current.companyId, cityId: current.cityId, leadId: current.leadId, kind: "STATUS", text: bumped.count ? "Quote sent to the customer. Lead moved to Quoted." : "Quote sent to the customer.", actorId: principal.userId, at: now });
+    }
+    return this.get(id);
+  }
+
+  // ───────────── customer (public link) ─────────────
+
+  /** Which company a public token belongs to. The one call allowed before a session exists. Null for anything that does not match. */
+  private async companyOfToken(token: string): Promise<string | null> {
+    const rows = await this.db.runPreSession((tx) => tx.$queryRaw<Array<{ id: string | null }>>`SELECT app_company_by_quote_token(${token}) AS id`);
+    return rows[0]?.id ?? null;
+  }
+
+  async getPublic(token: string, now: Date = new Date()): Promise<PublicQuote> {
+    const companyId = await this.companyOfToken(token);
+    if (!companyId) throw publicNotFound();
+    return this.db.runAsSystem(companyId, async (tx) => {
+      const row = await tx.quote.findFirst({ where: { publicToken: token, deletedAt: null }, include: { customer: { select: { name: true } }, company: { select: { name: true } } } });
+      if (!row || row.status === "DRAFT") throw publicNotFound();
+      return toPublicQuote(row, row.company.name, row.customer?.name ?? "", now);
+    });
+  }
+
+  /** The customer accepts. Idempotent: accepting again returns the same page. A price never changes after sending (database freeze). */
+  async accept(token: string, input: AcceptQuoteInput, now: Date = new Date()): Promise<PublicQuote> {
+    return this.answer(token, now, async (tx, q) => {
+      const moved = await tx.quote.updateMany({ where: { id: q.id, status: "SENT" }, data: { status: "ACCEPTED", acceptedAt: now, acceptedByName: input.name } });
+      if (moved.count === 0) return false;
+      await this.audit.record({ action: "UPDATE", entity: "quote", entityId: q.id, cityId: q.cityId, before: { status: "SENT" }, after: { status: "ACCEPTED", by: "customer" } });
+      if (q.leadId) {
+        await insertLeadEvent(tx, { companyId: q.companyId, cityId: q.cityId, leadId: q.leadId, kind: "STATUS", text: "The customer accepted the quote online. Ready to book.", at: now });
+      }
+      return true;
+    }, "ACCEPTED");
+  }
+
+  async decline(token: string, input: DeclineQuoteInput, now: Date = new Date()): Promise<PublicQuote> {
+    return this.answer(token, now, async (tx, q) => {
+      const moved = await tx.quote.updateMany({ where: { id: q.id, status: "SENT" }, data: { status: "DECLINED", declinedAt: now, declineReason: input.reason ? input.reason : null } });
+      if (moved.count === 0) return false;
+      await this.audit.record({ action: "UPDATE", entity: "quote", entityId: q.id, cityId: q.cityId, before: { status: "SENT" }, after: { status: "DECLINED", by: "customer" } });
+      if (q.leadId) {
+        await insertLeadEvent(tx, { companyId: q.companyId, cityId: q.cityId, leadId: q.leadId, kind: "STATUS", text: "The customer declined the quote.", at: now });
+      }
+      return true;
+    }, "DECLINED");
+  }
+
+  private async answer(
+    token: string,
+    now: Date,
+    apply: (tx: Tx, q: { id: string; cityId: string; companyId: string; leadId: string | null }) => Promise<boolean>,
+    wanted: "ACCEPTED" | "DECLINED",
+  ): Promise<PublicQuote> {
+    const companyId = await this.companyOfToken(token);
+    if (!companyId) throw publicNotFound();
+    const hit = await this.answersPerToken.hit(token);
+    if (!hit.allowed) throw tooManyRequests(hit.retryAfterSec);
+    return this.db.runAsSystem(companyId, async (tx) => {
+      const load = () => tx.quote.findFirst({ where: { publicToken: token, deletedAt: null }, include: { customer: { select: { name: true } }, company: { select: { name: true } } } });
+      let row = await load();
+      if (!row || row.status === "DRAFT") throw publicNotFound();
+      if (row.status !== wanted) {
+        if (row.status === "EXPIRED" || isPastValidity(row, now)) throw problem(409, "Conflict", "quote_expired", "This quote has expired. Ask the company for a new one.");
+        if (row.status !== "SENT") throw problem(409, "Conflict", "quote_already_answered", "This quote was already answered.");
+        const applied = await apply(tx, row);
+        if (!applied) {
+          row = await load();
+          if (row?.status !== wanted) throw problem(409, "Conflict", "quote_already_answered", "This quote was already answered.");
+        } else {
+          row = await load();
+        }
+      }
+      if (!row) throw publicNotFound();
+      return toPublicQuote(row, row.company.name, row.customer?.name ?? "", now);
+    });
+  }
+
+  // ───────────── sweep ─────────────
+
+  /**
+   * Marks every SENT quote of a company past its date as EXPIRED (database function app_quotes_expire_due) and audits each one.
+   * Idempotent: a repeated run finds nothing. Runs as SYSTEM for one company; called by the queue worker.
+   */
+  async expireDue(companyId: string, now: Date = new Date()): Promise<number> {
+    return this.db.runAsSystem(companyId, async (tx) => {
+      const due = await tx.quote.findMany({ where: { status: "SENT", validUntil: { lte: now }, deletedAt: null }, select: { id: true, cityId: true }, take: EXPIRY_BATCH, orderBy: { validUntil: "asc" } });
+      if (due.length === 0) return 0;
+      const rows = await tx.$queryRaw<Array<{ n: number }>>`SELECT app_quotes_expire_due() AS n`;
+      const expired = await tx.quote.findMany({ where: { id: { in: due.map((d) => d.id) }, status: "EXPIRED" }, select: { id: true, cityId: true } });
+      for (const q of expired) {
+        await this.audit.record({ action: "UPDATE", entity: "quote", entityId: q.id, cityId: q.cityId, before: { status: "SENT" }, after: { status: "EXPIRED", by: "system" } });
+      }
+      const n = Number(rows[0]?.n ?? 0);
+      if (n > 0) this.log.log(`expired ${n} quotes for company ${companyId}`);
+      return n;
+    });
+  }
+}

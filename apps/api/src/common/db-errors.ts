@@ -48,6 +48,15 @@ const TRIGGER_RULES: Array<{ pattern: RegExp; code: string; detail: string; stat
     code: "job_payment_missing",
     detail: "A job can only be marked paid after a successful payment is recorded.",
   },
+  { pattern: /\bjob [0-9a-f-]+ cannot move from/i, code: "job_invalid_transition", detail: "A job moves one step at a time and cannot go back." },
+  { pattern: /\bquote [0-9a-f-]+ cannot move from/i, code: "quote_invalid_transition", detail: "This quote cannot change like that any more." },
+  { pattern: /has expired and cannot be accepted/i, code: "quote_expired", detail: "This quote has expired." },
+  { pattern: /no longer a draft/i, code: "quote_frozen", detail: "A sent quote cannot be edited. Write a new quote." },
+  { pattern: /needs an ACCEPTED quote/i, code: "quote_not_accepted", detail: "Only an accepted quote can be booked." },
+  { pattern: /does not match the customer and city/i, code: "quote_mismatch", detail: "The booking does not match its quote.", status: 422 },
+  { pattern: /without its checklist/i, code: "job_checklist_missing", detail: "This service needs its checklist before the job can be finished." },
+  { pattern: /already has 40 photos/i, code: "photo_limit_reached", detail: "A job can hold at most 40 photos." },
+  { pattern: /photo [0-9a-f-]+ is already confirmed/i, code: "photo_already_confirmed", detail: "This photo is already confirmed." },
   {
     pattern: /attribution is immutable/i,
     code: "lead_attribution_immutable",
@@ -119,6 +128,10 @@ export function mapDatabaseError(err: unknown): MappedDbError | null {
         code: rule?.code ?? "state_conflict",
       };
     }
+    case "23P01":
+      // exclusion_violation: the double-booking guard. Never echo the message (it names the clash). The services that know the
+      // person and the slot answer with `schedule_conflict` plus the conflicts; this is the fallback for any other path.
+      return { status: 409, title: "Conflict", detail: "That person is already booked for part of this time. A manager can override with a reason.", code: "schedule_conflict" };
     case "23505":
       return { status: 409, title: "Conflict", detail: "A record with the same unique value already exists.", code: "unique_violation" };
     case "23503":
@@ -126,9 +139,15 @@ export function mapDatabaseError(err: unknown): MappedDbError | null {
     case "23502":
       return { status: 422, title: "Unprocessable Content", detail: "A required value is missing.", code: "not_null_violation" };
     case "42501":
+      if (/only a manager reopens/i.test(message)) {
+        return { status: 403, title: "Forbidden", detail: "Only a manager can reopen a finished job.", code: "job_reopen_forbidden" };
+      }
       // RLS WITH CHECK failure or a privilege the app role lacks (e.g. updating append-only audit_logs).
       return { status: 403, title: "Forbidden", detail: "You are not allowed to make this change.", code: "forbidden" };
     case "22023": {
+      if (/nothing to override/i.test(message)) {
+        return { status: 409, title: "Conflict", detail: "There is no conflict to override any more. Try the booking again.", code: "nothing_to_override" };
+      }
       const code = /unknown city or service/i.test(message)
         ? "unknown_city_or_service"
         : /pick two different customers/i.test(message)

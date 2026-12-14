@@ -17,7 +17,7 @@ export const PROBLEM_CONTENT_TYPE = "application/problem+json";
 export class ProblemException extends HttpException {
   /** `retryAfterSec` becomes the Retry-After header. */
   constructor(
-    readonly problem: ProblemDetails,
+    readonly problem: ProblemDetails & Record<string, unknown>,
     readonly retryAfterSec?: number,
   ) {
     super(problem, problem.status);
