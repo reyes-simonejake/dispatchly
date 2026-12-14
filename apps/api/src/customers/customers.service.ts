@@ -3,6 +3,7 @@ import {
   type AddCustomerNoteInput,
   type CreateCustomerInput,
   Customer,
+  type CustomerAddress,
   type CustomerDetail,
   type CustomerListQuery,
   CustomerNote,
@@ -160,6 +161,20 @@ export class CustomersService {
         : null,
       openLeadIds: openLeads.map((l) => l.id),
     });
+  }
+
+  /** The customer's saved addresses, newest first (same customer scope as `get`; address rows are also RLS-limited). */
+  async addresses(id: string, principal: Principal): Promise<CustomerAddress[]> {
+    const tx = this.db.tx;
+    const exists = await tx.customer.findFirst({ where: { id, deletedAt: null, mergedIntoId: null, AND: customerScopeWhere(principal) }, select: { id: true } });
+    if (!exists) throw notFound();
+    const rows = await tx.address.findMany({
+      where: { customerId: id, deletedAt: null },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: 50,
+      select: { id: true, cityId: true, label: true, line1: true, line2: true, postcode: true, contactName: true, accessNotes: true, latitude: true, longitude: true },
+    });
+    return rows;
   }
 
   /** Newest first: leads, lead events, notes, quotes, bookings, jobs and invoices of this customer. RLS decides what the caller may see of each. */
