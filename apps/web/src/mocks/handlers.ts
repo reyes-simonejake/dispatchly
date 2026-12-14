@@ -4,6 +4,8 @@ import { z } from "zod";
 import { AddCustomerForm, AddLeadForm, AddStaffForm, CompanySettingsInput } from "@/api/schemas";
 import type { AppNotification, DashboardRange, DashboardSummary, Job, Lead, LeadEvent, MockScenario } from "@/api/types";
 import { contractHandlers } from "./contract";
+import { phase3Handlers } from "./phase3";
+import { resetP3 } from "./phase3-data";
 import { getDb, resetDb, save } from "./db";
 import { type Ctx, guarded, inScope, MANAGERS, problem } from "./guard";
 import { recordManual } from "./routing";
@@ -181,6 +183,7 @@ function list<T>(scenario: MockScenario, rows: T[]) {
 
 export const handlers = [
   ...contractHandlers,
+  ...phase3Handlers,
 
   // Personas are public in the demo: the role switcher needs them before "login".
   http.get("/api/demo/personas", async () => {
@@ -190,6 +193,7 @@ export const handlers = [
 
   http.post("/api/demo/reset", async () => {
     resetDb();
+    resetP3();
     await delay(150);
     return new HttpResponse(null, { status: 204 });
   }),

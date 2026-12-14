@@ -1,5 +1,6 @@
 import { queryOptions } from "@tanstack/react-query";
-import { crm, referenceFromLeads } from "./crm";
+import { crm, referenceFromApi } from "./crm";
+import { p3 } from "./phase3";
 import { api, type Scope } from "./index";
 import type { DashboardRange } from "./types";
 
@@ -25,7 +26,7 @@ export const queries = {
   personas: () => queryOptions({ queryKey: ["demo", "personas"], queryFn: api.demo.personas, staleTime: Infinity }),
   // Cities, services and people change rarely.
   reference: (personaId: string) =>
-    queryOptions({ queryKey: [personaId, "reference"], queryFn: __USE_MOCKS__ ? api.reference : referenceFromLeads, staleTime: 5 * 60_000 }),
+    queryOptions({ queryKey: [personaId, "reference"], queryFn: __USE_MOCKS__ ? api.reference : referenceFromApi, staleTime: 5 * 60_000 }),
   dashboard: (s: QueryScope, range: DashboardRange = "30d") =>
     queryOptions({
       queryKey: [s.personaId, "dashboard", { ...scopeKey(s), range }],
@@ -66,8 +67,25 @@ export const queries = {
   jobs: (s: QueryScope, range?: { from: string; to: string }) =>
     queryOptions({
       queryKey: [s.personaId, "jobs", { ...scopeKey(s), range: range ?? "all" }],
-      queryFn: ({ signal }) => api.jobs.list(s.cityId, range, { signal }),
+      queryFn: ({ signal }) => p3.jobs.list(s.cityId, range, { signal }),
       refetchInterval: LIVE_MS,
     }),
+  /** One job as a manager sees it: checklist, photos, history, overrides. */
+  jobDetail: (personaId: string, jobId: string) => queryOptions({ queryKey: [personaId, "jobs", "detail", jobId], queryFn: ({ signal }) => p3.jobs.get(jobId, { signal }) }),
+  /** Accepted quotes that have no booking yet: what a manager can book. */
+  acceptedQuotes: (s: QueryScope) =>
+    queryOptions({ queryKey: [s.personaId, "quotes", "accepted", scopeKey(s)], queryFn: ({ signal }) => p3.quotes.list({ status: "ACCEPTED", cityId: s.cityId }, { signal }) }),
+  /** Who could take a slot, best first, each with a plain-language reason. */
+  crewSuggestions: (personaId: string, q: { cityId: string; serviceId: string; startsAt: string; endsAt: string }) =>
+    queryOptions({ queryKey: [personaId, "schedule", "suggestions", q], queryFn: ({ signal }) => p3.schedule.suggestions(q, { signal }), staleTime: 15_000 }),
+  /** The crew app. Prices, customers and other crews are not in these answers at all. */
+  crewToday: (personaId: string) => queryOptions({ queryKey: [personaId, "crew", "today"], queryFn: ({ signal }) => p3.crew.today({ signal }), refetchInterval: LIVE_MS }),
+  crewRange: (personaId: string, range: { from: string; to: string }) => queryOptions({ queryKey: [personaId, "crew", "range", range], queryFn: ({ signal }) => p3.crew.range(range, { signal }) }),
+  crewJob: (personaId: string, jobId: string) => queryOptions({ queryKey: [personaId, "crew", "job", jobId], queryFn: ({ signal }) => p3.crew.get(jobId, { signal }) }),
+  /** The customer's quote page. Public: no persona in the key. */
+  publicQuote: (token: string) => queryOptions({ queryKey: ["public", "quote", token], queryFn: ({ signal }) => p3.publicQuote.get(token, { signal }), retry: false, staleTime: 0 }),
+  /** A 5-minute photo link. Kept in memory only, dropped as soon as nothing shows the photo, and refetched before it can lapse. */
+  photoUrl: (personaId: string, jobId: string, photoId: string) =>
+    queryOptions({ queryKey: [personaId, "photo-url", photoId], queryFn: ({ signal }) => p3.photos.url(jobId, photoId, { signal }), staleTime: 4 * 60_000, gcTime: 0, retry: 1 }),
   settings: (personaId: string) => queryOptions({ queryKey: [personaId, "settings"], queryFn: api.settings.get }),
 };

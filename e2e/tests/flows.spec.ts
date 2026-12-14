@@ -97,65 +97,69 @@ test.describe("command palette", () => {
 test.describe("Today view for a cleaner", () => {
   test.use({ persona: "staff" });
 
-  test("starting a job persists across a reload", async ({ page }) => {
+  test("starting a job opens its page and persists across a reload", async ({ page }) => {
     await page.goto("/today");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("3 jobs to go");
-    const holds = page.getByRole("button", { name: "Hold to finish" });
-    await expect(holds).toHaveCount(1); // one job is already in progress
+    await expect(page.getByRole("link", { name: /Continue: checklist and photos/ })).toHaveCount(1); // one job is already in progress
     await page.getByRole("button", { name: "Start cleaning" }).first().click();
-    await expect(page.getByText("Job started")).toBeVisible(); // saved
-    await expect(holds).toHaveCount(2);
+    await expect(page).toHaveURL(/\/today\/[^/]+$/);
+    await expect(page.getByRole("button", { name: "I’m finished" })).toBeVisible();
 
-    await page.reload();
-    await expect(page.getByRole("button", { name: "Hold to finish" })).toHaveCount(2);
+    await page.goto("/today");
+    await expect(page.getByRole("link", { name: /Continue: checklist and photos/ })).toHaveCount(2);
     await expect(page.getByRole("button", { name: "Start cleaning" })).toHaveCount(1);
   });
 
-  test("holding the finish button with the mouse finishes the job", async ({ page }) => {
+  test("finish is blocked with a reason until every required step is ticked", async ({ page }) => {
     await page.goto("/today");
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("3 jobs to go");
-    // The label changes while holding, so match every state of the button rather than one name.
-    const hold = page.getByRole("button").filter({ hasText: /^(Hold to finish|Keep holding)/ });
-    await hold.hover();
-    await page.mouse.down();
-    await expect(hold).toContainText("Keep holding");
-    // Once the hold time has passed the job is finished and its button goes away.
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("2 jobs to go");
-    await page.mouse.up();
-    await expect(page.getByText("Job finished")).toBeVisible(); // saved: a reload before this would drop the request
-
-    await page.reload();
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("2 jobs to go");
+    await page.getByRole("link", { name: /Continue: checklist and photos/ }).click();
+    const finish = page.getByRole("button", { name: "I’m finished" });
+    const reason = page.getByTestId("finish-reason");
+    await expect(finish).toBeDisabled();
+    await expect(reason).toContainText(/Tick the \d+ required steps? left to finish/);
+    // Tick every step that says it is needed, one at a time; the reason updates after each.
+    const needed = page.getByRole("listitem").filter({ hasText: "Needed before you can finish" });
+    while ((await needed.count()) > 0) {
+      const before = await needed.count();
+      await needed.first().locator("label").click();
+      await expect(needed).toHaveCount(before - 1);
+    }
+    await expect(reason).toHaveCount(0);
+    await expect(finish).toBeEnabled();
   });
 
-  test("letting go early cancels: nothing is finished", async ({ page }) => {
+  test("finishing a job after the required steps keeps it finished after a reload", async ({ page }) => {
     await page.goto("/today");
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("3 jobs to go");
-    // The label changes while holding, so match every state of the button rather than one name.
-    const hold = page.getByRole("button").filter({ hasText: /^(Hold to finish|Keep holding)/ });
-    await hold.hover();
-    await page.mouse.down();
-    await expect(hold).toContainText("Keep holding");
-    await page.mouse.up(); // released well before the hold time has elapsed
-    await expect(page.getByRole("button", { name: "Hold to finish" })).toBeVisible();
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("3 jobs to go");
-  });
+    await page.getByRole("link", { name: /Continue: checklist and photos/ }).click();
+    await expect(page.getByTestId("finish-reason")).toBeVisible(); // the job has loaded and the gate is closed
+    const needed = page.getByRole("listitem").filter({ hasText: "Needed before you can finish" });
+    while ((await needed.count()) > 0) {
+      const before = await needed.count();
+      await needed.first().locator("label").click();
+      await expect(needed).toHaveCount(before - 1);
+    }
+    await page.getByRole("button", { name: "I’m finished" }).click();
+    await expect(page.getByText(/Job finished/).first()).toBeVisible();
+    await expect(page.getByRole("button", { name: "I’m finished" })).toHaveCount(0);
 
-  test("holding Space on the focused button finishes the job (keyboard)", async ({ page }) => {
     await page.goto("/today");
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("3 jobs to go");
-    await page.getByRole("button", { name: "Hold to finish" }).focus();
-    await page.keyboard.down("Space");
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("2 jobs to go");
-    await page.keyboard.up("Space");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("2 jobs to go");
   });
 
   test("at 11:30 one job is in progress, two are ahead and the finished one has no button", async ({ page }) => {
     await page.goto("/today");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("3 jobs to go");
-    await expect(page.getByRole("button", { name: "Hold to finish" })).toHaveCount(1);
+    await expect(page.getByRole("link", { name: /Continue: checklist and photos/ })).toHaveCount(1);
     await expect(page.getByRole("button", { name: "Start cleaning" })).toHaveCount(2);
+  });
+
+  test("the cleaner never sees a price on Today or on a job", async ({ page }) => {
+    await page.goto("/today");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("3 jobs to go");
+    await expect(page.getByRole("main")).not.toContainText(/₱|PHP|\bVAT\b|invoice/i);
+    await page.getByRole("link", { name: /Continue: checklist and photos/ }).click();
+    await expect(page.getByRole("button", { name: "I’m finished" })).toBeVisible();
+    await expect(page.getByRole("main")).not.toContainText(/₱|PHP|\bVAT\b|invoice/i);
   });
 });
 

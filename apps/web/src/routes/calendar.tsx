@@ -23,6 +23,18 @@ const weekLabel = new Intl.DateTimeFormat("en-PH", { day: "numeric", month: "sho
 /** Monday of the week `d` falls in. */
 const mondayOf = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7));
 
+/** Everyone who can take a job. The demo reads its staff list; the real API gives people (with their cities) in the reference data. */
+function useCrewPeople(cityId: string | null, enabled: boolean): CalendarPerson[] {
+  const scope = useScope();
+  const staff = useQuery({ ...queries.staff(scope), enabled: enabled && __USE_MOCKS__ });
+  const { persona } = useSession();
+  const ref = useQuery(queries.reference(persona.id));
+  if (__USE_MOCKS__) return (staff.data ?? []).filter((m) => m.active && m.kind !== "CITY_MANAGER").map(({ id, name, cityId: c }) => ({ id, name, cityId: c }));
+  return (ref.data?.people ?? [])
+    .filter((p) => (p.role === "STAFF" || p.role === "SUBCONTRACTOR") && (cityId === null || (p.cityIds ?? []).includes(cityId)))
+    .map((p) => ({ id: p.id, name: p.name, cityId: cityId ?? p.cityIds?.[0] ?? "" }));
+}
+
 const LEGEND: Job["status"][] = ["SCHEDULED", "IN_PROGRESS", "DONE", "CANCELLED"];
 
 /** Day/week switcher row: the same 36px controls as the list toolbars, with the legend on the right. */
@@ -114,8 +126,7 @@ function CalendarScreen() {
   const range = view === "week" ? { from: monday.toISOString(), to: new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 7).toISOString() } : dayRange(day);
   const query = useQuery(queries.jobs(scope, range));
   // Everyone who can take a job, so you can drop or book onto someone with a free day.
-  const staff = useQuery({ ...queries.staff(scope), enabled: canEdit });
-  const people: CalendarPerson[] = (staff.data ?? []).filter((m) => m.active && m.kind !== "CITY_MANAGER").map(({ id, name, cityId }) => ({ id, name, cityId }));
+  const people = useCrewPeople(scope.cityId, canEdit);
   const openDay = (d: Date) => write("day", Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() - new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime()) / 86_400_000));
 
   return (
