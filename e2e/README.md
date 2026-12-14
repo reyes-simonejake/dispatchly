@@ -1,6 +1,6 @@
 # e2e
 
-Owner: **qa**. Playwright tests that run the web app against its in-browser mock API (MSW). No database or API server is needed yet.
+Owner: **qa**. Playwright tests that run the web app against its in-browser mock API (MSW) (`tests/`, no database or API server needed), plus an opt-in project against the real API (`real/`, see below).
 
 ```bash
 pnpm install
@@ -26,3 +26,23 @@ tests/a11y.spec.ts     axe on Dashboard, Inquiries, Invoices and Today, light an
 ```
 
 A test that exposes a real bug is marked `test.fail` (it passes while the bug exists and turns red the day it is fixed) with the reason and a handoff in `handoffs/`. None open: D1 to D4 were fixed and their tests are normal tests. Run with a free port: `E2E_PORT=5391 VITE_USE_MOCKS=true pnpm e2e`.
+
+## Real-API project (opt-in)
+`pnpm e2e` never touches it. It starts the built NestJS API and the web app with the mock layer off (`VITE_USE_MOCKS=false`) and walks
+Phase 2: booking form with utm and gclid, routed inquiry in an already open inbox, reassign, first contact, customer record, merge,
+city and role isolation, sign-in errors, refresh, expiry, refresh reuse, sign out, the public-form limit and an unreachable API.
+
+```bash
+# once: a migrated and SEEDED Postgres, and a Redis (docker compose up -d --wait, or any throwaway ones)
+export DATABASE_URL=postgresql://...   # the API's login (dispatchly_api, or any login that can SET LOCAL ROLE dispatchly_app)
+export DIRECT_URL=$DATABASE_URL        # for the seed only
+export REDIS_URL=redis://127.0.0.1:6379
+pnpm --filter @dispatchly/db migrate:deploy && pnpm --filter @dispatchly/db seed
+pnpm --filter @dispatchly/shared build && pnpm --filter @dispatchly/api build
+pnpm --filter @dispatchly/e2e e2e:real
+```
+- Ports: API 3399, web 5398 (`REAL_API_PORT`, `REAL_WEB_PORT`). JWT secrets are generated per run (set `JWT_ACCESS_SECRET` and `JWT_REFRESH_SECRET` to pin them).
+- `REAL_API_DIR=/path/to/other/checkout/apps/api` tests another build (for example a PR branch) with this web app.
+- Visitors, phone numbers and campaigns are random per run, and each browser context gets its own `X-Forwarded-For` (the API runs with
+  `TRUST_PROXY=1`), so reruns on the same database do not hit the sign-in or public-form limits. Seed users share the documented demo password.
+- The specs run in order on one worker (the story is one flow). Expected-defect specs use `test.fail` and say which handoff they belong to.
