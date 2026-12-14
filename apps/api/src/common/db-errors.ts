@@ -132,6 +132,9 @@ export function mapDatabaseError(err: unknown): MappedDbError | null {
       // exclusion_violation: the double-booking guard. Never echo the message (it names the clash). The services that know the
       // person and the slot answer with `schedule_conflict` plus the conflicts; this is the fallback for any other path.
       return { status: 409, title: "Conflict", detail: "That person is already booked for part of this time. A manager can override with a reason.", code: "schedule_conflict" };
+    case "22021": // character_not_in_repertoire: a NUL in text (SEC-30 backstop; the validation pipe refuses most earlier)
+    case "22P05": // untranslatable_character
+      return { status: 400, title: "Bad Request", detail: "The request contains a character that is not allowed.", code: "validation_failed" };
     case "23505":
       return { status: 409, title: "Conflict", detail: "A record with the same unique value already exists.", code: "unique_violation" };
     case "23503":

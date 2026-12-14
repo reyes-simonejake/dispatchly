@@ -200,6 +200,14 @@ export const EnvSchema = z
         if (reason) ctx.addIssue({ code: "custom", message: reason });
       })
       .optional(),
+    /**
+     * SEC-37: production refuses the local photo store (photos on the container disk, unencrypted, not backed up, one instance only) unless
+     * this is "true", e.g. for a single-instance throwaway demo with fictional photos.
+     */
+    STORAGE_ALLOW_LOCAL_IN_PRODUCTION: z
+      .enum(["true", "false"])
+      .optional()
+      .transform((v) => v === "true"),
     /** Serve Swagger UI and the OpenAPI JSON at /docs. Defaults to on ONLY when NODE_ENV=development. */
     OPENAPI_ENABLED: z
       .enum(["true", "false"])
@@ -218,6 +226,12 @@ export const EnvSchema = z
     }
     if (env.NODE_ENV === "production" && !env.REDIS_URL.startsWith("rediss://")) {
       ctx.addIssue({ code: "custom", path: ["REDIS_URL"], message: "must use TLS (rediss://) in production" });
+    }
+    if (env.NODE_ENV === "production" && env.STORAGE_SIGNING_SECRET === undefined) {
+      ctx.addIssue({ code: "custom", path: ["STORAGE_SIGNING_SECRET"], message: "must be set in production (each instance would otherwise sign photo links with its own random key)" });
+    }
+    if (env.NODE_ENV === "production" && env.STORAGE_DRIVER === "local" && !env.STORAGE_ALLOW_LOCAL_IN_PRODUCTION) {
+      ctx.addIssue({ code: "custom", path: ["STORAGE_DRIVER"], message: "local photo storage is not for production; set STORAGE_ALLOW_LOCAL_IN_PRODUCTION=true only for a single-instance demo" });
     }
     if (env.NODE_ENV === "production" && env.TRUST_PROXY === undefined) {
       ctx.addIssue({ code: "custom", path: ["TRUST_PROXY"], message: "must be set in production: the number of proxies in front of the API (1 on one platform proxy, 0 only if there is none)" });

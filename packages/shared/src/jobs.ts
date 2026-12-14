@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { IsoDateTime, MAX_PAGE, Uuid } from "./common.js";
+import { IsoDateTime, MAX_PAGE, safeText, Uuid } from "./common.js";
 import { BookingStatus, JobStatus, PhotoKind, PhotoStatus } from "./enums.js";
 import { NonNegativeMoney } from "./money.js";
 import { MAX_JOB_MINUTES, ScheduleOverrideInput } from "./scheduling.js";
@@ -201,8 +201,13 @@ export const RescheduleJobInput = z
 export type RescheduleJobInput = z.infer<typeof RescheduleJobInput>;
 
 /** Owner: backend. `POST /jobs/:id/cancel`. */
-export const CancelJobInput = z.strictObject({ reason: z.string().trim().min(3, "Say why in at least 3 characters.").max(500) });
+export const CancelJobInput = z.strictObject({ reason: safeText().pipe(z.string().trim().min(3, "Say why in at least 3 characters.").max(500)) });
 export type CancelJobInput = z.infer<typeof CancelJobInput>;
+
+/** Owner: backend. `POST /jobs/:id/reopen` (managers). Reopening clears the finish time and on-site minutes (the pay basis), so it needs a
+ * reason for the audit trail, like cancel (SEC-35). */
+export const ReopenJobInput = z.strictObject({ reason: safeText().pipe(z.string().trim().min(3, "Say why in at least 3 characters.").max(500)) });
+export type ReopenJobInput = z.infer<typeof ReopenJobInput>;
 
 /** Owner: backend. `POST /jobs/:id/transition` (managers): one step forward. Reopen and cancel have their own routes. */
 export const JobTransitionInput = z.strictObject({ to: z.enum(["IN_PROGRESS", "DONE"]) });

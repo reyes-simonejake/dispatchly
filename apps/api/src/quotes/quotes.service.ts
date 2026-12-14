@@ -24,6 +24,9 @@ import { readLines } from "./quote-mapper.js";
 
 const problem = (status: number, title: string, code: string, detail: string) => new ProblemException({ type: "about:blank", title, status, detail, code });
 const notFound = () => problem(404, "Not Found", "not_found", "The quote does not exist or you cannot access it.");
+/** What a public quote token can look like (it is a random UUID today). Anything else is unknown without asking the database. */
+export const PUBLIC_TOKEN_SHAPE = /^[A-Za-z0-9_-]{20,100}$/;
+
 /** The ONE answer for a public token that does not work: unknown, draft, mistyped. It must not say which. */
 const publicNotFound = () => problem(404, "Not Found", "not_found", "This quote link is not valid.");
 
@@ -161,6 +164,7 @@ export class QuotesService {
 
   /** Which company a public token belongs to. The one call allowed before a session exists. Null for anything that does not match. */
   private async companyOfToken(token: string): Promise<string | null> {
+    if (!PUBLIC_TOKEN_SHAPE.test(token)) return null; // SEC-30: a NUL or any odd text is the same 404 as an unknown token, never a 500
     const rows = await this.db.runPreSession((tx) => tx.$queryRaw<Array<{ id: string | null }>>`SELECT app_company_by_quote_token(${token}) AS id`);
     return rows[0]?.id ?? null;
   }
@@ -233,21 +237,30 @@ export class QuotesService {
   // ───────────── sweep ─────────────
 
   /**
-   * Marks every SENT quote of a company past its date as EXPIRED (database function app_quotes_expire_due) and audits each one.
-   * Idempotent: a repeated run finds nothing. Runs as SYSTEM for one company; called by the queue worker.
+   * Marks every SENT quote of a company past its date as EXPIRED and audits EXACTLY the rows it changed (SEC-36): each batch is one
+   * `UPDATE ... RETURNING` (the same rule as app_quotes_expire_due), so a backlog after a worker outage is expired and audited in full,
+   * EXPIRY_BATCH at a time. Idempotent: a repeated run finds nothing. Runs as SYSTEM for one company (RLS still applies); called by the queue worker.
    */
   async expireDue(companyId: string, now: Date = new Date()): Promise<number> {
     return this.db.runAsSystem(companyId, async (tx) => {
-      const due = await tx.quote.findMany({ where: { status: "SENT", validUntil: { lte: now }, deletedAt: null }, select: { id: true, cityId: true }, take: EXPIRY_BATCH, orderBy: { validUntil: "asc" } });
-      if (due.length === 0) return 0;
-      const rows = await tx.$queryRaw<Array<{ n: number }>>`SELECT app_quotes_expire_due() AS n`;
-      const expired = await tx.quote.findMany({ where: { id: { in: due.map((d) => d.id) }, status: "EXPIRED" }, select: { id: true, cityId: true } });
-      for (const q of expired) {
-        await this.audit.record({ action: "UPDATE", entity: "quote", entityId: q.id, cityId: q.cityId, before: { status: "SENT" }, after: { status: "EXPIRED", by: "system" } });
+      let total = 0;
+      for (;;) {
+        const changed = await tx.$queryRaw<Array<{ id: string; cityId: string }>>`
+          UPDATE "quotes" SET "status" = 'EXPIRED', "updatedAt" = now()
+           WHERE "id" IN (
+             SELECT "id" FROM "quotes"
+              WHERE "companyId" = app_company_id() AND "status" = 'SENT' AND "deletedAt" IS NULL
+                AND "validUntil" IS NOT NULL AND "validUntil" <= ${now}
+              ORDER BY "validUntil" LIMIT ${EXPIRY_BATCH} FOR UPDATE SKIP LOCKED)
+          RETURNING "id", "cityId"`;
+        for (const q of changed) {
+          await this.audit.record({ action: "UPDATE", entity: "quote", entityId: q.id, cityId: q.cityId, before: { status: "SENT" }, after: { status: "EXPIRED", by: "system" } });
+        }
+        total += changed.length;
+        if (changed.length < EXPIRY_BATCH) break;
       }
-      const n = Number(rows[0]?.n ?? 0);
-      if (n > 0) this.log.log(`expired ${n} quotes for company ${companyId}`);
-      return n;
+      if (total > 0) this.log.log(`expired ${total} quotes for company ${companyId}`);
+      return total;
     });
   }
 }

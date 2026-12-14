@@ -9,6 +9,8 @@ import { verifyLocalToken } from "./photo-rules.js";
 import { STORAGE_PORT, STORAGE_SIGNING_SECRET, type StoragePort } from "./storage.port.js";
 
 const gone = () => new ProblemException({ type: "about:blank", title: "Not Found", status: 404, detail: "This link is not valid or has expired.", code: "not_found" });
+const alreadyUploaded = () =>
+  new ProblemException({ type: "about:blank", title: "Conflict", status: 409, detail: "A file was already uploaded for this photo; it cannot be replaced.", code: "photo_already_uploaded" });
 const CONTENT_TYPE_BY_EXT: Record<string, string> = { jpg: "image/jpeg", png: "image/png", webp: "image/webp", heic: "image/heic" };
 
 /**
@@ -42,7 +44,9 @@ export class LocalStorageController {
     if (!Number.isFinite(declared) || declared < 1 || declared > claims.max) {
       throw new ProblemException({ type: "about:blank", title: "Content Too Large", status: 413, detail: "The file is empty or larger than announced.", code: "photo_too_large" });
     }
+    if (await store.stat(claims.key)) throw alreadyUploaded(); // cheap early refusal; writeStream enforces it atomically
     const written = await store.writeStream(claims.key, req, claims.max);
+    if (written === "exists") throw alreadyUploaded();
     if (written === "too_large") throw new ProblemException({ type: "about:blank", title: "Content Too Large", status: 413, detail: "The file is larger than announced.", code: "photo_too_large" });
     res.status(204).end();
   }
