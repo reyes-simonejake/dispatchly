@@ -16,7 +16,6 @@ let leadId = "";
 let customerId = "";
 let owner = "";
 let previousOwner = "";
-let ownerToken = "";
 
 const drawer = (page: Page) => page.getByRole("dialog").last();
 
@@ -131,6 +130,8 @@ test("another city's manager can open neither the inquiry nor the customer, on s
   await expect(drawer(page).getByText("You can’t open this inquiry")).toBeVisible();
   await expect(page.getByText(lead.name)).toHaveCount(0);
   await drawer(page).getByRole("button", { name: "Back to the list" }).click();
+  // Let the drawer finish closing: a sliding sheet still covers the nav and makes the next click flaky.
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.getByRole("link", { name: /Customers/ }).first().click();
   await expect(page.getByRole("heading", { level: 1, name: "Customers" })).toBeVisible();
   await page.getByRole("searchbox").fill(lead.name);
@@ -167,8 +168,9 @@ test("the new owner (a cleaner) sees the inquiry without the manager's reason or
   const context = await newContext(browser);
   const page = await context.newPage();
   const tokens = await signIn(page, STAFF_A[owner]!, `/leads?open=${leadId}`);
-  ownerToken = tokens.accessToken;
   await expect(drawer(page).getByText(lead.name).first()).toBeVisible();
+  // F2: what the cleaner is told about the routing is about them. Wait for it before checking what is absent.
+  await expect(drawer(page).getByText("Assigned to you by a manager")).toBeVisible();
   await expect(page.getByText(REASON)).toHaveCount(0);
   await expect(drawer(page).getByRole("button", { name: "Choose someone else" })).toHaveCount(0);
   const reassign = await page.request.post(`${API_URL}/leads/${leadId}/reassign`, {
@@ -181,14 +183,17 @@ test("the new owner (a cleaner) sees the inquiry without the manager's reason or
   await context.close();
 });
 
-test("what the new owner is told about the routing is about them, not the first owner", async ({ request }) => {
-  // BUG (frontend/backend): the manager's reassignment is hidden from cleaners (correct), so the newest routing entry
-  // a cleaner can see is the FIRST assignment, shown under their own name: "Looked after by <owner>: Assigned to
-  // <previous owner>...". Either hide the explanation or say "Handed to you". handoffs/2026-12-12-qa-to-frontend-real-api.md
-  test.fail(true, "a cleaner sees the previous owner's routing text under their own name");
-  const detail = await request.get(`${API_URL}/leads/${leadId}`, { headers: bearer(ownerToken) });
-  const { routing } = (await detail.json()) as { routing: Array<{ explanation: string }> };
-  expect(routing.map((r) => r.explanation).join(" ")).not.toContain(previousOwner.split(" ")[0]!);
+test("the cleaner's list of what happened does not repeat the first owner's routing text", async ({ browser }) => {
+  // BUG (frontend/backend, low): F2 fixed the routing panel, but "What happened" still lists the first assignment
+  // event ("Assigned to <previous owner> in 0s ... Skipped: <someone> (at capacity)"), and the API sends it to the
+  // new owner in `events`. handoffs/2026-12-14-qa-to-frontend-backend-real-api-followup.md
+  test.fail(true, "cleaner's 'What happened' still shows the previous owner's assignment text");
+  const context = await newContext(browser);
+  const page = await context.newPage();
+  await signIn(page, STAFF_A[owner]!, `/leads?open=${leadId}`);
+  await expect(drawer(page).getByText("Assigned to you by a manager")).toBeVisible();
+  await expect(drawer(page).getByText(new RegExp(`\\b${previousOwner.split(" ")[0]}\\b`))).toHaveCount(0);
+  await context.close();
 });
 
 test("a cleaner who no longer owns it cannot open it", async ({ browser }) => {

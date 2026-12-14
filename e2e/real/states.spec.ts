@@ -2,8 +2,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import { API_URL, newContext, onAddress, signIn, USERS, visitor } from "../fixtures/real";
 
-const HANDOFF = "handoffs/2026-12-12-qa-to-frontend-real-api.md";
-
 async function fillBooking(page: Page, name: string, phone: string) {
   await page.getByRole("combobox", { name: "Type of cleaning" }).click();
   await page.getByRole("option", { name: "Deep Clean" }).click();
@@ -36,14 +34,16 @@ test.describe("the public form limit", () => {
     expect(statuses).toEqual([201, 201, 201, 201, 201, 429]);
     await expect(page.getByRole("alert").filter({ hasText: "What you typed is still here." })).toBeVisible();
     await expect(page.getByLabel("Your name")).toHaveValue(`${person.name} 6`);
+    // The wait is the one the API sent (an hour at most), not "about a minute".
+    await expect(page.getByRole("alert").filter({ hasText: /try again in (about )?\d+ (minutes?|hours?)/i })).toBeVisible();
+    await expect(page.getByRole("alert").filter({ hasText: "about a minute" })).toHaveCount(0);
     await context.close();
   });
 
   test("the hourly refusal says how long to wait", () => {
-    // BUG (backend): the database limit answers 429 without Retry-After (and CORS does not expose that header),
-    // so the form tells the visitor to wait "about a minute" when it is up to an hour.
-    test.fail(true, "429 from the per-device limit has no Retry-After");
-    expect(retryAfter).toBeTruthy();
+    // B3 (fixed by PR #48): the per-device hourly 429 carries the seconds left; the form says it in plain words.
+    expect(Number(retryAfter)).toBeGreaterThan(0);
+    expect(Number(retryAfter)).toBeLessThanOrEqual(3600);
   });
 });
 
@@ -55,16 +55,35 @@ test("when the API cannot be reached, the screen says so and offers a retry that
   await page.getByRole("link", { name: /Customers/ }).first().click();
   await expect(page.getByText("We couldn’t load your customers")).toBeVisible({ timeout: 30_000 });
   await page.unroute(`${API_URL}/**`);
-  await page.getByRole("button", { name: "Try again" }).click();
+  // The live pill offers a retry too, so the one in the page body is the one meant here.
+  await page.getByRole("main").getByRole("button", { name: "Try again" }).click();
   await expect(page.getByRole("main").getByRole("row").nth(2)).toBeVisible();
 });
 
-test("a partner team's home screen is one they may open", async ({ page, context }) => {
+test("when the API goes away the live pill says Offline and Try again brings it back", async ({ page, context }) => {
   await onAddress(context);
-  // BUG (frontend): real mode sends every role to /leads, which refuses a partner team; "Go to your home screen"
-  // links back to the same refusal.
-  test.fail(true, `partner team lands on a permission-denied loop, ${HANDOFF}`);
-  await signIn(page, USERS.subcontractor, "/");
+  await signIn(page, USERS.managerErrors);
   await expect(page.getByRole("heading", { level: 1, name: "Inquiries" })).toBeVisible();
-  await expect(page.getByText("You can’t open the Inquiries page")).toHaveCount(0, { timeout: 2_000 });
+  const pill = page.getByRole("status").filter({ hasText: "Offline" });
+  await expect(page.getByText("Live", { exact: true })).toBeVisible();
+  await page.route(`${API_URL}/**`, (route) => route.abort("connectionrefused"));
+  // F3 (fixed by PR #49): the inbox polls every 10 s; the next poll fails and the pill must not keep saying "Live".
+  await expect(pill).toBeVisible({ timeout: 40_000 });
+  await expect(pill.getByRole("button", { name: "Try again" })).toBeVisible();
+  await expect(page.getByText("Live", { exact: true })).toHaveCount(0);
+  await page.unroute(`${API_URL}/**`);
+  await pill.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByText("Offline", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("Live", { exact: true })).toBeVisible();
+});
+
+test("a partner team lands on a page it may open, with a way out", async ({ page, context }) => {
+  await onAddress(context);
+  // F1 (fixed by PR #49): a role with no screens yet lands on /welcome, which never links to itself.
+  await signIn(page, USERS.subcontractor, "/");
+  await expect(page).toHaveURL(/\/welcome$/);
+  await expect(page.getByText("There’s nothing here for your role yet")).toBeVisible();
+  await expect(page.getByText(/You can’t open the .* page/)).toHaveCount(0);
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
 });
