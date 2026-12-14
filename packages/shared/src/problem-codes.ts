@@ -23,6 +23,12 @@ export const Phase3ProblemCode = z.enum([
   "booking_exists",
   /** 422. The booking has no service (the quote has no lead): send `serviceId`. */
   "service_required",
+  /** 422. A price-list line belongs to a different service than the quote's `serviceId`. */
+  "price_item_other_service",
+  /** 422. `serviceId` was sent but the quote has no price-list line to carry it (a service is stored through its price items). */
+  "quote_service_needs_price_item",
+  /** 422. The person to move the job to is already on it, or the person to move it from is not. */
+  "reassign_invalid",
   /** 422. A person cannot take this job (not active, wrong city or service, not crew). */
   "crew_not_eligible",
   /** 409. The move is not allowed from the job's current state (one step at a time). */

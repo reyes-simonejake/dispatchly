@@ -19,7 +19,8 @@ import { DbContextService, type Tx } from "../db/db-context.service.js";
 import { insertLeadEvent } from "../routing/lead-writes.js";
 import { RateLimitService, type SharedLimiter } from "../ratelimit/rate-limit.service.js";
 import { toPublicQuote, toQuote } from "./quote-mapper.js";
-import { isPastValidity, quoteNeedsManager, resolveQuoteLines, type PriceItemRow, validUntilFrom } from "./quote-policy.js";
+import { isPastValidity, quoteNeedsManager, resolveQuoteLines, type PriceItemRow, serviceIdOfLines, validUntilFrom } from "./quote-policy.js";
+import { readLines } from "./quote-mapper.js";
 
 const problem = (status: number, title: string, code: string, detail: string) => new ProblemException({ type: "about:blank", title, status, detail, code });
 const notFound = () => problem(404, "Not Found", "not_found", "The quote does not exist or you cannot access it.");
@@ -59,13 +60,30 @@ export class QuotesService {
       tx.quote.findMany({ where, orderBy: [{ createdAt: "desc" }, { id: "desc" }], skip: (query.page - 1) * query.pageSize, take: query.pageSize, include: { customer: { select: { name: true } } } }),
       tx.quote.count({ where }),
     ]);
-    return { items: rows.map((r) => toQuote(r, r.customer?.name ?? "Customer")), total };
+    const services = await this.servicesOf(tx, rows);
+    return { items: rows.map((r) => toQuote(r, r.customer?.name ?? "Customer", services.get(r.id) ?? null)), total };
+  }
+
+  /** The service of each quote, from the price items on its lines (one query for the whole page). */
+  private async servicesOf(tx: Tx, rows: Array<{ id: string; lines: unknown }>): Promise<Map<string, { id: string; name: string }>> {
+    const lineSets = rows.map((r) => ({ id: r.id, lines: readLines(r.lines) }));
+    const priceItemIds = [...new Set(lineSets.flatMap((q) => q.lines.flatMap((l) => (l.priceItemId ? [l.priceItemId] : []))))];
+    if (priceItemIds.length === 0) return new Map();
+    const items = await tx.priceItem.findMany({ where: { id: { in: priceItemIds } }, select: { id: true, serviceId: true, kind: true, service: { select: { name: true } } } });
+    const byId = new Map(items.map((i) => [i.id, i]));
+    const out = new Map<string, { id: string; name: string }>();
+    for (const q of lineSets) {
+      const serviceId = serviceIdOfLines(q.lines, byId);
+      const name = items.find((i) => i.serviceId === serviceId)?.service.name;
+      if (serviceId && name) out.set(q.id, { id: serviceId, name });
+    }
+    return out;
   }
 
   async get(id: string): Promise<Quote> {
     const row = await this.db.tx.quote.findFirst({ where: { id, deletedAt: null }, include: { customer: { select: { name: true } } } });
     if (!row) throw notFound();
-    return toQuote(row, row.customer?.name ?? "Customer");
+    return toQuote(row, row.customer?.name ?? "Customer", (await this.servicesOf(this.db.tx, [row])).get(row.id) ?? null);
   }
 
   async create(input: CreateQuoteInput, principal: Principal): Promise<Quote> {
@@ -87,10 +105,14 @@ export class QuotesService {
     }
 
     const ids = [...new Set(input.lines.flatMap((l) => ("priceItemId" in l ? [l.priceItemId] : [])))];
-    const items = ids.length ? await tx.priceItem.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, sizeLabel: true, unitPriceMinor: true, active: true, cityId: true } }) : [];
+    const items = ids.length ? await tx.priceItem.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, sizeLabel: true, unitPriceMinor: true, active: true, cityId: true, serviceId: true, kind: true } }) : [];
     const resolved = resolveQuoteLines(input.lines, new Map<string, PriceItemRow>(items.map((i) => [i.id, i])), input.cityId);
     if (!resolved.ok) {
       throw problem(422, "Unprocessable Content", resolved.reason, resolved.reason === "unknown_price_item" ? "A price-list item is missing or no longer sold." : "A price-list item belongs to another city.");
+    }
+    if (input.serviceId) {
+      if (items.length === 0) throw problem(422, "Unprocessable Content", "quote_service_needs_price_item", "Add at least one price-list line to say which service the quote is for.");
+      if (items.some((i) => i.serviceId !== input.serviceId)) throw problem(422, "Unprocessable Content", "price_item_other_service", "A price-list line belongs to a different service than the one chosen.");
     }
     let money;
     try {
@@ -115,7 +137,7 @@ export class QuotesService {
       },
     });
     await this.audit.record({ action: "CREATE", entity: "quote", entityId: row.id, cityId: row.cityId, after: { status: "DRAFT", totalMinor: row.totalMinor, lines: resolved.lines.length } });
-    return toQuote(row, customer.name);
+    return toQuote(row, customer.name, (await this.servicesOf(tx, [row])).get(row.id) ?? null);
   }
 
   /** DRAFT to SENT: stamps the dates, moves an early-stage lead to QUOTED and returns the quote with the customer link token. */

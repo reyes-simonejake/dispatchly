@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { IsoDateTime, MAX_PAGE, Uuid } from "./common.js";
-import { QuoteStatus } from "./enums.js";
+import { PriceItemKind, QuoteStatus } from "./enums.js";
 import { bpsOfMinor, computeTotals, CurrencyCode, NonNegativeMoney, VAT_RATE_BPS } from "./money.js";
 import { QuoteLine } from "./entities.js";
 
@@ -29,6 +29,12 @@ export const CreateQuoteInput = z.strictObject({
   cityId: Uuid,
   customerId: Uuid,
   leadId: Uuid.optional(),
+  /**
+   * Optional. The service this quote is for. Every price-list line must belong to it (422 `price_item_other_service`), and at least one
+   * price-list line must exist to carry it (422 `quote_service_needs_price_item`). Without it the service is derived from the first
+   * price-list line. The quote answers with `service` either way.
+   */
+  serviceId: Uuid.optional(),
   lines: z.array(QuoteLineInput).min(1, "Add at least one line.").max(QUOTE_MAX_LINES),
   /** Whole-quote discount in minor units (managers only). */
   discountMinor: NonNegativeMoney.default(0),
@@ -64,6 +70,8 @@ export const Quote = z.object({
   customerId: Uuid,
   customerName: z.string(),
   leadId: Uuid.nullable(),
+  /** Additive. The service of the quote, from its price-list lines; null for an all-custom quote. Use its id as the booking `serviceId`. */
+  service: z.object({ id: Uuid, name: z.string() }).nullable(),
   currency: CurrencyCode,
   lines: z.array(QuoteLine).max(QUOTE_MAX_LINES),
   subtotalMinor: NonNegativeMoney,
@@ -157,3 +165,21 @@ export function computeQuoteMoney(input: {
   const depositMinor = bpsOfMinor(t.totalMinor, depositBps);
   return { ...t, depositMinor, balanceMinor: t.totalMinor - depositMinor };
 }
+
+/** Owner: backend. `GET /price-items`. Active items only; `cityId` limits to items sold in that city (items for every city always show). */
+export const PriceListQuery = z.object({ cityId: Uuid.optional(), serviceId: Uuid.optional() });
+export type PriceListQuery = z.infer<typeof PriceListQuery>;
+
+/** Owner: backend. One price-list entry (VAT-exclusive price in minor units). `cityId` null = sold in every city. */
+export const PriceListItem = z.object({
+  id: Uuid,
+  serviceId: Uuid,
+  serviceName: z.string(),
+  cityId: Uuid.nullable(),
+  kind: PriceItemKind,
+  name: z.string(),
+  sizeLabel: z.string().nullable(),
+  unitPriceMinor: NonNegativeMoney,
+  currency: CurrencyCode,
+});
+export type PriceListItem = z.infer<typeof PriceListItem>;
