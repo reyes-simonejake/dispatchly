@@ -8,7 +8,7 @@ import { configureApp } from "../../src/setup-app.js";
 import { createFakePrisma } from "./fake-prisma.js";
 
 const STRONG = "boot-test-secret-q7Lw0pZ3rT9vB2nX5cK8";
-const KEYS = ["NODE_ENV", "DATABASE_URL", "JWT_ACCESS_SECRET", "OPENAPI_ENABLED", "TRUST_PROXY", "REDIS_URL"] as const;
+const KEYS = ["NODE_ENV", "DATABASE_URL", "JWT_ACCESS_SECRET", "OPENAPI_ENABLED", "TRUST_PROXY", "REDIS_URL", "STORAGE_SIGNING_SECRET", "STORAGE_ALLOW_LOCAL_IN_PRODUCTION"] as const;
 
 /** SEC-06: the whole application (not only loadConfig) refuses to start with an unsafe environment. */
 describe("application boot (SEC-06)", () => {
@@ -55,6 +55,8 @@ describe("application boot (SEC-06)", () => {
     process.env.NODE_ENV = "production";
     process.env.JWT_ACCESS_SECRET = STRONG;
     process.env.TRUST_PROXY = "1";
+    process.env.STORAGE_SIGNING_SECRET = "boot-test-storage-m4Hs8dQ1vY6kE0wJ3uR7";
+    process.env.STORAGE_ALLOW_LOCAL_IN_PRODUCTION = "true";
     const app = (await boot()).createNestApplication({ logger: false });
     configureApp(app, app.get<AppConfig>(APP_CONFIG));
     await app.init();

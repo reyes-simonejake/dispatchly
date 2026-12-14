@@ -7,8 +7,9 @@ import { problemResponse, zodToOpenApi } from "../common/openapi.js";
 import { RateLimit } from "../common/rate-limit.guard.js";
 import { QuotesService } from "./quotes.service.js";
 
-/** Lenient on purpose: a malformed token must look exactly like an unknown one (404), not a validation error. */
-const Token = z.string().min(1).max(100);
+/** Lenient on purpose: a malformed token (empty, too long, NUL, odd characters) must look exactly like an unknown one (404), never a 400 or
+ * a 500. The service checks its shape (PUBLIC_TOKEN_SHAPE) before it asks the database (SEC-30). */
+const Token = z.string();
 
 /**
  * The customer's quote page. No login: the unguessable token in the link IS the credential (a random UUID, 122 bits, unique, never listed).

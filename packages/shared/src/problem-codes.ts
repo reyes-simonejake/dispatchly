@@ -39,6 +39,8 @@ export const Phase3ProblemCode = z.enum([
   "photo_type_not_allowed",
   /** 422. File is empty or larger than 10 MiB. */
   "photo_too_large",
+  /** 409. The upload ticket was already used; a stored photo file can never be replaced. */
+  "photo_already_uploaded",
   /** 409. A job holds at most 40 photos. */
   "photo_limit_reached",
   /** 409. No file was found for this photo, or it is not the declared type or size. */
