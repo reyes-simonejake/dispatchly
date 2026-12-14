@@ -37,3 +37,10 @@ Handoffs: `handoffs/2026-12-14-qa-to-backend-db-real-api-followup.md`, `handoffs
 - The device hourly wait after an API restart (600 s fallback, backend report) is not covered.
 - A lead breaching its SLA through the form, and mobile viewports on the real screens, remain uncovered.
 - The `redis.spec.ts` tests need a `redis-server` binary; CI with a Redis service container cannot stop it, so there they skip unless devops provides the binary path.
+
+## Devops CI findings (PR #54, `e2e-real` job on Postgres 16 + Redis 7)
+1. "Try again" strict-mode violation: the live pill now has its own "Try again" while the page shows an error, so two buttons is by design. Locator scoped to the page body (already in this PR).
+2. Timeout at the old `states.spec.ts:62`: that was the partner-team test on the F1 redirect loop; it passes now.
+3. `test.fail` that began to pass: the F2 marker, removed.
+4. Flaky "not visible" in the other-city test: the click after closing the drawer raced the sliding sheet; it now waits for the dialog to be gone.
+Real-API project after these: 31 passed, three consecutive local runs. I could not run it on Postgres 16 here; the CI job only runs once #54 is merged.

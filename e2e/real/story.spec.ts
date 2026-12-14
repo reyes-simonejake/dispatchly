@@ -130,6 +130,8 @@ test("another city's manager can open neither the inquiry nor the customer, on s
   await expect(drawer(page).getByText("You can’t open this inquiry")).toBeVisible();
   await expect(page.getByText(lead.name)).toHaveCount(0);
   await drawer(page).getByRole("button", { name: "Back to the list" }).click();
+  // Let the drawer finish closing: a sliding sheet still covers the nav and makes the next click flaky.
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.getByRole("link", { name: /Customers/ }).first().click();
   await expect(page.getByRole("heading", { level: 1, name: "Customers" })).toBeVisible();
   await page.getByRole("searchbox").fill(lead.name);
