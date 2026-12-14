@@ -14,7 +14,7 @@ const EMPTY_SCREENS: { name: string; path: string; persona: PersonaKey; title: R
   { name: "Customers", path: "/customers", persona: "admin", title: /No customers yet/, action: /Add a customer/ },
   { name: "Jobs", path: "/jobs", persona: "admin", title: /No jobs yet/, action: /Book a job/ },
   { name: "Invoices", path: "/invoices", persona: "admin", title: /No invoices yet/, action: /Create an invoice/ },
-  { name: "Today", path: "/today", persona: "staff", title: /No jobs today/, action: /See all my jobs/ },
+  { name: "Today", path: "/today", persona: "staff", title: /No jobs today/, action: /See my next jobs/ },
 ];
 
 test.describe("?data=empty", () => {
