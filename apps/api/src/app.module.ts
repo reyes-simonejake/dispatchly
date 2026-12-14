@@ -18,6 +18,11 @@ import { LeadsModule } from "./leads/leads.module.js";
 import { ReferenceModule } from "./reference/reference.module.js";
 import { QueueModule } from "./queue/queue.module.js";
 import { RoutingModule } from "./routing/routing.module.js";
+import { BookingsModule } from "./bookings/bookings.module.js";
+import { JobsModule } from "./jobs/jobs.module.js";
+import { PhotosModule } from "./photos/photos.module.js";
+import { QuotesModule } from "./quotes/quotes.module.js";
+import { SchedulingModule } from "./scheduling/scheduling.module.js";
 
 /**
  * Request pipeline (in order): IpRateLimitGuard (per address) → JwtAuthGuard (who) → AccessGuard (role + city) → UserRateLimitGuard → TenantTransactionInterceptor
@@ -25,7 +30,7 @@ import { RoutingModule } from "./routing/routing.module.js";
  * Guards are global and deny by default; routes opt out with @Public().
  */
 @Module({
-  imports: [ConfigModule, RateLimitModule, DbModule, AuthModule, HealthModule, RoutingModule, QueueModule, IntakeModule, LeadsModule, CustomersModule, ReferenceModule],
+  imports: [ConfigModule, RateLimitModule, DbModule, AuthModule, HealthModule, RoutingModule, QueueModule, IntakeModule, LeadsModule, CustomersModule, ReferenceModule, SchedulingModule, QuotesModule, BookingsModule, JobsModule, PhotosModule],
   providers: [
     { provide: APP_GUARD, useClass: IpRateLimitGuard },
     { provide: APP_GUARD, useClass: JwtAuthGuard },

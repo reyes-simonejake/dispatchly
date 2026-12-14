@@ -20,3 +20,13 @@ it("documents every Phase 2 route in OpenAPI", async () => {
   }
   expect(res.body.paths["/leads"].post).toBeDefined(); // public intake shares the path
 });
+
+it("documents the Phase 3 routes and keeps the local photo store out of the contract", async () => {
+  const res = await request(app.getHttpServer()).get("/docs/openapi.json").expect(200);
+  const paths = Object.keys(res.body.paths);
+  for (const p of ["/quotes", "/quotes/{id}", "/quotes/{id}/send", "/public/quotes/{token}", "/public/quotes/{token}/accept", "/public/quotes/{token}/decline", "/bookings", "/jobs", "/jobs/{id}", "/jobs/{id}/assignments", "/jobs/{id}/reschedule", "/jobs/{id}/transition", "/jobs/{id}/cancel", "/jobs/{id}/reopen", "/crew/jobs/today", "/crew/jobs/{id}/start", "/crew/jobs/{id}/finish", "/schedule/check", "/schedule/crew-suggestions", "/jobs/{jobId}/photos", "/jobs/{jobId}/photos/{photoId}/confirm", "/jobs/{jobId}/photos/{photoId}/url"]) {
+    expect(paths, p).toContain(p);
+  }
+  expect(paths.some((p) => p.startsWith("/storage/local"))).toBe(false);
+  expect(JSON.stringify(res.body)).toContain("schedule_conflict");
+});
