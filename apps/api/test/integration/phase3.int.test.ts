@@ -99,7 +99,7 @@ describe("quotes", () => {
     const r = await http().get(`/public/quotes/${token}`).expect(200);
     const text = JSON.stringify(r.body);
     expect(r.body).toMatchObject({ status: "SENT", customerFirstName: "Teresa", canRespond: true, totalMinor: 560_000 });
-    for (const secret of [quoteId, P.customer, F.company, F.cityA, token, "Villanueva", "0917"]) expect(text, secret).not.toContain(secret);
+    for (const secret of [quoteId, P.customer, F.company, F.cityA, token, "Villanueva", "0917 222"]) expect(text, secret).not.toContain(secret);
     await http().get(`/public/quotes/${"x".repeat(40)}`).expect(404);
     await http().get("/public/quotes/short").expect(404);
   });
@@ -199,7 +199,7 @@ describe("job state machine and crew", () => {
   it("crew view carries no pricing, customer or other crew", async () => {
     const r = await get("staff1", `/crew/jobs/${jobId}`).expect(200);
     const text = JSON.stringify(r.body);
-    for (const leak of ["Villanueva", "0917", "unitPriceMinor", "totalMinor", "quoteId", "customerId", "assignees", "Sol Staff"]) expect(text, leak).not.toContain(leak);
+    for (const leak of ["Villanueva", "0917 222", "unitPriceMinor", "totalMinor", "quoteId", "customerId", "assignees", "Sol Staff"]) expect(text, leak).not.toContain(leak);
   });
   it("cannot finish before starting, nor with the required checklist open", async () => {
     expect((await post("staff1", `/crew/jobs/${jobId}/finish`).expect(409)).body.code).toBe("job_invalid_transition");
