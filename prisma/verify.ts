@@ -2204,6 +2204,103 @@ async function main() {
     });
   });
 
+  console.log("\nPhase 3 security fixes: photo expiry (SEC-33) and the booking lock (SEC-34)");
+  const advisoryLocks = async (tx: Tx) => Number((await q<{ n: bigint }>(tx, `SELECT count(*) n FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()`))[0]!.n);
+  /** n abandoned uploads: PENDING rows created 2 hours ago (older than job_photo_pending_ttl()), inserted as the owner. */
+  const stalePending = (jobId: string, n: number, uploader: string) =>
+    `INSERT INTO job_photos (id, "companyId", "cityId", "jobId", "uploadedById", kind, status, "storageKey", "mimeType", "sizeBytes", "createdAt")
+     SELECT s.u, j."companyId", j."cityId", j.id, '${uploader}', 'BEFORE', 'PENDING', 'jobs/' || j."companyId" || '/' || j.id || '/' || s.u || '.jpg', 'image/jpeg', 1000, now() - interval '2 hours'
+       FROM jobs j, (SELECT ('00000000-0000-4000-8000-0000000e' || lpad(g::text, 4, '0'))::uuid u FROM generate_series(1, ${n}) g) s WHERE j.id = '${jobId}'`;
+  await check("SEC-33: PENDING photos older than the ttl do not count toward the 40 cap, so abandoned announces cannot lock a job; fresh ones still count", async () => {
+    await rolledBack(async (tx) => {
+      const j = await newJob(tx, 1, 0, 60); await assign(tx, j, pA);
+      await exec(tx, stalePending(j, 45, pA));                                    // 45 abandoned rows: more than the cap
+      await exec(tx, photoSql(F(30), j, pA));                                     // a new announce works
+      for (let k = 0; k < 39; k++) await exec(tx, photoSql(`00000000-0000-4000-8000-0000000f${String(1000 + k).padStart(4, "0")}`, j, pA));
+      await expectFail(tx, "the 41st live photo", photoSql(F(33), j, pA), "already has 40 photos");
+      const [ix] = await q<{ n: bigint }>(tx, `SELECT count(*) n FROM pg_indexes WHERE indexname = 'job_photos_pending_live_idx'`);
+      assert(Number(ix!.n) === 1, "the sweeper index is missing");
+      const [ttl] = await q<{ t: string }>(tx, `SELECT job_photo_pending_ttl()::text t`);
+      assert(ttl!.t === "01:00:00", js(ttl));
+    });
+  });
+  await check("SEC-33: an expired upload cannot be confirmed (crew or manager); a fresh one can; READY rows always count", async () => {
+    await rolledBack(async (tx) => {
+      const j = await newJob(tx, 1, 0, 60); await assign(tx, j, pA);
+      await exec(tx, stalePending(j, 2, pA));
+      const stale = "00000000-0000-4000-8000-0000000e0001";
+      await expectFail(tx, "confirm an expired upload", `UPDATE job_photos SET status = 'READY', "readyAt" = now() WHERE id = '${stale}'`, "upload window");
+      await exec(tx, "RESET ROLE"); await as(tx, "STAFF", ctxOf(pA));
+      await expectFail(tx, "crew confirm an expired upload", `UPDATE job_photos SET status = 'READY', "readyAt" = now() WHERE id = '${stale}'`, "upload window");
+      await exec(tx, "RESET ROLE");
+      await exec(tx, photoSql(F(30), j, pA));
+      await as(tx, "STAFF", ctxOf(pA));
+      assert((await exec(tx, `UPDATE job_photos SET status = 'READY', "readyAt" = now(), "sizeBytes" = 5000 WHERE id = '${F(30)}'`)) === 1, "a fresh upload could not be confirmed");
+    });
+  });
+  await check("SEC-33: the sweeper soft-deletes expired PENDING rows only, returns their keys, honours the limit, skips READY and fresh rows, is idempotent, and is for managers and the system", async () => {
+    await rolledBack(async (tx) => {
+      const j = await newJob(tx, 1, 0, 60); await assign(tx, j, pA);
+      await exec(tx, stalePending(j, 5, pA));
+      await exec(tx, photoSql(F(30), j, pA));                                      // fresh PENDING
+      await exec(tx, photoSql(F(31), j, pA, { status: "READY", ready: true, kind: "AFTER", mime: "image/png" })); // confirmed
+      for (const [role, ctx] of [["STAFF", ctxOf(pA)], ["SUBCONTRACTOR", ctxOf(sub1)]] as const) {
+        await exec(tx, "RESET ROLE"); await as(tx, role, ctx);
+        await expectFail(tx, `${role} sweeps`, `SELECT * FROM app_job_photos_expire_pending(10)`, "42501");
+      }
+      await exec(tx, "RESET ROLE"); await as(tx, "CITY_MANAGER", { companyId: co.id, userId: mgrOC, cityIds: [oc.id] });
+      assert((await q(tx, `SELECT * FROM app_job_photos_expire_pending(10)`)).length === 0, "a manager of another city swept this city's photos");
+      await exec(tx, "RESET ROLE"); await as(tx, "SYSTEM", ctxSys);
+      await expectFail(tx, "limit 0", `SELECT * FROM app_job_photos_expire_pending(0)`, "limit must be");
+      const first = await q<{ id: string; jobId: string; storageKey: string }>(tx, `SELECT * FROM app_job_photos_expire_pending(3)`);
+      assert(first.length === 3 && first.every((r) => r.jobId === j && r.storageKey.startsWith(`jobs/${co.id}/${j}/`)), js(first));
+      const second = await q<{ id: string }>(tx, `SELECT * FROM app_job_photos_expire_pending(10)`);
+      assert(second.length === 2, `second run swept ${second.length}`);
+      assert((await q(tx, `SELECT * FROM app_job_photos_expire_pending(10)`)).length === 0, "not idempotent");
+      await exec(tx, "RESET ROLE");
+      const left = await q<{ id: string; deleted: boolean }>(tx, `SELECT id, "deletedAt" IS NOT NULL AS deleted FROM job_photos WHERE "jobId" = $1::uuid AND id::text LIKE '00000000-0000-4000-8000-0000000f%' ORDER BY id`, j);
+      assert(left.length === 2 && left.every((r) => !r.deleted), `fresh or READY rows were swept: ${js(left)}`);
+      const [gone] = await q<{ n: bigint }>(tx, `SELECT count(*) n FROM job_photos WHERE "jobId" = $1::uuid AND status = 'PENDING' AND "deletedAt" IS NOT NULL`, j);
+      assert(Number(gone!.n) === 5, "soft delete only: the rows must remain");
+    });
+  });
+  await check("SEC-33: a manager can soft-delete any photo of their city (frees the slot); crew cannot; the 40 cap is checked under a per-job lock", async () => {
+    await rolledBack(async (tx) => {
+      const j = await newJob(tx, 1, 0, 60); await assign(tx, j, pA);
+      for (let k = 0; k < 40; k++) await exec(tx, photoSql(`00000000-0000-4000-8000-0000000f${String(1000 + k).padStart(4, "0")}`, j, pA));
+      assert(await advisoryLocks(tx) >= 1, "the cap is counted without the per-job lock");
+      await expectFail(tx, "41st", photoSql(F(33), j, pA), "already has 40 photos");
+      await exec(tx, "RESET ROLE"); await as(tx, "STAFF", ctxOf(pA));
+      await expectFail(tx, "crew soft-delete", `UPDATE job_photos SET "deletedAt" = now() WHERE id = '00000000-0000-4000-8000-0000000f1000'`, "crew cannot");
+      await exec(tx, "RESET ROLE"); await as(tx, "CITY_MANAGER", ctxMgrSA);
+      assert((await exec(tx, `UPDATE job_photos SET "deletedAt" = now() WHERE id = '00000000-0000-4000-8000-0000000f1000'`)) === 1, "a manager could not soft-delete");
+      await exec(tx, "RESET ROLE");
+      await exec(tx, photoSql(F(33), j, pA));                                       // the slot is free again
+    });
+  });
+  await check("SEC-34: assignments of one person serialise on a transaction advisory lock (insert and reschedule); a normal row still cannot overlap an overridden row; the error stays 23P01", async () => {
+    const [fn] = await prisma.$queryRawUnsafe<{ a: string; b: string }[]>(
+      `SELECT (SELECT prosrc FROM pg_proc WHERE proname = 'job_assignments_slot') a, (SELECT prosrc FROM pg_proc WHERE proname = 'jobs_sync_assignments') b`);
+    assert(fn!.a.includes("pg_advisory_xact_lock") && fn!.b.includes("pg_advisory_xact_lock") && fn!.b.includes('ORDER BY a."userId"'), "the booking lock is missing");
+    await rolledBack(async (tx) => {
+      const before = await advisoryLocks(tx);
+      const j1 = await newJob(tx, 1, 0, 120); await assign(tx, j1, pA);
+      assert(await advisoryLocks(tx) === before + 1, "booking pA took no lock");
+      await assign(tx, j1, pB);
+      assert(await advisoryLocks(tx) === before + 2, "booking pB took no lock of its own");
+      const j2 = await newJob(tx, 2, 1, 60);
+      await exec(tx, "RESET ROLE"); await as(tx, "CITY_MANAGER", ctxMgrSA);
+      const [o] = await q<{ id: string }>(tx, `SELECT app_schedule_override('${j2}', '${pA}', '${iso(1)}', '${iso(2)}', 'Customer insisted on this slot') AS id`);
+      await assign(tx, j2, pA);                                                    // overridden, attached
+      const j3 = await newJob(tx, 3, 1.5, 30);
+      await expectFail(tx, "normal vs overridden", `INSERT INTO job_assignments (id, "companyId", "cityId", "jobId", "userId") SELECT gen_random_uuid(), "companyId", "cityId", id, '${pA}' FROM jobs WHERE id = '${j3}'`, "23P01");
+      // a reschedule of a job with two crew locks both (in user-id order) and still re-checks each person
+      await exec(tx, "RESET ROLE");
+      await exec(tx, `UPDATE jobs SET "scheduledStart" = $2::timestamptz, "scheduledEnd" = $3::timestamptz WHERE id = $1::uuid`, j1, iso(40), iso(41));
+      assert(o!.id.length > 0, "override missing");
+    });
+  });
+
   console.log("\nPhase 3: who sees what (RLS per role)");
   /** Fixture world, as the owner: three jobs (staff pA, subcontractor sub1, staff pB), each with a checklist, a photo and a history; time off for pA and pB. */
   const world = async (tx: Tx) => {
