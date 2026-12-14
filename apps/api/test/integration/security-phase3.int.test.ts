@@ -166,11 +166,14 @@ describe("SEC-35: reopen needs a reason and keeps the on-site time in the audit"
     const jobId = await finishedJob();
     await post("mgrA", `/jobs/${jobId}/reopen`).expect(400);
   });
-  it.fails("SEC-35: reopen with a reason writes it to the audit row", async () => {
+  it.fails("SEC-35: reopen with a reason writes it, and the old finish time and on-site minutes, to the audit row", async () => {
     const jobId = await finishedJob();
     await post("mgrA", `/jobs/${jobId}/reopen`, { reason: "Customer says the bathroom was missed" }).expect(200);
-    const rows = await owner.$queryRaw<Array<{ before: unknown; after: unknown }>>`SELECT "before", "after" FROM audit_logs WHERE "companyId" = ${F.company}::uuid AND "entityId" = ${jobId} ORDER BY "createdAt" DESC LIMIT 5`;
-    expect(JSON.stringify(rows)).toContain("Customer says the bathroom was missed");
+    const rows = await owner.$queryRaw<Array<{ reason: string | null; before: { onSiteMinutes?: number | null; completedAt?: string | null } | null }>>`SELECT "reason", "before" FROM audit_logs WHERE "companyId" = ${F.company}::uuid AND "entityId" = ${jobId} AND "after"->>'status' = 'IN_PROGRESS' AND "before"->>'status' = 'DONE' ORDER BY "createdAt" DESC LIMIT 1`;
+    expect(rows[0]?.reason).toBe("Customer says the bathroom was missed");
+    // the database clears completedAt and onSiteMinutes on reopen: the audit row must keep them (the pay basis)
+    expect(rows[0]?.before).toMatchObject({ completedAt: expect.any(String) });
+    expect(rows[0]?.before).toHaveProperty("onSiteMinutes");
   });
 });
 
