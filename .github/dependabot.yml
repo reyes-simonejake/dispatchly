@@ -54,3 +54,8 @@ updates:
       # service image, so majors are ignored here. Change both files together, by hand.
       - dependency-name: postgres
         update-types: ["version-update:semver-major"]
+      # Redis major: compose, CI (`redis:7-alpine`) and the load-balanced stack must stay on the same major, and
+      # Upstash plus our BullMQ and Lua rate limiter are only verified on 7.x (Redis 8 also changed licensing).
+      # Dependabot cannot see the CI service image, so majors are ignored here. Change all files together, by hand.
+      - dependency-name: redis
+        update-types: ["version-update:semver-major"]
