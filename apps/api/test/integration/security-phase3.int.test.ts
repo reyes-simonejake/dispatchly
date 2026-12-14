@@ -2,8 +2,8 @@
  * Regression tests for the Phase 3 security review (SEC-29 to SEC-37), plus the "who may see what" negatives it asked to keep.
  * Source: handoffs/2026-12-15-security-to-qa.md and roles/security/reports/2026-12-15-phase3-review.md.
  *
- * `it.fails` marks a finding that is still open: it passes while the bug exists and turns red the day the fix lands.
- * When the fix merges, change `it.fails` to `it` (the finding id is in the test name).
+ * Fixed and merged (PRs #64, #65): SEC-29, 30, 33, 35, 36 are plain tests. SEC-32 is still open and is written as `it.fails`:
+ * it passes while the bug exists and turns red the day the fix lands; then change `it.fails` to `it`.
  * Run this file on a fresh database (PGlite keeps prepared statements across files: a second file fails with 42P05).
  */
 import { mkdtemp, rm } from "node:fs/promises";
@@ -75,7 +75,7 @@ afterAll(async () => {
 });
 
 describe("SEC-29: an upload link cannot overwrite a confirmed photo", () => {
-  it.fails("SEC-29: a second PUT to the same link after confirm is refused and the bytes are unchanged", async () => {
+  it("SEC-29: a second PUT to the same link after confirm is refused and the bytes are unchanged", async () => {
     const { jobId, photoId, uploadPath } = await bookedJob().then(async (j) => ({ ...j, ...(await readyPhoto(j.jobId)) }));
     const second = await http().put(uploadPath).set("content-type", "image/png").set("content-length", String(EVIL.length)).send(EVIL);
     expect([403, 404, 409, 410], `second PUT answered ${second.status}`).toContain(second.status);
@@ -91,13 +91,13 @@ describe("SEC-30: bad public input is a uniform 404 or 400, never a 500", () => 
     const q = await post("mgrA", "/quotes", { cityId: F.cityA, customerId: P.customer, lines: [{ priceItemId: P.price, qty: 1 }] }).expect(201);
     token = (await post("mgrA", `/quotes/${q.body.id}/send`, {}).expect(200)).body.publicToken;
   });
-  it.fails("SEC-30: GET /public/quotes/%00 is 404", async () => {
+  it("SEC-30: GET /public/quotes/%00 is 404", async () => {
     await http().get("/public/quotes/%00").expect(404);
   });
-  it.fails("SEC-30: POST accept on /public/quotes/%00 is 404", async () => {
+  it("SEC-30: POST accept on /public/quotes/%00 is 404", async () => {
     await http().post("/public/quotes/%00/accept").send({ name: "Eve Mallory" }).expect(404);
   });
-  it.fails("SEC-30: a 101-character token looks exactly like an unknown one (404, not 400)", async () => {
+  it("SEC-30: a 101-character token looks exactly like an unknown one (404, not 400)", async () => {
     const long = "a".repeat(101);
     const unknown = await http().get(`/public/quotes/${"b".repeat(40)}`).expect(404);
     const r = await http().get(`/public/quotes/${long}`);
@@ -105,10 +105,10 @@ describe("SEC-30: bad public input is a uniform 404 or 400, never a 500", () => 
     expect(r.body).toEqual(unknown.body);
     await http().post(`/public/quotes/${long}/accept`).send({ name: "Eve Mallory" }).expect(404);
   });
-  it.fails("SEC-30: accept with a NUL in the name is 400", async () => {
+  it("SEC-30: accept with a NUL in the name is 400", async () => {
     await http().post(`/public/quotes/${token}/accept`).send({ name: "Eve\u0000Mallory" }).expect(400);
   });
-  it.fails("SEC-30: decline with a NUL in the reason is 400", async () => {
+  it("SEC-30: decline with a NUL in the reason is 400", async () => {
     await http().post(`/public/quotes/${token}/decline`).send({ reason: "no\u0000" }).expect(400);
   });
 });
@@ -137,7 +137,7 @@ describe("SEC-32: crew lose the customer's address details after the job", () =>
 });
 
 describe("SEC-33: abandoned PENDING photos do not block new ones", () => {
-  it.fails("SEC-33: 39 announced but unconfirmed photos older than 1 hour do not block a new announce", async () => {
+  it("SEC-33: 39 announced but unconfirmed photos older than 1 hour do not block a new announce", async () => {
     const { jobId } = await bookedJob();
     await readyPhoto(jobId); // one READY photo
     for (let i = 0; i < 39; i++) await post("staff1", `/jobs/${jobId}/photos`, { kind: "AFTER", mimeType: "image/png", sizeBytes: PNG.length }).expect(201);
@@ -150,7 +150,7 @@ describe("SEC-33: abandoned PENDING photos do not block new ones", () => {
 });
 
 describe("SEC-34: concurrent assignment of one person", () => {
-  it.todo("SEC-34: two sessions assigning one person to overlapping jobs (one with an override) cannot both commit. Needs REAL Postgres: PGlite serialises connections, so the race cannot be reproduced here.");
+  it.todo("SEC-34: two sessions assigning one person to overlapping jobs (one with an override) cannot both commit. Needs REAL Postgres (PGlite serialises connections). The db role added a two-session check in prisma/verify.ts (PR #65); an API-level version belongs in the CI integration job.");
 });
 
 describe("SEC-35: reopen needs a reason and keeps the on-site time in the audit", () => {
@@ -162,11 +162,11 @@ describe("SEC-35: reopen needs a reason and keeps the on-site time in the audit"
     await post("staff1", `/crew/jobs/${jobId}/finish`).expect(200);
     return jobId;
   }
-  it.fails("SEC-35: reopen without a reason is 400", async () => {
+  it("SEC-35: reopen without a reason is 400", async () => {
     const jobId = await finishedJob();
     await post("mgrA", `/jobs/${jobId}/reopen`).expect(400);
   });
-  it.fails("SEC-35: reopen with a reason writes it, and the old finish time and on-site minutes, to the audit row", async () => {
+  it("SEC-35: reopen with a reason writes it, and the old finish time and on-site minutes, to the audit row", async () => {
     const jobId = await finishedJob();
     await post("mgrA", `/jobs/${jobId}/reopen`, { reason: "Customer says the bathroom was missed" }).expect(200);
     const rows = await owner.$queryRaw<Array<{ reason: string | null; before: { onSiteMinutes?: number | null; completedAt?: string | null } | null }>>`SELECT "reason", "before" FROM audit_logs WHERE "companyId" = ${F.company}::uuid AND "entityId" = ${jobId} AND "after"->>'status' = 'IN_PROGRESS' AND "before"->>'status' = 'DONE' ORDER BY "createdAt" DESC LIMIT 1`;
@@ -178,7 +178,7 @@ describe("SEC-35: reopen needs a reason and keeps the on-site time in the audit"
 });
 
 describe("SEC-36: the quote expiry sweep audits every quote it expires", () => {
-  it.fails("SEC-36: 600 expired quotes in one sweep produce 600 audit rows", async () => {
+  it("SEC-36: 600 expired quotes in one sweep produce 600 audit rows", async () => {
     const before = await owner.auditLog.count({ where: { companyId: F.company, entity: "quote" } });
     await owner.$transaction([
       owner.$executeRaw`SET LOCAL session_replication_role = replica`,

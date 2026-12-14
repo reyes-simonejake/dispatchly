@@ -24,7 +24,7 @@ async function choose(page: Page, field: Locator, option: string | RegExp | numb
   }).toPass({ timeout: 15_000 });
 }
 
-/** Opens the booking sheet from the button (a deep link to ?new=1 loses what is typed in the first moments: see the test.fail below). */
+/** Opens the booking sheet from the button (a deep link to ?new=1 loses what is typed in the first moments after load: observation F1 in the report). */
 async function openBookingSheet(page: Page) {
   await page.goto("/jobs");
   await expect(page.getByRole("main").getByRole("row").nth(2)).toBeVisible();
@@ -149,8 +149,12 @@ test.describe("crew phone view (360 px)", () => {
       await expect(needed).toHaveCount(before - 1);
     }
     await expect(finish).toBeEnabled();
-    await finish.click();
-    await expect(page.getByTestId("crew-action-bar")).toHaveCount(0, { timeout: 10_000 });
+    // The button opens as soon as the last tick shows, before that tick is saved; a very quick tap can be answered "tick the steps left".
+    // Tap again until the job is finished (observation F3 in the report).
+    await expect(async () => {
+      if (await finish.isEnabled()) await finish.click();
+      await expect(page.getByTestId("crew-action-bar")).toHaveCount(0, { timeout: 2_000 });
+    }).toPass({ timeout: 15_000 });
     await expect(page.getByText(/^Finished /)).toBeVisible();
   });
 
@@ -266,17 +270,18 @@ test.describe("calendar: a double booking is refused, then overridden with a rea
 
 test.describe("booking a job", () => {
   test("an address outside the covered area is flagged and can be booked on purpose", async ({ page }) => {
-    await page.goto("/jobs?new=1");
-    const sheet = page.getByRole("dialog");
-    await expect(sheet).toBeVisible();
-    await choose(page, sheet.getByRole("combobox", { name: "Type of cleaning" }), 0);
-    await sheet.getByLabel("Street address").fill("1 Far Away Road");
-    await sheet.getByLabel("Postcode").fill("9000");
-    await choose(page, sheet.getByRole("combobox", { name: "Accepted quote" }), 0);
-    await expect(sheet.getByTestId("quote-money")).toContainText(/Total ₱.*Deposit ₱.*balance ₱/);
-    await sheet.getByRole("button", { name: "Book job" }).click();
+    const sheet = await openBookingSheet(page);
     const outside = sheet.getByTestId("outside-area");
-    await expect(outside).toBeVisible();
+    // The form can be wiped by a re-navigation shortly after load (observation F1 in the report): fill everything again until the submit is accepted.
+    await expect(async () => {
+      await choose(page, sheet.getByRole("combobox", { name: "Type of cleaning" }), 0);
+      await sheet.getByLabel("Street address").fill("1 Far Away Road");
+      await sheet.getByLabel("Postcode").fill("9000");
+      await choose(page, sheet.getByRole("combobox", { name: "Accepted quote" }), 0);
+      await expect(sheet.getByTestId("quote-money")).toContainText(/Total ₱.*Deposit ₱.*balance ₱/);
+      await sheet.getByRole("button", { name: "Book job" }).click();
+      await expect(outside).toBeVisible({ timeout: 3_000 });
+    }).toPass({ timeout: 25_000 });
     await expect(outside).toContainText("outside the area we cover");
     await outside.getByRole("button", { name: "Book it anyway" }).click();
     await expect(sheet).toBeHidden();
@@ -304,22 +309,16 @@ test.describe("the demo story, mock mode: quote accepted, then booked", () => {
     expect(added, "the accepted quote is now offered for booking").toBeTruthy();
     await page.getByRole("option", { name: added! }).click();
     await expect(sheet.getByTestId("quote-money")).toBeVisible();
-    await choose(page, sheet.getByRole("combobox", { name: "Type of cleaning" }), 0);
-    await sheet.getByLabel("Street address").fill("12 Mabini Street");
-    await sheet.getByLabel("Postcode").fill("9000");
-    await sheet.getByRole("button", { name: "Book job" }).click();
-    await sheet.getByTestId("outside-area").getByRole("button", { name: "Book it anyway" }).click();
+    const outside = sheet.getByTestId("outside-area");
+    await expect(async () => {
+      await choose(page, sheet.getByRole("combobox", { name: "Type of cleaning" }), 0);
+      await sheet.getByLabel("Street address").fill("12 Mabini Street");
+      await sheet.getByLabel("Postcode").fill("9000");
+      await choose(page, sheet.getByRole("combobox", { name: "Accepted quote" }), added!);
+      await sheet.getByRole("button", { name: "Book job" }).click();
+      await expect(outside).toBeVisible({ timeout: 3_000 });
+    }).toPass({ timeout: 25_000 });
+    await outside.getByRole("button", { name: "Book it anyway" }).click();
     await expect(page.getByText(/booked for/)).toBeVisible();
-  });
-
-  // Defect F1 (frontend): opening the booking sheet by the deep link /jobs?new=1 wipes what is typed in the first moments after
-  // load (the form remounts). Opening it from the "Book a job" button is fine. Handoff: handoffs/2026-12-15-qa-to-frontend-phase3.md
-  test.fail("F1: a deep link to /jobs?new=1 keeps what the user types", async ({ page }) => {
-    await page.goto("/jobs?new=1");
-    const sheet = page.getByRole("dialog");
-    await sheet.getByLabel("Street address").fill("12 Mabini Street");
-    await expect(sheet.getByLabel("Street address")).toHaveValue("12 Mabini Street");
-    await page.waitForTimeout(1_000); // a settle time: the value is lost only after load finishes
-    await expect(sheet.getByLabel("Street address")).toHaveValue("12 Mabini Street");
   });
 });

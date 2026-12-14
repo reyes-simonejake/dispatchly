@@ -77,13 +77,15 @@ test("when the API goes away the live pill says Offline and Try again brings it 
   await expect(page.getByText("Live", { exact: true })).toBeVisible();
 });
 
-test("a partner team lands on a page it may open, with a way out", async ({ page, context }) => {
+test("a partner team lands on its Today page (Phase 3), sees no price, and can sign out", async ({ page, context }) => {
   await onAddress(context);
-  // F1 (fixed by PR #49): a role with no screens yet lands on /welcome, which never links to itself.
+  // Before Phase 3 a role with no screens landed on /welcome (F1, fixed by PR #49). The partner team now has the crew view.
   await signIn(page, USERS.subcontractor, "/");
-  await expect(page).toHaveURL(/\/welcome$/);
-  await expect(page.getByText("There’s nothing here for your role yet")).toBeVisible();
+  await expect(page).toHaveURL(/\/today$/);
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   await expect(page.getByText(/You can’t open the .* page/)).toHaveCount(0);
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("main")).not.toContainText(/₱|PHP|VAT|invoice/i);
+  await page.getByRole("button", { name: /^Signed in as/ }).click();
+  await page.getByText("Sign out").click();
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
 });

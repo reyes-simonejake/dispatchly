@@ -1,7 +1,6 @@
 /**
  * Phase 3 security regressions that need no database (handoffs/2026-12-15-security-to-qa.md).
- * `it.fails` = the finding is open: the test passes while the bug exists and turns red the day it is fixed.
- * When the fix lands, change `it.fails` to `it`.
+ * Fixed by PR #64 (SEC-31, SEC-37): plain tests now. An open finding is written as `it.fails` (passes while the bug exists, red the day it is fixed).
  */
 import { randomBytes } from "node:crypto";
 import { Logger } from "@nestjs/common";
@@ -22,7 +21,7 @@ function host(path: string, routePath: string) {
 describe("SEC-31: no credential in a 5xx log line or body", () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it.fails.each([
+  it.each([
     ["public quote accept", `/public/quotes/${TOKEN}/accept`, "/public/quotes/:token/accept"],
     ["local photo storage", `/storage/local/${TOKEN}`, "/storage/local/:token"],
   ])("SEC-31 %s: a forced 500 logs and returns no token", (_name, path, route) => {
@@ -42,7 +41,7 @@ describe("SEC-37: the local photo store may not run in production by default", (
     REDIS_URL: "rediss://cache.example.test:6379",
     TRUST_PROXY: "1",
   };
-  it.fails("SEC-37: NODE_ENV=production with STORAGE_DRIVER=local and no opt-in is refused", () => {
+  it("SEC-37: NODE_ENV=production with STORAGE_DRIVER=local and no opt-in is refused", () => {
     expect(() => loadConfig({ ...strong, NODE_ENV: "production", STORAGE_DRIVER: "local", STORAGE_SIGNING_SECRET: randomBytes(24).toString("hex") })).toThrow(/STORAGE/);
   });
   it("development with the local store still boots (the demo path)", () => {
