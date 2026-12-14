@@ -44,7 +44,7 @@ const kindOf = (id: string): "STAFF" | "SUBCONTRACTOR" => (getDb().staff.find((s
 const assigneesOf = (job: Job): JobAssignee[] => crewOf(job).map((userId, i) => ({ userId, name: nameOf(userId), kind: kindOf(userId), isLead: i === 0 }));
 const serviceName = (id: string) => getDb().services.find((s) => s.id === id)?.name ?? "Cleaning";
 
-function summaryOf(job: Job): JobSummary {
+export function summaryOf(job: Job): JobSummary {
   const list = getP3().checklists[job.id] ?? [];
   return {
     id: job.id,
@@ -84,7 +84,7 @@ function photoMeta(p: MockPhoto, viewerId: string): JobPhoto {
   return { id: p.id, kind: p.kind, status: p.status, mimeType: p.mimeType as JobPhoto["mimeType"], sizeBytes: p.sizeBytes, caption: p.caption, takenAt: null, createdAt: p.createdAt, mine: p.byUserId === viewerId };
 }
 
-function detailOf(job: Job, viewerId: string): JobDetail {
+export function detailOf(job: Job, viewerId: string): JobDetail {
   const p3 = getP3();
   const events = p3.events[job.id] ?? [];
   return {
@@ -106,7 +106,7 @@ function detailOf(job: Job, viewerId: string): JobDetail {
 }
 
 /** Crew screens are built field by field: a price, customer name or another crew member has nowhere to come from. */
-function crewViewOf(job: Job): CrewJobView {
+export function crewViewOf(job: Job): CrewJobView {
   const { checklistDone, checklistTotal } = summaryOf(job);
   const list = getP3().checklists[job.id] ?? [];
   const events = getP3().events[job.id] ?? [];
@@ -129,7 +129,7 @@ function crewViewOf(job: Job): CrewJobView {
   };
 }
 
-function crewDetailOf(job: Job, viewerId: string): CrewJobDetail {
+export function crewDetailOf(job: Job, viewerId: string): CrewJobDetail {
   const p3 = getP3();
   return {
     ...crewViewOf(job),
@@ -151,8 +151,6 @@ const body = async <T>(request: Request): Promise<T | null> => {
 
 // ───────────── conflicts ─────────────
 
-const localHour = (t: number) => new Date(t).getHours() + new Date(t).getMinutes() / 60;
-
 export function findConflicts(userIds: string[], start: number, end: number, excludeJobId?: string): ScheduleConflict[] {
   const db = getDb();
   const p3 = getP3();
@@ -169,7 +167,8 @@ export function findConflicts(userIds: string[], start: number, end: number, exc
     for (const t of p3.timeOff) {
       if (t.userId === userId && Date.parse(t.startsAt) < end && Date.parse(t.endsAt) > start) out.push({ userId, userName, kind: "TIME_OFF", refId: t.id, startsAt: t.startsAt, endsAt: t.endsAt });
     }
-    if (localHour(start) < 7 || localHour(end) > 20 || new Date(start).getDate() !== new Date(end - 1).getDate()) {
+    const dayStart = new Date(start).setHours(0, 0, 0, 0);
+    if (start < dayStart + 7 * 3_600_000 || end > dayStart + 20 * 3_600_000) {
       const day = new Date(start);
       day.setHours(7, 0, 0, 0);
       const close = new Date(start);
@@ -255,7 +254,7 @@ export function suggestCrew(cityId: string, serviceId: string, start: number, en
 
 // ───────────── quotes ─────────────
 
-function publicOf(q: MockQuote): PublicQuote {
+export function publicOf(q: MockQuote): PublicQuote {
   const db = getDb();
   const expired = q.status === "SENT" && q.validUntil !== null && Date.parse(q.validUntil) < Date.now();
   const status = expired ? "EXPIRED" : q.status;
