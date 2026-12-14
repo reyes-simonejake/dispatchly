@@ -45,4 +45,5 @@ pnpm --filter @dispatchly/e2e e2e:real
 - `REAL_API_DIR=/path/to/other/checkout/apps/api` tests another build (for example a PR branch) with this web app.
 - Visitors, phone numbers and campaigns are random per run, and each browser context gets its own `X-Forwarded-For` (the API runs with
   `TRUST_PROXY=1`), so reruns on the same database do not hit the sign-in or public-form limits. Seed users share the documented demo password.
-- The specs run in order on one worker (the story is one flow). Expected-defect specs use `test.fail` and say which handoff they belong to.
+- The specs run in order on one worker (the story is one flow). Expected-defect specs use `test.fail` and say which handoff they belong to. Open in the real project: `seeded.spec.ts` (seeded inquiries 500) and the cleaner's "What happened" list (`story.spec.ts`).
+- `redis.spec.ts` starts its own Redis and two API replicas behind a small round-robin balancer (no Docker) to check the shared limit, the 503 while Redis is down and the recovery. It skips unless `REDIS_SERVER_BIN` points at a `redis-server` binary. It stops only what it started.

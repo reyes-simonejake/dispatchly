@@ -1,0 +1,8 @@
+# qa → backend, db
+**Task:** seeded inquiries cannot be opened through the real API (500). Owner of the fix: db (seed data) and backend (do not 500 on stored routing JSON).
+**Why:** found while re-running the real-API project on main `faed6af` (migrated + seeded database). A manager clicking almost any demo row in the inbox gets "We couldn't load the full record".
+**Repro (no browser needed):** seed, start the API, sign in as `tess.lumibao.5@example.test` (demo password, company `lumbayan-demo`), `GET /leads?pageSize=100`, then `GET /leads/<id>` for each item. Result: 58 of 60 return 500, for example `697bc8a9-85c4-5380-a6c5-2a5fc9ef0923` (ASSIGNED). API log: `ZodError ... path ["candidates", n, "openLeads"] expected number, received undefined` from `toLeadDetail` (`apps/api/src/leads/lead-mapper.js:102`). The decisions the seed writes (`prisma/seed.ts` `candidatesFor`, around line 271) have no `openLeads` on a candidate, but the lead detail contract requires it. The two that open are the Phase 2 story leads, whose decisions were written by the real router.
+**Expected:** every lead in a manager's list opens (200). Either the seed writes `openLeads` (and `capacity`, `weight`, as the router does) or the mapper defaults it for old rows; the first is the right fix for demo data, the second protects real rows written before a contract change.
+**Test:** `e2e/real/seeded.spec.ts` "every seeded inquiry in a city manager's list opens" (marked `test.fail`; delete that line when fixed; it reports "expected to fail, but passed").
+**Severity:** High for the demo story (the inbox rows are the first thing shown).
+**Link:** roles/qa/reports/2026-12-14-real-api-followup.md
