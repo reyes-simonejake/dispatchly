@@ -6,6 +6,8 @@
  *  - signUpload / signDownload sign exactly ONE key, never a prefix or wildcard, and expire in at most 5 minutes (use clampUrlTtl).
  *  - signUpload binds the content type and a maximum length, so the storage itself (not only this API) refuses a bigger or different file.
  *  - the bucket is private and not listable; URLs are never stored or logged.
+ *  - a signed upload is WRITE-ONCE: it must never overwrite an object that already exists (local: exclusive hard link; S3: a conditional
+ *    PUT with `If-None-Match: *`). Otherwise the bytes could be swapped after confirm checked them (SEC-29).
  *  - stat / readHead read what is really stored, so the API can compare it with what was declared before it marks a photo READY.
  */
 export interface StoragePort {

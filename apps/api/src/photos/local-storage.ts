@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdir, open, rename, stat, unlink } from "node:fs/promises";
+import { link, mkdir, open, stat, unlink } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import { isWellFormedKey, signLocalToken, type LocalTokenClaims } from "./photo-rules.js";
 import type { SignedRequest, StoragePort } from "./storage.port.js";
@@ -77,8 +77,12 @@ export class LocalStorage implements StoragePort {
     await unlink(this.pathOf(key)).catch(() => undefined);
   }
 
-  /** Used by the upload route: writes the stream to a temp file, then moves it into place only if it stayed within `max` bytes. */
-  async writeStream(key: string, body: AsyncIterable<Buffer | Uint8Array>, max: number): Promise<{ sizeBytes: number } | "too_large"> {
+  /**
+   * Used by the upload route: writes the stream to a temp file, then moves it into place only if it stayed within `max` bytes.
+   * WRITE-ONCE (SEC-29): the final step is a hard link, which fails when the key already holds a file, so a second PUT with the same ticket
+   * can never replace bytes that were already checked at confirm. A file removed by a failed confirm frees the key for a new attempt.
+   */
+  async writeStream(key: string, body: AsyncIterable<Buffer | Uint8Array>, max: number): Promise<{ sizeBytes: number } | "too_large" | "exists"> {
     const target = this.pathOf(key);
     await mkdir(dirname(target), { recursive: true });
     const tmp = `${target}.${randomBytes(6).toString("hex")}.part`;
@@ -95,7 +99,14 @@ export class LocalStorage implements StoragePort {
         await handle.write(chunk);
       }
       await handle.close();
-      await rename(tmp, target);
+      try {
+        await link(tmp, target);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === "EEXIST") return "exists";
+        throw err;
+      } finally {
+        await unlink(tmp).catch(() => undefined);
+      }
       return { sizeBytes: size };
     } catch (err) {
       await handle.close().catch(() => undefined);
