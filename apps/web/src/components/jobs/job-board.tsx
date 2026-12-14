@@ -14,10 +14,17 @@ import {
   useSensor,
   useSensors,
 } from "@dnd-kit/core";
-import { GripVertical } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { GripVertical, ListChecks, X } from "lucide-react";
 import { type KeyboardEvent, useState } from "react";
 import type { JobStatus } from "@dispatchly/shared";
+import { queries } from "@/api/queries";
 import type { Job } from "@/api/types";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { judgeMove, openRequired } from "@/lib/job-rules";
+import { useSession } from "@/lib/session";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { PersonAvatar } from "@/components/common/person-avatar";
 import { JOB_STATUS } from "@/components/status";
@@ -36,7 +43,7 @@ const HINT: Record<Column, string> = {
   SCHEDULED: "Booked and waiting for the day",
   IN_PROGRESS: "A cleaner is there now",
   DONE: "Finished, not paid yet",
-  PAID: "Finished and paid",
+  PAID: "Set when the invoice is paid",
 };
 
 /**
@@ -78,6 +85,12 @@ function JobCard({ job, lk, now, overlay = false }: { job: Job; lk: Lookups; now
           <PersonAvatar name={lk.person(job.assigneeId) ?? "?"} size="xs" />
           <span className="truncate">{lk.person(job.assigneeId)}</span>
         </span>
+        {job.checklistTotal ? (
+          <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-muted-foreground nums" title={`${job.checklistDone} of ${job.checklistTotal} checklist steps ticked`}>
+            <ListChecks aria-hidden className="size-3.5" />
+            {job.checklistDone}/{job.checklistTotal}
+          </span>
+        ) : null}
         {job.priceMinor === undefined ? null : (
           <span title={formatMoney(job.priceMinor)} className="shrink-0 whitespace-nowrap nums">
             {formatMoneyFit(job.priceMinor)}
@@ -160,8 +173,13 @@ function BoardColumn({ status, jobs, lk, now, showMoney, onOpen }: { status: Col
 export function JobBoard({ jobs, lk, canEdit, showMoney, onOpen }: { jobs: Job[]; lk: Lookups; canEdit: boolean; showMoney: boolean; onOpen: (j: Job) => void }) {
   const now = useNow();
   const { status } = useJobMutations();
+  const { persona } = useSession();
+  const queryClient = useQueryClient();
   const [dragging, setDragging] = useState<Job | null>(null);
-  const [pendingPaid, setPendingPaid] = useState<Job | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [reopening, setReopening] = useState<Job | null>(null);
+  const [blocked, setBlocked] = useState<{ job: Job; open: Array<{ id: string; label: string }> } | null>(null);
+  const isManager = persona.role === "ADMIN" || persona.role === "CITY_MANAGER";
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(KeyboardSensor, { coordinateGetter: jumpColumns, keyboardCodes: { start: [KeyboardCode.Space], cancel: [KeyboardCode.Esc], end: [KeyboardCode.Space, KeyboardCode.Enter] } }),
@@ -175,16 +193,28 @@ export function JobBoard({ jobs, lk, canEdit, showMoney, onOpen }: { jobs: Job[]
     onDragCancel: ({ active }) => `Move cancelled. ${byId(active.id)?.customerName ?? "Job"} stayed where it was.`,
   };
 
-  const move = (job: Job, to: Column) => {
-    if (job.status === to) return;
-    if (to === "PAID") return setPendingPaid(job);
-    status.mutate({ job, status: to });
+  /** One step at a time. Finishing first looks at the checklist, so the reason is named before anything is sent. */
+  const move = async (job: Job, to: Column) => {
+    setNotice(null);
+    const verdict = judgeMove(job.status, to, isManager);
+    if (!verdict.ok) return setNotice(verdict.reason);
+    if (verdict.kind === "reopen") return setReopening(job);
+    if (verdict.to === "DONE") {
+      try {
+        const detail = await queryClient.fetchQuery({ ...queries.jobDetail(persona.id, job.id), staleTime: 0 });
+        const open = openRequired(detail.checklist);
+        if (open.length > 0) return setBlocked({ job, open });
+      } catch {
+        // Could not look: the server checks the same rule and answers with its own message.
+      }
+    }
+    status.mutate({ job, to: verdict.to });
   };
   const onDragStart = (e: DragStartEvent) => setDragging(byId(e.active.id) ?? null);
   const onDragEnd = (e: DragEndEvent) => {
     setDragging(null);
     const job = byId(e.active.id);
-    if (job && isColumn(e.over?.id)) move(job, e.over.id);
+    if (job && isColumn(e.over?.id)) void move(job, e.over.id);
   };
 
   const columns = BOARD_COLUMNS.map((c) => ({ status: c, jobs: jobs.filter((j) => j.status === c) }));
@@ -193,6 +223,15 @@ export function JobBoard({ jobs, lk, canEdit, showMoney, onOpen }: { jobs: Job[]
   if (!canEdit) return grid;
   return (
     <>
+      {notice ? (
+        <Alert data-testid="board-notice" className="mb-3 pr-12">
+          <AlertTitle>That job stays where it is</AlertTitle>
+          <AlertDescription>{notice}</AlertDescription>
+          <button type="button" onClick={() => setNotice(null)} aria-label="Dismiss this message" className="absolute top-1 right-1 grid size-9 place-items-center rounded-full outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:size-11">
+            <X aria-hidden className="size-4" />
+          </button>
+        </Alert>
+      ) : null}
       <DndContext
         sensors={sensors}
         collisionDetection={rectIntersection}
@@ -205,16 +244,47 @@ export function JobBoard({ jobs, lk, canEdit, showMoney, onOpen }: { jobs: Job[]
         <DragOverlay dropAnimation={{ duration: 180, easing: "cubic-bezier(0.2,0,0,1)" }}>{dragging ? <JobCard job={dragging} lk={lk} now={now} overlay /> : null}</DragOverlay>
       </DndContext>
       <ConfirmDialog
-        open={pendingPaid !== null}
-        title="Mark this job as paid?"
-        description={pendingPaid ? `Only do this once ${pendingPaid.customerName} has paid${pendingPaid.priceMinor === undefined ? "" : ` ${formatMoney(pendingPaid.priceMinor)}`}. You can undo it for a few seconds after.` : ""}
-        confirmLabel="Yes, it’s paid"
-        onCancel={() => setPendingPaid(null)}
+        open={reopening !== null}
+        title="Reopen this job?"
+        description={reopening ? `${reopening.customerName}’s job goes back to “Cleaning now”, and its finish time is cleared. Only do this if it was finished by mistake.` : ""}
+        confirmLabel="Yes, reopen it"
+        onCancel={() => setReopening(null)}
         onConfirm={() => {
-          if (pendingPaid) status.mutate({ job: pendingPaid, status: "PAID" });
-          setPendingPaid(null);
+          if (reopening) status.mutate({ job: reopening, to: "IN_PROGRESS", reopen: true });
+          setReopening(null);
         }}
       />
+      <Dialog open={blocked !== null} onOpenChange={(o) => !o && setBlocked(null)}>
+        <DialogContent showCloseButton={false} className="sm:max-w-md" data-testid="done-blocked">
+          <DialogHeader>
+            <DialogTitle>Not finished yet</DialogTitle>
+            <DialogDescription>
+              {blocked ? `${blocked.job.customerName}’s job can’t be marked finished until ${blocked.open.length === 1 ? "this required step is" : `these ${blocked.open.length} required steps are`} ticked.` : ""}
+            </DialogDescription>
+          </DialogHeader>
+          <ul className="grid gap-1.5">
+            {blocked?.open.map((i) => (
+              <li key={i.id} className="flex items-start gap-2 rounded-lg bg-muted px-3 py-2 text-sm">
+                <ListChecks aria-hidden className="mt-0.5 size-4 shrink-0" />
+                <span className="min-w-0 break-words">{i.label}</span>
+              </li>
+            ))}
+          </ul>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setBlocked(null)}>
+              Close
+            </Button>
+            <Button
+              onClick={() => {
+                if (blocked) onOpen(blocked.job);
+                setBlocked(null);
+              }}
+            >
+              Open the job
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }
