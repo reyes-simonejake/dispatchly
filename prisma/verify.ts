@@ -2510,6 +2510,297 @@ async function main() {
     assert(bad.length === 0, `${bad.length} decisions with a malformed candidate, e.g. ${bad[0]}`);
   });
 
+  // ════════════════════════════════════════════════════════════════════════════════════════════════════════
+  // SEC-32: crew read a job's site (address, contact, access notes) and STAFF its customer only in a window around the job.
+  // The window is [scheduledStart - job_site_lead_time(), completedAt / cancelledAt + job_site_retention()); open jobs have no end.
+  // Stored timestamps are rounded to the millisecond while now() has microseconds, so table cases keep a 1 second margin on each side;
+  // the exact edges (inclusive start, exclusive end) are proved on the function with now() in the same statement.
+  // ════════════════════════════════════════════════════════════════════════════════════════════════════════
+  console.log("\nSEC-32 crew see a job's site only from 24 h before the start to 48 h after it is DONE or CANCELLED");
+  const siteCityId = (await prisma.$queryRawUnsafe<{ cityId: string }[]>(`SELECT uc."cityId" FROM user_cities uc JOIN users u ON u.id = uc."userId" WHERE u.id = $1::uuid LIMIT 1`, sub))[0]!.cityId;
+  const siteOtherCityId = cities.find((c) => c.id !== siteCityId)!.id;
+  const siteStaff = (await prisma.$queryRawUnsafe<{ id: string }[]>(
+    `SELECT u.id FROM users u JOIN user_cities uc ON uc."userId" = u.id WHERE u.role = 'STAFF' AND uc."cityId" = $1::uuid ORDER BY u.id LIMIT 2`, siteCityId)).map((u) => u.id);
+  assert(siteStaff.length === 2, "need two seeded STAFF in the subcontractor's city");
+  const siteMgr = await userIn("CITY_MANAGER", siteCityId);
+  const otherMgrId = await userIn("CITY_MANAGER", siteOtherCityId);
+  const SZ = (n: number) => `00000000-0000-4000-8000-00000000d${String(n).padStart(3, "0")}`;
+  const SITE = { cust: SZ(1), addr: SZ(2), job: SZ(3), note: SZ(4), item: SZ(5), crew2: SZ(6), addr2: SZ(7), job2: SZ(8), lead: SZ(9) };
+  const [staffMe, staffPeer] = siteStaff as [string, string];
+  const cx = (userId: string, cityIds: string[] = [siteCityId]) => ({ companyId: co.id, userId, cityIds });
+  const ctxS = cx(staffMe);
+  const ctxC = cx(sub);
+
+  /** As the owner, inside the rolled-back transaction: a customer, two sites, one job (staff + crew assigned), a note and a checklist item. */
+  const siteWorld = async (tx: Tx) => {
+    await exec(tx, "RESET ROLE");
+    await exec(tx, `INSERT INTO customers (id, "companyId", "cityId", name, phone, "updatedAt") VALUES ($1::uuid, $2::uuid, $3::uuid, 'Site Probe', '+63 900 099 0001', now())`, SITE.cust, co.id, siteCityId);
+    for (const [id, line] of [[SITE.addr, "1 Gate Probe St"], [SITE.addr2, "2 Other Probe St"]]) {
+      await exec(tx, `INSERT INTO addresses (id, "companyId", "cityId", "customerId", line1, postcode, "contactName", "accessNotes", latitude, longitude, "updatedAt")
+                      VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, '1000', 'Contact Probe', 'gate code 0000', 14.5, 121.0, now())`, id, co.id, siteCityId, SITE.cust, line);
+    }
+    const job = (id: string, addr: string) =>
+      exec(tx, `INSERT INTO jobs (id, "companyId", "cityId", "serviceId", "customerId", "addressId", "scheduledStart", "scheduledEnd", "updatedAt")
+                VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::uuid, now() + interval '1 hour', now() + interval '2 hours', now())`, id, co.id, siteCityId, svcId, SITE.cust, addr);
+    await job(SITE.job, SITE.addr);
+    await exec(tx, `INSERT INTO users (id, "companyId", email, name, "passwordHash", role, "updatedAt") VALUES ($1::uuid, $2::uuid, 'crew2@probe.test', 'Crew Two', 'x', 'SUBCONTRACTOR', now())`, SITE.crew2, co.id);
+    await exec(tx, `INSERT INTO user_cities ("userId", "cityId", "companyId") VALUES ($1::uuid, $2::uuid, $3::uuid)`, SITE.crew2, siteCityId, co.id);
+    await exec(tx, `ALTER TABLE job_assignments DISABLE TRIGGER job_assignments_slot`);
+    for (const who of [staffMe, sub]) {
+      await exec(tx, `INSERT INTO job_assignments (id, "companyId", "cityId", "jobId", "userId", "slotStart", "slotEnd", active)
+                      VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3::uuid, $4::uuid, now(), now() + interval '1 hour', false)`, co.id, siteCityId, SITE.job, who);
+    }
+    await exec(tx, `ALTER TABLE job_assignments ENABLE TRIGGER job_assignments_slot`);
+    await exec(tx, `INSERT INTO customer_notes (id, "companyId", "cityId", "customerId", body, "authorId") VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 'probe note', $5::uuid)`, SITE.note, co.id, siteCityId, SITE.cust, siteMgr);
+    await exec(tx, `INSERT INTO checklist_items (id, "companyId", "cityId", "jobId", label) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 'Probe step')`, SITE.item, co.id, siteCityId, SITE.job);
+  };
+  /** As the owner: put the job in any state at times relative to now() (the state machine and the slot sync are skipped: this is a fixture). */
+  const setJob = async (tx: Tx, jobId: string, s: { status: string; start: string; completed?: string; cancelled?: string; deleted?: boolean }) => {
+    await exec(tx, "RESET ROLE");
+    for (const t of ["jobs_state_machine", "jobs_sync_assignments", "jobs_status_guard", "jobs_field_guard"]) await exec(tx, `ALTER TABLE jobs DISABLE TRIGGER ${t}`);
+    const at = (iv?: string) => (iv ? `now() + interval '${iv}'` : "NULL");
+    const startedAt = s.completed ? `now() + interval '${s.completed}' - interval '1 hour'` : s.status === "IN_PROGRESS" ? `now() + interval '${s.start}'` : "NULL";
+    await exec(tx, `UPDATE jobs SET status = $2::"JobStatus", "scheduledStart" = ${at(s.start)}, "scheduledEnd" = ${at(s.start)} + interval '1 hour',
+                      "startedAt" = ${startedAt}, "completedAt" = ${at(s.completed)}, "cancelledAt" = ${at(s.cancelled)},
+                      "cancelReason" = ${s.cancelled ? "'customer called'" : "NULL"}, "deletedAt" = ${s.deleted ? "now()" : "NULL"} WHERE id = $1::uuid`, jobId, s.status);
+    for (const t of ["jobs_state_machine", "jobs_sync_assignments", "jobs_status_guard", "jobs_field_guard"]) await exec(tx, `ALTER TABLE jobs ENABLE TRIGGER ${t}`);
+  };
+  const count = async (tx: Tx, sql: string) => Number((await q<{ n: bigint }>(tx, sql))[0]!.n);
+  /** What one person can read of the fixture. */
+  const look = async (tx: Tx, role: string, ctx: { companyId?: string; userId?: string; cityIds?: readonly string[] }) => {
+    await exec(tx, "RESET ROLE");
+    await as(tx, role, ctx);
+    return {
+      job: await count(tx, `SELECT count(*) n FROM jobs WHERE id = '${SITE.job}'`),
+      checklist: await count(tx, `SELECT count(*) n FROM checklist_items WHERE id = '${SITE.item}'`),
+      history: await count(tx, `SELECT count(*) n FROM job_status_events WHERE "jobId" = '${SITE.job}'`),
+      site: await count(tx, `SELECT count(*) n FROM addresses WHERE id = '${SITE.addr}'`),
+      otherSite: await count(tx, `SELECT count(*) n FROM addresses WHERE id = '${SITE.addr2}'`),
+      customer: await count(tx, `SELECT count(*) n FROM customers WHERE id = '${SITE.cust}'`),
+      notes: await count(tx, `SELECT count(*) n FROM customer_notes WHERE id = '${SITE.note}'`),
+    };
+  };
+
+  // [label, job state, address visible to an assigned person]
+  type Case = [string, { status: string; start: string; completed?: string; cancelled?: string }, boolean];
+  const CASES: Case[] = [
+    ["starts in 24 h less 1 s", { status: "SCHEDULED", start: "23 hours 59 minutes 59 seconds" }, true],
+    ["starts in 24 h plus 1 s", { status: "SCHEDULED", start: "24 hours 1 seconds" }, false],
+    ["starts in 7 days", { status: "SCHEDULED", start: "7 days" }, false],
+    ["starts in 1 hour", { status: "SCHEDULED", start: "1 hour" }, true],
+    ["overdue SCHEDULED job from 10 days ago, still open", { status: "SCHEDULED", start: "-10 days" }, true],
+    ["IN_PROGRESS, started 3 h ago", { status: "IN_PROGRESS", start: "-3 hours" }, true],
+    ["DONE 1 hour ago", { status: "DONE", start: "-3 hours", completed: "-1 hour" }, true],
+    ["DONE 48 h less 1 s ago", { status: "DONE", start: "-60 hours", completed: "-47 hours -59 minutes -59 seconds" }, true],
+    ["DONE 48 h plus 1 s ago", { status: "DONE", start: "-60 hours", completed: "-48 hours -1 seconds" }, false],
+    ["DONE 30 days ago", { status: "DONE", start: "-31 days", completed: "-30 days" }, false],
+    ["PAID, completed 48 h less 1 s ago", { status: "PAID", start: "-60 hours", completed: "-47 hours -59 minutes -59 seconds" }, true],
+    ["PAID, completed 48 h plus 1 s ago", { status: "PAID", start: "-60 hours", completed: "-48 hours -1 seconds" }, false],
+    ["CANCELLED now, job starts in 10 hours", { status: "CANCELLED", start: "10 hours", cancelled: "0 seconds" }, true],
+    ["CANCELLED 48 h less 1 s ago", { status: "CANCELLED", start: "-20 hours", cancelled: "-47 hours -59 minutes -59 seconds" }, true],
+    ["CANCELLED 48 h plus 1 s ago", { status: "CANCELLED", start: "-20 hours", cancelled: "-48 hours -1 seconds" }, false],
+    ["CANCELLED now, but the job was 5 days away (window never opened)", { status: "CANCELLED", start: "5 days", cancelled: "0 seconds" }, false],
+  ];
+
+  await check("each edge of the window, just inside and just outside, for STAFF and SUBCONTRACTOR: site, customer and notes follow the window; job, checklist and history never do", async () => {
+    await rolledBack(async (tx) => {
+      await siteWorld(tx);
+      for (const [label, state, visible] of CASES) {
+        await setJob(tx, SITE.job, state);
+        for (const [role, ctx] of [["STAFF", ctxS], ["SUBCONTRACTOR", ctxC]] as const) {
+          const r = await look(tx, role, ctx);
+          assert(r.job === 1 && r.checklist === 1 && r.history >= 1, `${label}: ${role} must always read the job, checklist and history: ${js(r)}`);
+          assert(r.site === (visible ? 1 : 0), `${label}: ${role} site rows ${r.site}, expected ${visible ? 1 : 0}`);
+          assert(r.otherSite === 0, `${label}: ${role} reads another address of the customer`);
+          const wantCustomer = role === "STAFF" && visible ? 1 : 0;
+          assert(r.customer === wantCustomer && r.notes === wantCustomer, `${label}: ${role} customer ${r.customer} / notes ${r.notes}, expected ${wantCustomer}`);
+        }
+      }
+    });
+  });
+
+  await check("the value of the hidden fields is really gone: line1, contact name, access notes and coordinates cannot be selected outside the window", async () => {
+    await rolledBack(async (tx) => {
+      await siteWorld(tx);
+      await setJob(tx, SITE.job, { status: "DONE", start: "-60 hours", completed: "-48 hours -1 seconds" });
+      for (const [role, ctx] of [["STAFF", ctxS], ["SUBCONTRACTOR", ctxC]] as const) {
+        await exec(tx, "RESET ROLE");
+        await as(tx, role, ctx);
+        const rows = await q(tx, `SELECT line1, line2, postcode, "contactName", "accessNotes", latitude, longitude FROM addresses WHERE "customerId" = '${SITE.cust}' OR id IN ('${SITE.addr}', '${SITE.addr2}')`);
+        assert(rows.length === 0, `${role} still reads ${js(rows)}`);
+        const j = await q<{ addressId: string }>(tx, `SELECT "addressId" FROM jobs WHERE id = '${SITE.job}'`);
+        assert(j.length === 1, `${role} must still read the job row (the app needs the addressId to show "hidden")`);
+        const viaJoin = await q(tx, `SELECT a.line1 FROM jobs j JOIN addresses a ON a.id = j."addressId" WHERE j.id = '${SITE.job}'`);
+        assert(viaJoin.length === 0, `${role} reads the address through a join`);
+      }
+    });
+  });
+
+  await check("managers and SYSTEM are unaffected at every case; another city's manager still sees nothing", async () => {
+    await rolledBack(async (tx) => {
+      await siteWorld(tx);
+      for (const [label, state] of CASES) {
+        await setJob(tx, SITE.job, state);
+        for (const [role, ctx] of [["CITY_MANAGER", cx(siteMgr)], ["ADMIN", { companyId: co.id, userId: adminId }], ["SYSTEM", { companyId: co.id }]] as const) {
+          const r = await look(tx, role, ctx);
+          assert(r.site === 1 && r.customer === 1 && r.notes === 1 && r.job === 1, `${label}: ${role} lost access: ${js(r)}`);
+        }
+        const o = await look(tx, "CITY_MANAGER", cx(otherMgrId, [siteOtherCityId]));
+        assert(o.site === 0 && o.customer === 0 && o.job === 0, `${label}: another city's manager reads it: ${js(o)}`);
+      }
+    });
+  });
+
+  await check("not assigned, assigned away, other city, soft-deleted: nothing, even inside the window", async () => {
+    await rolledBack(async (tx) => {
+      await siteWorld(tx);
+      await setJob(tx, SITE.job, { status: "SCHEDULED", start: "1 hour" });
+      const none = { job: 0, checklist: 0, history: 0, site: 0, otherSite: 0, customer: 0, notes: 0 };
+      // never assigned: a colleague in the same city, and a subcontractor of the same city
+      assert(js(await look(tx, "STAFF", cx(staffPeer))) === js(none), "an unassigned STAFF reads the job or the site");
+      assert(js(await look(tx, "SUBCONTRACTOR", cx(SITE.crew2))) === js(none), "an unassigned subcontractor reads the job or the site");
+      // assigned, but the session's city list does not include the job's city (STAFF scope is by city as well)
+      const wrongCity = await look(tx, "STAFF", cx(staffMe, [siteOtherCityId]));
+      assert(wrongCity.site === 0 && wrongCity.customer === 0 && wrongCity.notes === 0, `STAFF outside the city reads the site: ${js(wrongCity)}`);
+      // the same company's other person and another company's session
+      const alien = await look(tx, "STAFF", { companyId: SZ(900), userId: staffMe, cityIds: [siteCityId] });
+      assert(js(alien) === js(none), "a session of another company reads the job");
+      // soft-deleted job
+      await setJob(tx, SITE.job, { status: "SCHEDULED", start: "1 hour", deleted: true });
+      for (const [role, ctx] of [["STAFF", ctxS], ["SUBCONTRACTOR", ctxC]] as const) {
+        const r = await look(tx, role, ctx);
+        assert(r.site === 0 && r.customer === 0, `${role} reads the site of a deleted job`);
+      }
+      // reassigned away: the assignment row is removed
+      await setJob(tx, SITE.job, { status: "SCHEDULED", start: "1 hour" });
+      await exec(tx, "RESET ROLE");
+      assert((await exec(tx, `DELETE FROM job_assignments WHERE "jobId" = '${SITE.job}' AND "userId" = '${staffMe}'`)) === 1, "fixture: remove the staff assignment");
+      assert(js(await look(tx, "STAFF", ctxS)) === js(none), "STAFF reassigned away still reads the job or the site");
+      const still = await look(tx, "SUBCONTRACTOR", ctxC);
+      assert(still.site === 1 && still.job === 1, "removing one person's assignment must not affect the other");
+      await exec(tx, "RESET ROLE");
+      await exec(tx, `DELETE FROM job_assignments WHERE "jobId" = '${SITE.job}' AND "userId" = '${sub}'`);
+      assert(js(await look(tx, "SUBCONTRACTOR", ctxC)) === js(none), "a subcontractor reassigned away still reads the job or the site");
+    });
+  });
+
+  await check("two jobs at one site: access lasts while either is open or inside its retention; both expired means hidden", async () => {
+    await rolledBack(async (tx) => {
+      await siteWorld(tx);
+      await exec(tx, "RESET ROLE");
+      await exec(tx, `INSERT INTO jobs (id, "companyId", "cityId", "serviceId", "customerId", "addressId", "scheduledStart", "scheduledEnd", "updatedAt")
+                      VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::uuid, now() + interval '30 days', now() + interval '30 days 1 hour', now())`, SITE.job2, co.id, siteCityId, svcId, SITE.cust, SITE.addr);
+      await exec(tx, `ALTER TABLE job_assignments DISABLE TRIGGER job_assignments_slot`);
+      for (const who of [staffMe, sub]) await exec(tx, `INSERT INTO job_assignments (id, "companyId", "cityId", "jobId", "userId", "slotStart", "slotEnd", active)
+                      VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3::uuid, $4::uuid, now(), now() + interval '1 hour', false)`, co.id, siteCityId, SITE.job2, who);
+      await exec(tx, `ALTER TABLE job_assignments ENABLE TRIGGER job_assignments_slot`);
+      const expired = { status: "DONE", start: "-60 hours", completed: "-5 days" };
+      await setJob(tx, SITE.job, expired);
+      const a = await look(tx, "STAFF", ctxS);
+      assert(a.site === 0 && a.customer === 0, "the later job is 30 days away: nothing should show yet");
+      await setJob(tx, SITE.job2, { status: "SCHEDULED", start: "23 hours" });
+      const b = await look(tx, "STAFF", ctxS);
+      const c = await look(tx, "SUBCONTRACTOR", ctxC);
+      assert(b.site === 1 && b.customer === 1 && c.site === 1, "the second job opens its own window");
+      await setJob(tx, SITE.job2, { status: "DONE", start: "-60 hours", completed: "-49 hours" });
+      const d = await look(tx, "STAFF", ctxS);
+      assert(d.site === 0 && d.customer === 0, "both jobs expired: hidden");
+    });
+  });
+
+  await check("a customer or address reached through the person's own lead is not time-limited (SEC-17 scope kept)", async () => {
+    await rolledBack(async (tx) => {
+      await siteWorld(tx);
+      await exec(tx, "RESET ROLE");
+      await exec(tx, `INSERT INTO leads (id, "companyId", "cityId", "serviceId", "customerId", name, phone, channel, status, "assigneeId", "updatedAt")
+                      VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, 'Probe', '+63 900 099 0009', 'DIRECT', 'ASSIGNED', $6::uuid, now())`, SITE.lead, co.id, siteCityId, svcId, SITE.cust, staffMe);
+      await setJob(tx, SITE.job, { status: "DONE", start: "-60 hours", completed: "-30 days" });
+      const r = await look(tx, "STAFF", ctxS);
+      assert(r.customer === 1 && r.notes === 1 && r.site === 1 && r.otherSite === 1, `the lead's customer and every address of it stay readable: ${js(r)}`);
+      const peer = await look(tx, "STAFF", cx(staffPeer));
+      assert(peer.customer === 0 && peer.site === 0, "a colleague without the lead still sees nothing");
+      const c = await look(tx, "SUBCONTRACTOR", ctxC);
+      assert(c.site === 0 && c.customer === 0, "the subcontractor has no lead path");
+    });
+  });
+
+  await check("STAFF may correct the site only inside the window; a subcontractor never writes an address or reads a customer", async () => {
+    await rolledBack(async (tx) => {
+      await siteWorld(tx);
+      const edit = (id: string) => `UPDATE addresses SET "accessNotes" = 'ring twice' WHERE id = '${id}'`;
+      for (const [label, state, visible] of CASES) {
+        await setJob(tx, SITE.job, state);
+        await exec(tx, "RESET ROLE"); await as(tx, "STAFF", ctxS);
+        assert((await exec(tx, edit(SITE.addr))) === (visible ? 1 : 0), `${label}: STAFF address update rows`);
+        assert((await exec(tx, `UPDATE customers SET tags = ARRAY['probe'] WHERE id = '${SITE.cust}'`)) === (visible ? 1 : 0), `${label}: STAFF customer update rows`);
+        await exec(tx, "RESET ROLE"); await as(tx, "SUBCONTRACTOR", ctxC);
+        assert((await exec(tx, edit(SITE.addr))) === 0, `${label}: a subcontractor changed an address`);
+        assert(await count(tx, `SELECT count(*) n FROM customers`) === 0, `${label}: a subcontractor reads customers`);
+      }
+    });
+  });
+
+  await check("the window is one place: job_site_lead_time() = 24 h, job_site_retention() = 48 h, nothing else holds the numbers, and changing a function moves every edge", async () => {
+    await rolledBack(async (tx) => {
+      const [c] = await q<{ lead: string; keep: string }>(tx, `SELECT job_site_lead_time()::text AS lead, job_site_retention()::text AS keep`);
+      assert(c!.lead === "24:00:00" && c!.keep === "48:00:00", `constants are ${js(c)}`);
+      const [lit] = await q<{ n: bigint }>(tx, `SELECT count(*) n FROM pg_proc WHERE (proname LIKE 'app\\_job\\_site\\_%' OR proname = 'app_staff_customer_ids')
+                                                  AND prosrc ~* 'interval|[0-9]+ *hours?'`);
+      assert(Number(lit!.n) === 0, `${lit!.n} app_ functions carry a literal interval`);
+      const exact = async (sql: string) => (await q<{ v: boolean }>(tx, sql))[0]!.v;
+      // exact edges, both ends, with the same now() in the statement: the start is inclusive, the end is exclusive
+      assert(await exact(`SELECT app_job_site_visible('SCHEDULED', now() + job_site_lead_time(), NULL, NULL) v`), "exactly 24 h before the start must be visible");
+      assert(!(await exact(`SELECT app_job_site_visible('SCHEDULED', now() + job_site_lead_time() + interval '1 microsecond', NULL, NULL) v`)), "1 microsecond earlier than the window must be hidden");
+      assert(await exact(`SELECT app_job_site_visible('DONE', now() - interval '3 days', now() - job_site_retention() + interval '1 microsecond', NULL) v`), "1 microsecond before the end must be visible");
+      assert(!(await exact(`SELECT app_job_site_visible('DONE', now() - interval '3 days', now() - job_site_retention(), NULL) v`)), "exactly 48 h after completion must be hidden");
+      assert(!(await exact(`SELECT app_job_site_visible('CANCELLED', now() - interval '3 days', NULL, now() - job_site_retention()) v`)), "exactly 48 h after cancellation must be hidden");
+      assert(!(await exact(`SELECT app_job_site_visible('DONE', now() - interval '3 days', NULL, NULL) v`)), "a DONE job with no completion time must fail closed");
+      assert(!(await exact(`SELECT app_job_site_visible('CANCELLED', now() - interval '3 days', NULL, NULL) v`)), "a CANCELLED job with no cancellation time must fail closed");
+      // change the two numbers: the edges move and nothing else needs to change
+      await exec(tx, `CREATE OR REPLACE FUNCTION job_site_lead_time() RETURNS interval LANGUAGE sql IMMUTABLE AS $$ SELECT interval '12 hours' $$`);
+      await exec(tx, `CREATE OR REPLACE FUNCTION job_site_retention() RETURNS interval LANGUAGE sql IMMUTABLE AS $$ SELECT interval '1 hour' $$`);
+      assert(!(await exact(`SELECT app_job_site_visible('SCHEDULED', now() + interval '13 hours', NULL, NULL) v`)), "with 12 h, 13 h ahead is hidden");
+      assert(await exact(`SELECT app_job_site_visible('SCHEDULED', now() + interval '11 hours', NULL, NULL) v`), "with 12 h, 11 h ahead is visible");
+      assert(await exact(`SELECT app_job_site_visible('DONE', now() - interval '3 days', now() - interval '59 minutes', NULL) v`), "with 1 h retention, 59 minutes after is visible");
+      assert(!(await exact(`SELECT app_job_site_visible('DONE', now() - interval '3 days', now() - interval '61 minutes', NULL) v`)), "with 1 h retention, 61 minutes after is hidden");
+    });
+  });
+
+  await check("app_job_site_windows(): opens at start - 24 h, closes at +48 h (NULL while open), visible matches RLS; only the caller's own jobs; not executable by PUBLIC", async () => {
+    await rolledBack(async (tx) => {
+      await siteWorld(tx);
+      const win = async (role: string, ctx: object) => {
+        await exec(tx, "RESET ROLE"); await as(tx, role, ctx);
+        return q<{ jobId: string; opensAt: Date; closesAt: Date | null; visible: boolean }>(tx, `SELECT * FROM app_job_site_windows(ARRAY['${SITE.job}', '${fx.jobId}']::uuid[])`);
+      };
+      await setJob(tx, SITE.job, { status: "SCHEDULED", start: "30 hours" });
+      let [w] = await win("SUBCONTRACTOR", ctxC);
+      assert(w && w.closesAt === null && w.visible === false, `scheduled in 30 h: ${js(w)}`);
+      const [m] = await q<{ ms: number }>(tx, `SELECT extract(epoch FROM (s."scheduledStart" - $1::timestamptz)) * 1000 AS ms FROM jobs s WHERE id = '${SITE.job}'`, w!.opensAt);
+      assert(Math.round(m!.ms) === 24 * 3_600_000, `opensAt is ${m!.ms} ms before the start, expected 24 h`);
+      await setJob(tx, SITE.job, { status: "DONE", start: "-60 hours", completed: "-10 hours" });
+      [w] = await win("STAFF", ctxS);
+      assert(w && w.visible === true && w.closesAt !== null && Math.abs(w.closesAt.getTime() - Date.now() - 38 * 3_600_000) < 120_000, `done 10 h ago should close in about 38 h: ${js(w)}`);
+      assert((await win("STAFF", ctxS)).length === 1, "the other job id (not mine) must not be listed");
+      assert((await win("STAFF", cx(staffPeer))).length === 0, "an unassigned person gets no rows");
+      const [acl] = await q<{ pub: boolean; app: boolean }>(tx, `SELECT has_function_privilege('public', 'app_job_site_windows(uuid[])', 'EXECUTE') AS pub, has_function_privilege('dispatchly_app', 'app_job_site_windows(uuid[])', 'EXECUTE') AS app`);
+      assert(!acl!.pub && acl!.app, `execute: public ${acl!.pub}, app ${acl!.app}`);
+    });
+  });
+
+  await check("crew job list path: the site lookup is answered from indexes (EXPLAIN, seq scan disabled): no scan of jobs or job_assignments", async () => {
+    await rolledBack(async (tx) => {
+      await siteWorld(tx);
+      await exec(tx, "RESET ROLE"); await as(tx, "STAFF", ctxS);
+      await exec(tx, "SET LOCAL enable_seqscan = off");
+      const plan = async (sql: string) => (await q<{ "QUERY PLAN": string }>(tx, `EXPLAIN ${sql}`)).map((r) => r["QUERY PLAN"]).join("\n");
+      const list = await plan(`SELECT j.id FROM jobs j WHERE j."deletedAt" IS NULL AND j."scheduledStart" >= now() - interval '1 day' AND j."scheduledStart" < now() + interval '14 days' ORDER BY j."scheduledStart", j.id LIMIT 100`);
+      assert(!/Seq Scan/.test(list), `job list:\n${list}`);
+      const site = await plan(`SELECT a.* FROM addresses a WHERE a.id = ANY (ARRAY['${SITE.addr}', '${SITE.addr2}']::uuid[])`);
+      assert(!/Seq Scan/.test(site) && /Index Scan using "?addresses_/.test(site) && /jobs_address_live_idx/.test(site), `site lookup:\n${site}`);
+    });
+  });
+
   console.log(`\n${passed} passed, ${failures.length} failed`);
   if (failures.length) {
     console.log(`failed: ${failures.join("; ")}`);
