@@ -48,6 +48,12 @@ async function rolledBack(fn: (tx: Tx) => Promise<void>) {
 }
 const q = <T>(tx: Tx, sql: string, ...args: unknown[]) => tx.$queryRawUnsafe<T[]>(sql, ...args);
 const exec = (tx: Tx, sql: string, ...args: unknown[]) => tx.$executeRawUnsafe(sql, ...args);
+/** As the owner, inside a rolled-back transaction: put a job in ANY status, skipping the state machine (a fixture, not a transition). */
+async function forceStatus(tx: Tx, jobId: string, status: string) {
+  await exec(tx, `ALTER TABLE jobs DISABLE TRIGGER jobs_state_machine`);
+  await exec(tx, `UPDATE jobs SET status = $2::"JobStatus" WHERE id = $1::uuid`, jobId, status);
+  await exec(tx, `ALTER TABLE jobs ENABLE TRIGGER jobs_state_machine`);
+}
 
 /** Statement must fail with the given SQLSTATE (or message fragment); uses a savepoint so the tx survives. */
 async function expectFail(tx: Tx, label: string, sql: string, expect: string, ...args: unknown[]) {
@@ -64,7 +70,7 @@ async function expectFail(tx: Tx, label: string, sql: string, expect: string, ..
   assert(text.includes(expect), `${label}: expected ${expect}, got: ${text.slice(0, 240)}`);
 }
 
-async function as(tx: Tx, role: string, ctx: { companyId?: string; userId?: string; cityIds?: string[] } = {}) {
+async function as(tx: Tx, role: string, ctx: { companyId?: string; userId?: string; cityIds?: readonly string[] } = {}) {
   await exec(tx, "SET LOCAL ROLE dispatchly_app");
   await q(
     tx,
@@ -145,7 +151,7 @@ async function main() {
   await check("CHECK rejects a non-PHP currency on companies, quotes and invoices", async () => {
     await rolledBack(async (tx) => {
       await expectFail(tx, "company", `UPDATE companies SET currency = 'GBP'`, "companies_currency_php");
-      await expectFail(tx, "quote", `UPDATE quotes SET currency = 'USD' WHERE id = (SELECT id FROM quotes LIMIT 1)`, "quotes_currency_php");
+      await expectFail(tx, "quote", `UPDATE quotes SET currency = 'USD' WHERE id = (SELECT id FROM quotes WHERE status = 'DRAFT' LIMIT 1)`, "quotes_currency_php");
       await expectFail(tx, "invoice", `UPDATE invoices SET currency = 'EUR' WHERE id = (SELECT id FROM invoices LIMIT 1)`, "invoices_currency_php");
     });
   });
@@ -390,7 +396,10 @@ async function main() {
   const [fx] = await prisma.$queryRawUnsafe<Fx[]>(
     `SELECT j.id AS "jobId", j."cityId", i.id AS "invoiceId", a."userId" AS "staffId",
             (SELECT u.id FROM users u JOIN user_cities uc ON uc."userId" = u.id
-              WHERE u.role = 'SUBCONTRACTOR' AND uc."cityId" = j."cityId" ORDER BY u.id LIMIT 1) AS "crewId",
+              WHERE u.role = 'SUBCONTRACTOR' AND uc."cityId" = j."cityId"
+                AND NOT EXISTS (SELECT 1 FROM job_assignments x WHERE x."userId" = u.id AND x.active
+                                  AND tstzrange(x."slotStart", x."slotEnd") && tstzrange(j."scheduledStart" - interval '1 day', j."scheduledEnd" + interval '1 day'))
+              ORDER BY u.id LIMIT 1) AS "crewId",
             (SELECT c.id FROM cities c WHERE c.id <> j."cityId" ORDER BY c.id LIMIT 1) AS "otherCityId"
        FROM jobs j JOIN invoices i ON i."jobId" = j.id
        JOIN job_assignments a ON a."jobId" = j.id AND a."isLead"
@@ -411,7 +420,7 @@ async function main() {
                     VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3::uuid, $4::uuid, 90000)
                     ON CONFLICT ("jobId", "userId") DO UPDATE SET "payoutMinor" = 90000`, co.id, fx.cityId, fx.jobId, fx.crewId);
     await exec(tx, `UPDATE job_assignments SET "payoutMinor" = 50000 WHERE "jobId" = $1::uuid AND "userId" = $2::uuid`, fx.jobId, fx.staffId);
-    await exec(tx, `UPDATE jobs SET status = $2::"JobStatus" WHERE id = $1::uuid`, fx.jobId, jobStatus);
+    await forceStatus(tx, fx.jobId, jobStatus);
   };
   const insertPayment = `INSERT INTO payments (id, "companyId", "cityId", "invoiceId", "amountMinor", status, "updatedAt")
                          VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3::uuid, 10000, 'SUCCEEDED', now())`;
@@ -508,7 +517,8 @@ async function main() {
         await expectFail(tx, `${role} cancels`, `UPDATE jobs SET status = 'CANCELLED' WHERE id = '${fx.jobId}'`, "cannot move job");
         await expectFail(tx, `${role} inserts a job`, `INSERT INTO jobs (id, "companyId", "cityId", "serviceId", "customerId", "addressId", "scheduledStart", "scheduledEnd", "updatedAt")
           SELECT gen_random_uuid(), "companyId", "cityId", "serviceId", "customerId", "addressId", now(), now() + interval '1 hour', now() FROM jobs LIMIT 1`, "row-level security");
-        assert((await exec(tx, `UPDATE jobs SET notes = 'arrived early', "onSiteMinutes" = 5 WHERE id = '${fx.jobId}'`)) === 1, `${role} must be able to update progress notes`);
+        assert((await exec(tx, `UPDATE jobs SET notes = 'arrived early', "customerConfirmedAt" = now() WHERE id = '${fx.jobId}'`)) === 1, `${role} must be able to update progress notes`);
+        await expectFail(tx, `${role} edits the on-site minutes`, `UPDATE jobs SET "onSiteMinutes" = 5 WHERE id = '${fx.jobId}'`, "set by the database");
         assert((await exec(tx, `DELETE FROM jobs WHERE id = '${fx.jobId}'`)) === 0, `${role} deleted a job`);
       }
     });
@@ -542,7 +552,7 @@ async function main() {
       await expectFail(tx, "move to another job", `UPDATE checklist_items SET "jobId" = (SELECT id FROM jobs WHERE id <> '${fx.jobId}' LIMIT 1) WHERE id = $1::uuid`, "another job", id);
       await exec(tx, "RESET ROLE");
       await exec(tx, `UPDATE checklist_items SET done = true, "doneAt" = now(), "doneById" = $2::uuid WHERE "jobId" = $1::uuid`, fx.jobId, fx.crewId);
-      await exec(tx, `UPDATE jobs SET status = 'DONE' WHERE id = $1::uuid`, fx.jobId);
+      await forceStatus(tx, fx.jobId, "DONE");
       await as(tx, "SUBCONTRACTOR", ctxCrew);
       assert((await exec(tx, `UPDATE checklist_items SET done = false, "doneAt" = NULL, "doneById" = NULL WHERE id = $1::uuid`, id)) === 0, "un-ticked an item of a DONE job");
     });
@@ -556,7 +566,7 @@ async function main() {
       await expectFail(tx, "manager adds to IN_PROGRESS job", add, "row-level security", co.id, fx.cityId, fx.jobId);
       assert((await exec(tx, `UPDATE checklist_items SET label = 'renamed' WHERE "jobId" = '${fx.jobId}'`)) > 0, "manager can still edit labels");
       await exec(tx, "RESET ROLE");
-      await exec(tx, `UPDATE jobs SET status = 'SCHEDULED' WHERE id = $1::uuid`, fx.jobId);
+      await forceStatus(tx, fx.jobId, "SCHEDULED");
       await as(tx, "CITY_MANAGER", ctxMgr);
       await exec(tx, add, co.id, fx.cityId, fx.jobId);
       assert((await exec(tx, `DELETE FROM checklist_items WHERE "jobId" = '${fx.jobId}'`)) > 0, "manager should delete items of a SCHEDULED job");
@@ -1728,6 +1738,679 @@ async function main() {
       for (let i = 0; i < 8; i++) await send("0917 702 0001", null, `flood ${i}`);
       assert((await state(victim.leadId)).texts.length === 6, "at most 5 appended messages per lead");
     });
+  });
+
+  // ════════════════════════════════════════════════════════════════════════════════════════════════════════
+  // Phase 3: booking, scheduling and jobs. Every check fails on `main` (the objects and rules do not exist there).
+  // ════════════════════════════════════════════════════════════════════════════════════════════════════════
+  const sa = cities.find((c) => c.slug === "santa-aurelia")!;
+  const mgrSA = await userIn("CITY_MANAGER", sa.id);
+  const oc = cities.find((c) => c.slug === "port-marisol")!;
+  const mgrOC = await userIn("CITY_MANAGER", oc.id);
+  const staffSA = (await prisma.$queryRawUnsafe<{ id: string }[]>(
+    `SELECT u.id FROM users u JOIN user_cities uc ON uc."userId" = u.id WHERE u.role = 'STAFF' AND uc."cityId" = $1::uuid ORDER BY u.id`, sa.id)).map((r) => r.id);
+  const subsSA = (await prisma.$queryRawUnsafe<{ id: string }[]>(
+    `SELECT u.id FROM users u JOIN user_cities uc ON uc."userId" = u.id WHERE u.role = 'SUBCONTRACTOR' AND uc."cityId" = $1::uuid ORDER BY u.id`, sa.id)).map((r) => r.id);
+  assert(staffSA.length >= 3 && subsSA.length >= 2, "need three STAFF and two SUBCONTRACTOR in Santa Aurelia");
+  const [pA, pB, pC] = staffSA as [string, string, string];
+  const [sub1, sub2] = subsSA as [string, string];
+  const adminP3 = adminId;
+  const ctxMgrSA = { companyId: co.id, userId: mgrSA, cityIds: [sa.id] };
+  const ctxAdminP3 = { companyId: co.id, userId: adminP3 };
+  const ctxSys = { companyId: co.id };
+  const ctxOf = (userId: string) => ({ companyId: co.id, userId, cityIds: [sa.id] });
+  const F = (n: number) => `00000000-0000-4000-8000-0000000f${String(n).padStart(4, "0")}`;
+  const T0 = Date.UTC(2027, 2, 1, 0, 0, 0); // a Monday in the future: no seeded job is near it
+  const iso = (hours: number) => new Date(T0 + hours * 3_600_000).toISOString();
+  /** As the owner: a SCHEDULED job in Santa Aurelia starting `startH` hours after T0 for `mins` minutes. */
+  const newJob = async (tx: Tx, n: number, startH: number, mins = 120, svc = svcId) => {
+    await exec(tx, `INSERT INTO jobs (id, "companyId", "cityId", "serviceId", "customerId", "addressId", "scheduledStart", "scheduledEnd", "updatedAt")
+      SELECT $1::uuid, a."companyId", a."cityId", $2::uuid, a."customerId", a.id, $3::timestamptz, $3::timestamptz + make_interval(mins => $4::int), now()
+        FROM addresses a WHERE a."cityId" = $5::uuid ORDER BY a.id LIMIT 1`, F(n), svc, iso(startH), mins, sa.id);
+    return F(n);
+  };
+  const assign = (tx: Tx, jobId: string, userId: string, extra = "") =>
+    exec(tx, `INSERT INTO job_assignments (id, "companyId", "cityId", "jobId", "userId" ${extra ? ", " + extra.split("=")[0] : ""})
+      SELECT gen_random_uuid(), "companyId", "cityId", id, $2::uuid ${extra ? ", " + extra.split("=")[1] : ""} FROM jobs WHERE id = $1::uuid`, jobId, userId);
+  const tick = (tx: Tx, jobId: string) => exec(tx, `UPDATE checklist_items SET done = true, "doneAt" = now() WHERE "jobId" = $1::uuid`, jobId);
+  const addItems = (tx: Tx, jobId: string, n = 2, required = true) => exec(tx,
+    `INSERT INTO checklist_items (id, "companyId", "cityId", "jobId", label, sort, required) SELECT gen_random_uuid(), "companyId", "cityId", id, 'item ' || g, g, $3 FROM jobs, generate_series(1, $2::int) g WHERE id = $1::uuid`, jobId, n, required);
+
+  console.log("\nPhase 3: new objects");
+  await check("scheduling tables exist with RLS on, companyId, UTC timestamps, enums; btree_gist is installed; the app role cannot DELETE history", async () => {
+    const tables = ["time_off", "availability_windows", "service_areas", "checklist_templates", "job_photos", "job_status_events", "schedule_overrides", "user_rating_stats"];
+    for (const t of tables) {
+      const [r] = await prisma.$queryRawUnsafe<{ rls: boolean }[]>(`SELECT relrowsecurity AS rls FROM pg_class WHERE relname = $1 AND relnamespace = 'public'::regnamespace`, t);
+      assert(r?.rls === true, `${t}: missing or RLS off`);
+      const cols = await prisma.$queryRawUnsafe<{ column_name: string; data_type: string }[]>(`SELECT column_name, data_type FROM information_schema.columns WHERE table_name = $1`, t);
+      assert(cols.some((c) => c.column_name === "companyId"), `${t}: no companyId`);
+      assert(cols.filter((c) => c.data_type.startsWith("timestamp")).every((c) => c.data_type === "timestamp with time zone"), `${t}: a timestamp without time zone`);
+    }
+    for (const e of ["TimeOffKind", "TimeOffStatus", "PhotoKind", "PhotoStatus"]) {
+      const [r] = await prisma.$queryRawUnsafe<{ n: bigint }[]>(`SELECT count(*) n FROM pg_type WHERE typname = $1 AND typtype = 'e'`, e);
+      assert(Number(r!.n) === 1, `enum ${e} missing`);
+    }
+    const [ext] = await prisma.$queryRawUnsafe<{ n: bigint }[]>(`SELECT count(*) n FROM pg_extension WHERE extname = 'btree_gist'`);
+    assert(Number(ext!.n) === 1, "btree_gist missing");
+    const [grants] = await prisma.$queryRawUnsafe<{ n: bigint }[]>(
+      `SELECT count(*) n FROM information_schema.role_table_grants WHERE grantee = 'dispatchly_app' AND privilege_type IN ('DELETE', 'UPDATE', 'TRUNCATE')
+         AND table_name IN ('job_status_events', 'schedule_overrides')`);
+    assert(Number(grants!.n) === 0, "the app role can UPDATE or DELETE an append-only history table");
+    const [jp] = await prisma.$queryRawUnsafe<{ n: bigint }[]>(`SELECT count(*) n FROM information_schema.role_table_grants WHERE grantee = 'dispatchly_app' AND privilege_type = 'DELETE' AND table_name IN ('job_photos', 'time_off')`);
+    assert(Number(jp!.n) === 0, "the app role can DELETE photos or time off");
+  });
+  await check("the new functions are executable by dispatchly_app only (not PUBLIC), and pin their search_path", async () => {
+    const fns = ["app_user_visible", "app_job_checklist_apply", "app_in_service_area", "app_company_by_quote_token", "app_quotes_expire_due", "app_schedule_check", "app_schedule_override", "app_distance_km", "app_crew_suggestion"];
+    const rows = await prisma.$queryRawUnsafe<{ proname: string; pub: boolean; app: boolean; cfg: string[] | null }[]>(
+      `SELECT proname, has_function_privilege('public', oid, 'EXECUTE') AS pub, has_function_privilege('dispatchly_app', oid, 'EXECUTE') AS app, proconfig AS cfg
+         FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname = ANY($1::text[])`, fns);
+    assert(rows.length === fns.length, `found ${rows.map((r) => r.proname).join(",")}`);
+    for (const r of rows) {
+      assert(!r.pub && r.app, `${r.proname}: public=${r.pub} app=${r.app}`);
+      assert((r.cfg ?? []).some((c) => c.startsWith("search_path=")), `${r.proname}: search_path not pinned`);
+    }
+  });
+
+  console.log("\nPhase 3: the seeded week");
+  await check("quotes exist in every state; ACCEPTED has a name and time, DECLINED a time, anything sent a send time, EXPIRED ones are past validUntil", async () => {
+    const rows = await prisma.$queryRawUnsafe<{ status: string; n: bigint }[]>(`SELECT status::text, count(*) n FROM quotes GROUP BY 1`);
+    for (const s of ["DRAFT", "SENT", "ACCEPTED", "DECLINED", "EXPIRED"]) assert(rows.some((r) => r.status === s && Number(r.n) > 0), `no ${s} quote`);
+    const [bad] = await prisma.$queryRawUnsafe<{ n: bigint }[]>(
+      `SELECT count(*) n FROM quotes WHERE (status = 'ACCEPTED' AND ("acceptedAt" IS NULL OR "acceptedByName" IS NULL))
+          OR (status = 'DECLINED' AND "declinedAt" IS NULL) OR (status <> 'DRAFT' AND status <> 'DECLINED' AND "sentAt" IS NULL)
+          OR (status = 'EXPIRED' AND "validUntil" > $1::timestamptz)`, new Date(Date.UTC(2026, 5, 1, 9, 0, 0)));
+    assert(Number(bad!.n) === 0, `${bad!.n} quotes with an inconsistent state`);
+  });
+  await check("the working week: bookings and jobs Mon..Sat, a PENDING booking colliding with a job (the seeded conflict), exactly one audited override", async () => {
+    const week = await prisma.$queryRawUnsafe<{ d: string; n: bigint }[]>(
+      `SELECT to_char("scheduledStart" AT TIME ZONE 'Asia/Manila', 'Dy') d, count(*) n FROM jobs WHERE "cityId" = $1::uuid
+        AND "scheduledStart" >= '2026-06-01' AND "scheduledStart" < '2026-06-07' AND reference > 'JOB-000141' GROUP BY 1`, sa.id);
+    for (const d of ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]) assert(week.some((r) => r.d === d), `no story job on ${d}`);
+    const [pend] = await prisma.$queryRawUnsafe<{ id: string; startsAt: Date; endsAt: Date }[]>(`SELECT id, "startsAt", "endsAt" FROM bookings WHERE status = 'PENDING' AND "cityId" = $1::uuid`, sa.id);
+    assert(pend, "no PENDING booking in Santa Aurelia");
+    await rolledBack(async (tx) => {
+      await as(tx, "CITY_MANAGER", ctxMgrSA);
+      const holders = await q<{ userId: string }>(tx, `SELECT "userId" FROM job_assignments WHERE active AND tstzrange("slotStart", "slotEnd") && tstzrange($1::timestamptz, $2::timestamptz + interval '30 minutes') AND "cityId" = $3::uuid`, pend.startsAt, pend.endsAt, sa.id);
+      assert(holders.length >= 1, "nobody holds a slot that collides with the pending booking");
+      const hit = await q<{ kind: string }>(tx, `SELECT kind FROM app_schedule_check($1::uuid, $2::uuid, $3::timestamptz, $4::timestamptz)`, holders[0]!.userId, sa.id, pend.startsAt, pend.endsAt);
+      assert(hit.some((h) => h.kind === "DOUBLE_BOOKED"), `the colliding person is not reported: ${js(hit)}`);
+      const sug = await q<{ userId: string; isFree: boolean }>(tx, `SELECT "userId", "isFree" FROM app_crew_suggestion($1::uuid, (SELECT "serviceId" FROM jobs WHERE "cityId" = $1::uuid LIMIT 1), $2::timestamptz, $3::timestamptz, NULL, NULL, 20)`, sa.id, pend.startsAt, pend.endsAt);
+      assert(sug.length > 0, "no crew suggestion for the pending booking");
+    });
+    const ov = await prisma.$queryRawUnsafe<{ id: string; reason: string; actorId: string }[]>(`SELECT id, reason, "actorId" FROM schedule_overrides`);
+    assert(ov.length === 1 && ov[0]!.reason.length >= 5, `expected one override with a reason, got ${ov.length}`);
+    const [aud] = await prisma.$queryRawUnsafe<{ n: bigint }[]>(`SELECT count(*) n FROM audit_logs WHERE action = 'OVERRIDE' AND entity = 'schedule_override' AND "entityId" = $1 AND "actorId" = $2::uuid AND reason = $3`, ov[0]!.id, ov[0]!.actorId, ov[0]!.reason);
+    assert(Number(aud!.n) === 1, "the override has no audit row");
+  });
+  await check("nobody is double-booked in the seed (except the one override), every finished job has a status history, time off shows all four states", async () => {
+    const [dbl] = await prisma.$queryRawUnsafe<{ n: bigint }[]>(
+      `SELECT count(*) n FROM job_assignments a JOIN job_assignments b ON a."userId" = b."userId" AND a.id < b.id AND a.active AND b.active
+        AND tstzrange(a."slotStart", a."slotEnd") && tstzrange(b."slotStart", b."slotEnd") WHERE a."overrideId" IS NULL AND b."overrideId" IS NULL`);
+    assert(Number(dbl!.n) === 0, `${dbl!.n} overlapping pairs without an override`);
+    const [hist] = await prisma.$queryRawUnsafe<{ n: bigint }[]>(`SELECT count(*) n FROM jobs j WHERE j.status IN ('DONE', 'PAID') AND NOT EXISTS (SELECT 1 FROM job_status_events e WHERE e."jobId" = j.id AND e."toStatus" = 'DONE')`);
+    assert(Number(hist!.n) === 0, "a finished job has no DONE event");
+    const st = (await prisma.$queryRawUnsafe<{ status: string }[]>(`SELECT DISTINCT status::text FROM time_off`)).map((r) => r.status).sort();
+    assert(js(st) === js(["APPROVED", "CANCELLED", "PENDING", "REJECTED"]), js(st));
+  });
+  await check("seed reference data: service areas (one service-specific), checklist templates per service, photos READY with bound keys, ratings, coordinates", async () => {
+    const [a] = await prisma.$queryRawUnsafe<{ n: bigint; s: bigint }[]>(`SELECT count(*) n, count("serviceId") s FROM service_areas`);
+    assert(Number(a!.n) >= 12 && Number(a!.s) >= 1, js(a));
+    const t = await prisma.$queryRawUnsafe<{ n: bigint }[]>(`SELECT count(DISTINCT "serviceId") n FROM checklist_templates WHERE active`);
+    assert(Number(t[0]!.n) === 6, `templates cover ${t[0]!.n} services`);
+    const [p] = await prisma.$queryRawUnsafe<{ n: bigint; k: bigint; bad: bigint }[]>(
+      `SELECT count(*) n, count(DISTINCT kind) k, count(*) FILTER (WHERE status <> 'READY' OR "readyAt" IS NULL OR "storageKey" NOT LIKE 'jobs/' || "companyId" || '/' || "jobId" || '/%') bad FROM job_photos`);
+    assert(Number(p!.n) > 20 && Number(p!.k) === 2 && Number(p!.bad) === 0, js(p));
+    const [r] = await prisma.$queryRawUnsafe<{ n: bigint }[]>(`SELECT count(*) n FROM user_rating_stats r JOIN users u ON u.id = r."userId" WHERE u.role IN ('STAFF', 'SUBCONTRACTOR')`);
+    assert(Number(r!.n) === 20, `ratings for ${r!.n} crew`);
+    const [g] = await prisma.$queryRawUnsafe<{ n: bigint }[]>(`SELECT count(*) n FROM addresses WHERE latitude IS NULL OR longitude IS NULL`);
+    assert(Number(g!.n) === 0, `${g!.n} addresses without coordinates`);
+  });
+
+  console.log("\nPhase 3: double-booking is impossible without a manager override");
+  await check("overlapping windows are refused (23P01, also for the owner); the travel buffer (30 min in Santa Aurelia) is part of the window; other people and other days are fine", async () => {
+    await rolledBack(async (tx) => {
+      const j1 = await newJob(tx, 1, 0, 120);           // 00:00-02:00, busy until 02:30
+      await assign(tx, j1, pA);
+      const j2 = await newJob(tx, 2, 1, 60);            // overlaps
+      await expectFail(tx, "overlap", `INSERT INTO job_assignments (id, "companyId", "cityId", "jobId", "userId") SELECT gen_random_uuid(), "companyId", "cityId", id, '${pA}' FROM jobs WHERE id = '${j2}'`, "23P01");
+      const j3 = await newJob(tx, 3, 2.25, 60);         // starts 15 min after j1 ends: inside the buffer
+      await expectFail(tx, "inside the buffer", `INSERT INTO job_assignments (id, "companyId", "cityId", "jobId", "userId") SELECT gen_random_uuid(), "companyId", "cityId", id, '${pA}' FROM jobs WHERE id = '${j3}'`, "23P01");
+      const j4 = await newJob(tx, 4, 2.5, 60);          // exactly buffer after: allowed
+      await assign(tx, j4, pA);
+      await assign(tx, j2, pB);                          // another person, same time: allowed
+      const j5 = await newJob(tx, 5, 24, 60);           // next day: allowed
+      await assign(tx, j5, pA);
+      const [w] = await q<{ ss: Date; se: Date }>(tx, `SELECT "slotStart" ss, "slotEnd" se FROM job_assignments WHERE "jobId" = $1::uuid`, j1);
+      assert(w!.se.getTime() - w!.ss.getTime() === 150 * 60_000, "the slot is the job plus 30 minutes");
+    });
+  });
+  await check("the database fills the window itself: whatever the app writes in slotStart / slotEnd / active is overwritten; the exclusion constraint exists", async () => {
+    await rolledBack(async (tx) => {
+      const j = await newJob(tx, 1, 0, 60);
+      await exec(tx, `INSERT INTO job_assignments (id, "companyId", "cityId", "jobId", "userId", "slotStart", "slotEnd", active) SELECT gen_random_uuid(), "companyId", "cityId", id, '${pA}', '2000-01-01', '2000-01-02', false FROM jobs WHERE id = '${j}'`);
+      const [r] = await q<{ ss: Date; active: boolean }>(tx, `SELECT "slotStart" ss, active FROM job_assignments WHERE "jobId" = $1::uuid`, j);
+      assert(r!.ss.toISOString() === iso(0) && r!.active === true, js(r));
+    });
+    const [c] = await prisma.$queryRawUnsafe<{ def: string }[]>(`SELECT pg_get_constraintdef(oid) def FROM pg_constraint WHERE conname = 'job_assignments_no_double_booking' AND contype = 'x'`);
+    assert(c && c.def.includes("gist") && c.def.includes("tstzrange"), js(c));
+  });
+  await check("a cancelled job releases its slot; a reschedule re-checks and moves the slot; a reschedule into a conflict is refused", async () => {
+    await rolledBack(async (tx) => {
+      const j1 = await newJob(tx, 1, 0, 120);
+      await assign(tx, j1, pA);
+      const j2 = await newJob(tx, 2, 1, 60);
+      await exec(tx, `UPDATE jobs SET status = 'CANCELLED', "cancelReason" = 'customer changed their mind' WHERE id = $1::uuid`, j1);
+      await assign(tx, j2, pA);                          // j1 no longer holds the slot
+      const j3 = await newJob(tx, 3, 10, 60);
+      await assign(tx, j3, pA);
+      await expectFail(tx, "reschedule onto j2", `UPDATE jobs SET "scheduledStart" = '${iso(1)}', "scheduledEnd" = '${iso(2)}' WHERE id = '${j3}'`, "23P01");
+      await exec(tx, `UPDATE jobs SET "scheduledStart" = $2::timestamptz, "scheduledEnd" = $3::timestamptz WHERE id = $1::uuid`, j3, iso(20), iso(21));
+      const [s] = await q<{ ss: Date }>(tx, `SELECT "slotStart" ss FROM job_assignments WHERE "jobId" = $1::uuid`, j3);
+      assert(s!.ss.toISOString() === iso(20), "the slot did not follow the job");
+    });
+  });
+  await check("race: two sessions booking the same person at once, exactly one succeeds", async () => {
+    const mk = async (n: number) => prisma.$executeRawUnsafe(
+      `INSERT INTO jobs (id, "companyId", "cityId", "serviceId", "customerId", "addressId", "scheduledStart", "scheduledEnd", "updatedAt")
+       SELECT $1::uuid, a."companyId", a."cityId", $2::uuid, a."customerId", a.id, $3::timestamptz, $3::timestamptz + interval '2 hours', now() FROM addresses a WHERE a."cityId" = $4::uuid ORDER BY a.id LIMIT 1`, F(n), svcId, iso(500), sa.id);
+    try {
+      await mk(901); await mk(902);
+      const run = (n: number) => prisma.$transaction(async (tx) => {
+        await exec(tx, `INSERT INTO job_assignments (id, "companyId", "cityId", "jobId", "userId") SELECT gen_random_uuid(), "companyId", "cityId", id, '${pC}' FROM jobs WHERE id = $1::uuid`, F(n));
+      }).then(() => "ok", (e) => (String((e as Error).message).includes("23P01") ? "refused" : `other: ${(e as Error).message.slice(0, 120)}`));
+      const res = await Promise.all([run(901), run(902)]);
+      assert(res.filter((r) => r === "ok").length === 1 && res.filter((r) => r === "refused").length === 1, js(res));
+    } finally {
+      await prisma.$executeRawUnsafe(`DELETE FROM jobs WHERE id = ANY($1::uuid[])`, [F(901), F(902)]);
+    }
+  });
+  await check("manager override: needs ADMIN or CITY_MANAGER and a reason, records actor + conflicts, writes the audit row, lets THAT assignment overlap, and is used once", async () => {
+    await rolledBack(async (tx) => {
+      const j1 = await newJob(tx, 1, 0, 120); await assign(tx, j1, pA);
+      const j2 = await newJob(tx, 2, 1, 60);
+      const call = (reason: string, user = pA, job = j2) => q<{ id: string }>(tx, `SELECT app_schedule_override($1::uuid, $2::uuid, $3::timestamptz, $4::timestamptz, $5) AS id`, job, user, iso(1), iso(2), reason);
+      for (const [role, ctx] of [["STAFF", ctxOf(pB)], ["SUBCONTRACTOR", ctxOf(sub1)], ["SYSTEM", ctxSys]] as const) {
+        await exec(tx, "RESET ROLE"); await as(tx, role, ctx);
+        await expectFail(tx, `${role} overrides`, `SELECT app_schedule_override('${j2}', '${pA}', '${iso(1)}', '${iso(2)}', 'because I said so')`, "42501");
+      }
+      await exec(tx, "RESET ROLE"); await as(tx, "CITY_MANAGER", ctxMgrSA);
+      await expectFail(tx, "no reason", `SELECT app_schedule_override('${j2}', '${pA}', '${iso(1)}', '${iso(2)}', '  ')`, "at least 5");
+      await expectFail(tx, "nothing to override", `SELECT app_schedule_override('${j2}', '${pB}', '${iso(1)}', '${iso(2)}', 'no conflict for this one')`, "nothing to override");
+      const [o] = await call("Customer insisted; the first crew member leaves at 10:00");
+      await exec(tx, "RESET ROLE");
+      const [row] = await q<{ actorId: string; reason: string; conflicts: { kind: string }[] }>(tx, `SELECT "actorId", reason, conflicts FROM schedule_overrides WHERE id = $1::uuid`, o!.id);
+      assert(row!.actorId === mgrSA && row!.conflicts[0]?.kind === "DOUBLE_BOOKED", js(row));
+      const [aud] = await q<{ actorId: string; reason: string; action: string }>(tx, `SELECT "actorId", reason, action::text FROM audit_logs WHERE "entityId" = $1`, o!.id);
+      assert(aud && aud.action === "OVERRIDE" && aud.actorId === mgrSA && aud.reason === row!.reason, js(aud));
+      await assign(tx, j2, pA);                                          // now allowed: the trigger attaches the override
+      const [a] = await q<{ overrideId: string | null }>(tx, `SELECT "overrideId" FROM job_assignments WHERE "jobId" = $1::uuid AND "userId" = $2::uuid`, j2, pA);
+      assert(a!.overrideId === o!.id, "override not attached");
+      // a NORMAL booking cannot overlap the overridden one either
+      const j3 = await newJob(tx, 3, 1.5, 30);
+      await expectFail(tx, "normal row vs overridden row", `INSERT INTO job_assignments (id, "companyId", "cityId", "jobId", "userId") SELECT gen_random_uuid(), "companyId", "cityId", id, '${pA}' FROM jobs WHERE id = '${j3}'`, "23P01");
+      // the override covers its own job and person only
+      await expectFail(tx, "another person (or a second use)", `INSERT INTO job_assignments (id, "companyId", "cityId", "jobId", "userId", "overrideId") SELECT gen_random_uuid(), "companyId", "cityId", id, '${pB}', '${o!.id}' FROM jobs WHERE id = '${j2}'`, "23");
+      // append-only, and not reusable by a second assignment
+      await expectFail(tx, "edit", `UPDATE schedule_overrides SET reason = 'edited later' WHERE id = '${o!.id}'`, "append-only");
+      await expectFail(tx, "delete", `DELETE FROM schedule_overrides WHERE id = '${o!.id}'`, "append-only");
+      // moving the job outside the approved window drops the override: back to a conflict check
+      const j4 = await newJob(tx, 4, 30, 60); await assign(tx, j4, pA);
+      await expectFail(tx, "moved outside the window", `UPDATE jobs SET "scheduledStart" = '${iso(30)}'::timestamptz, "scheduledEnd" = '${iso(31)}' WHERE id = '${j2}'`, "23P01");
+    });
+  });
+  await check("a crew member cannot book anyone, and the refusal does not tell them who is busy (the policy refuses, not the conflict check)", async () => {
+    await rolledBack(async (tx) => {
+      const j1 = await newJob(tx, 1, 0, 120); await assign(tx, j1, pA);
+      const j2 = await newJob(tx, 2, 1, 60);
+      for (const [role, ctx] of [["STAFF", ctxOf(pB)], ["SUBCONTRACTOR", ctxOf(sub1)]] as const) {
+        await exec(tx, "RESET ROLE"); await as(tx, role, ctx);
+        await expectFail(tx, `${role} books a colleague`, `INSERT INTO job_assignments (id, "companyId", "cityId", "jobId", "userId") VALUES (gen_random_uuid(), '${co.id}', '${sa.id}', '${j2}', '${pA}')`, "row-level security");
+        await expectFail(tx, `${role} checks the schedule`, `SELECT * FROM app_schedule_check('${pA}', '${sa.id}', '${iso(0)}', '${iso(1)}')`, "42501");
+      }
+    });
+  });
+  await check("the schedule check lists DOUBLE_BOOKED, TIME_OFF (approved only) and OUTSIDE_HOURS; availability windows cover extra hours; a manager of another city is refused", async () => {
+    await rolledBack(async (tx) => {
+      const j1 = await newJob(tx, 1, 1, 60);              // 01:00 UTC = 09:00 Manila
+      await assign(tx, j1, pA);
+      await exec(tx, `INSERT INTO time_off (id, "companyId", "userId", kind, status, "startsAt", "endsAt", "decidedById", "decidedAt", "updatedAt") VALUES ($1::uuid, $2::uuid, $3::uuid, 'VACATION', 'APPROVED', $4::timestamptz, $5::timestamptz, $6::uuid, now(), now())`, F(70), co.id, pA, iso(48), iso(72), mgrSA);
+      await exec(tx, `INSERT INTO time_off (id, "companyId", "userId", kind, status, "startsAt", "endsAt", "updatedAt") VALUES ($1::uuid, $2::uuid, $3::uuid, 'VACATION', 'PENDING', $4::timestamptz, $5::timestamptz, now())`, F(71), co.id, pA, iso(96), iso(120));
+      const day = [["08:00", "12:00"], ["13:00", "17:00"]];
+      await exec(tx, `UPDATE users SET "workingHours" = $2::jsonb WHERE id = $1::uuid`, pA, JSON.stringify({ mon: day, tue: day, wed: day, thu: day, fri: day }));
+      await exec(tx, "RESET ROLE"); await as(tx, "CITY_MANAGER", ctxMgrSA);
+      const kinds = async (a: number, b: number) => (await q<{ kind: string }>(tx, `SELECT kind FROM app_schedule_check($1::uuid, $2::uuid, $3::timestamptz, $4::timestamptz)`, pA, sa.id, iso(a), iso(b))).map((r) => r.kind).sort();
+      assert(js(await kinds(1.5, 2.5)) === js(["DOUBLE_BOOKED"]), "double booked inside the buffer");
+      assert(js(await kinds(3, 3.5)) === js([]), "free Monday 11:00-11:30 Manila");
+      assert(js(await kinds(48.5, 49.5)) === js(["TIME_OFF"]), "approved time off");
+      assert(js(await kinds(96.5, 97.5)) === js([]), "pending time off does not block: " + js(await kinds(96.5, 97.5)));
+      assert(js(await kinds(12, 13)) === js(["OUTSIDE_HOURS"]), "20:00-21:00 Manila is outside the hours");
+      await exec(tx, "RESET ROLE");
+      await exec(tx, `INSERT INTO availability_windows (id, "companyId", "userId", "startsAt", "endsAt") VALUES ($1::uuid, $2::uuid, $3::uuid, $4::timestamptz, $5::timestamptz)`, F(72), co.id, pA, iso(11), iso(15));
+      await as(tx, "CITY_MANAGER", ctxMgrSA);
+      assert(js(await kinds(12, 13)) === js([]), "an availability window covers the extra hours");
+      await exec(tx, "RESET ROLE"); await as(tx, "CITY_MANAGER", { companyId: co.id, userId: mgrOC, cityIds: [oc.id] });
+      await expectFail(tx, "another city's manager", `SELECT * FROM app_schedule_check('${pA}', '${sa.id}', '${iso(0)}', '${iso(1)}')`, "42501");
+    });
+  });
+
+  console.log("\nPhase 3: job state machine and the DONE rule");
+  await check("a job moves SCHEDULED -> IN_PROGRESS -> DONE -> PAID one step at a time; skipping, going back, a reopen by crew and a cancel without a reason are refused", async () => {
+    await rolledBack(async (tx) => {
+      const j = await newJob(tx, 1, 0, 120); await assign(tx, j, pA); await addItems(tx, j, 2);
+      await expectFail(tx, "SCHEDULED -> DONE", `UPDATE jobs SET status = 'DONE' WHERE id = '${j}'`, "cannot move from SCHEDULED to DONE");
+      await expectFail(tx, "SCHEDULED -> PAID", `UPDATE jobs SET status = 'PAID' WHERE id = '${j}'`, "cannot move from SCHEDULED to PAID");
+      await exec(tx, `UPDATE jobs SET status = 'IN_PROGRESS' WHERE id = $1::uuid`, j);
+      await expectFail(tx, "back to SCHEDULED", `UPDATE jobs SET status = 'SCHEDULED' WHERE id = '${j}'`, "cannot move from IN_PROGRESS to SCHEDULED");
+      await expectFail(tx, "DONE with the checklist open", `UPDATE jobs SET status = 'DONE' WHERE id = '${j}'`, "incomplete checklist");
+      await tick(tx, j);
+      await exec(tx, `UPDATE jobs SET status = 'DONE' WHERE id = $1::uuid`, j);
+      await expectFail(tx, "PAID without a payment", `UPDATE jobs SET status = 'PAID' WHERE id = '${j}'`, "without a successful payment");
+      await exec(tx, "RESET ROLE"); await as(tx, "STAFF", ctxOf(pA));
+      await expectFail(tx, "crew reopens", `UPDATE jobs SET status = 'IN_PROGRESS' WHERE id = '${j}'`, "cannot move job");
+      await exec(tx, "RESET ROLE"); await as(tx, "CITY_MANAGER", ctxMgrSA);
+      await exec(tx, `UPDATE jobs SET status = 'IN_PROGRESS' WHERE id = $1::uuid`, j);   // a manager reopens
+      const [r] = await q<{ completedAt: Date | null; onSiteMinutes: number | null }>(tx, `SELECT "completedAt", "onSiteMinutes" FROM jobs WHERE id = $1::uuid`, j);
+      assert(r!.completedAt === null && r!.onSiteMinutes === null, "a reopened job keeps completion data");
+      await exec(tx, "RESET ROLE");
+      const j2 = await newJob(tx, 2, 10, 60);
+      await expectFail(tx, "cancel without a reason", `UPDATE jobs SET status = 'CANCELLED' WHERE id = '${j2}'`, "jobs_cancel_shape");
+      await exec(tx, `UPDATE jobs SET status = 'CANCELLED', "cancelReason" = 'the customer moved away' WHERE id = $1::uuid`, j2);
+      const [c] = await q<{ cancelledAt: Date | null }>(tx, `SELECT "cancelledAt" FROM jobs WHERE id = $1::uuid`, j2);
+      assert(c!.cancelledAt !== null, "cancelledAt not stamped");
+      await expectFail(tx, "cancelled is final", `UPDATE jobs SET status = 'IN_PROGRESS' WHERE id = '${j2}'`, "cannot move from CANCELLED");
+      await expectFail(tx, "a new job starts SCHEDULED", `INSERT INTO jobs (id, "companyId", "cityId", "serviceId", "customerId", "addressId", status, "scheduledStart", "scheduledEnd", "updatedAt")
+        SELECT '${F(3)}', "companyId", "cityId", "serviceId", "customerId", "addressId", 'DONE', now(), now() + interval '1 hour', now() FROM jobs WHERE id = '${j}'`, "starts SCHEDULED");
+    });
+  });
+  await check("timestamps: the database stamps startedAt, completedAt and onSiteMinutes for crew (their own values are ignored) and refuses later edits; every step is in the append-only history", async () => {
+    await rolledBack(async (tx) => {
+      const j = await newJob(tx, 1, 0, 120); await assign(tx, j, pA); await addItems(tx, j, 2);
+      await exec(tx, "RESET ROLE"); await as(tx, "STAFF", ctxOf(pA));
+      await exec(tx, `UPDATE jobs SET status = 'IN_PROGRESS', "startedAt" = '2000-01-01T00:00:00Z' WHERE id = $1::uuid`, j);
+      const [a] = await q<{ startedAt: Date }>(tx, `SELECT "startedAt" FROM jobs WHERE id = $1::uuid`, j);
+      assert(Math.abs(a!.startedAt.getTime() - Date.now()) < 120_000, `startedAt = ${a!.startedAt.toISOString()}, not the database clock`);
+      await expectFail(tx, "rewind startedAt", `UPDATE jobs SET "startedAt" = now() - interval '5 hours' WHERE id = '${j}'`, "set by the database");
+      await exec(tx, `UPDATE checklist_items SET done = true, "doneAt" = now(), "doneById" = '${pA}' WHERE "jobId" = '${j}'`);
+      await exec(tx, `UPDATE jobs SET status = 'DONE', "completedAt" = '2000-01-02T00:00:00Z', "onSiteMinutes" = 9999 WHERE id = $1::uuid`, j);
+      const [b] = await q<{ completedAt: Date; onSiteMinutes: number }>(tx, `SELECT "completedAt", "onSiteMinutes" FROM jobs WHERE id = $1::uuid`, j);
+      assert(Math.abs(b!.completedAt.getTime() - Date.now()) < 120_000 && b!.onSiteMinutes < 5, js(b));
+      const ev = await q<{ fromStatus: string | null; toStatus: string; actorId: string | null }>(tx, `SELECT "fromStatus", "toStatus", "actorId" FROM job_status_events WHERE "jobId" = $1::uuid ORDER BY "at", "toStatus"`, j);
+      assert(ev.length === 3 && ev.some((e) => e.toStatus === "DONE" && e.fromStatus === "IN_PROGRESS" && e.actorId === pA), js(ev));
+      await expectFail(tx, "crew writes history", `INSERT INTO job_status_events (id, "companyId", "cityId", "jobId", "toStatus", at) SELECT gen_random_uuid(), "companyId", "cityId", id, 'PAID', now() FROM jobs WHERE id = '${j}'`, "permission denied");
+      await exec(tx, "RESET ROLE");
+      await expectFail(tx, "owner edits history", `UPDATE job_status_events SET "toStatus" = 'PAID'`, "append-only");
+      await expectFail(tx, "owner deletes history", `DELETE FROM job_status_events WHERE "jobId" = '${j}'`, "append-only");
+    });
+  });
+  await check("DONE needs every REQUIRED item ticked (optional ones may stay open); a service with a template cannot finish with an empty checklist; `required` is frozen once the job starts", async () => {
+    await rolledBack(async (tx) => {
+      const j = await newJob(tx, 1, 0, 60); await assign(tx, j, pA);
+      await addItems(tx, j, 2, true); await addItems(tx, j, 1, false);
+      await exec(tx, `UPDATE jobs SET status = 'IN_PROGRESS' WHERE id = $1::uuid`, j);
+      await exec(tx, `UPDATE checklist_items SET done = true, "doneAt" = now() WHERE "jobId" = $1::uuid AND required AND sort = 1`, j);
+      await expectFail(tx, "one required item open", `UPDATE jobs SET status = 'DONE' WHERE id = '${j}'`, "incomplete checklist");
+      await exec(tx, `UPDATE checklist_items SET done = true, "doneAt" = now() WHERE "jobId" = $1::uuid AND required`, j);
+      await exec(tx, `UPDATE jobs SET status = 'DONE' WHERE id = $1::uuid`, j);                       // the optional item is still open
+      const j2 = await newJob(tx, 2, 20, 60);
+      await exec(tx, `UPDATE jobs SET status = 'IN_PROGRESS' WHERE id = $1::uuid`, j2);
+      await expectFail(tx, "empty checklist, service has a template", `UPDATE jobs SET status = 'DONE' WHERE id = '${j2}'`, "without its checklist");
+      // a service with no template needs no checklist
+      await exec(tx, `INSERT INTO services (id, "companyId", name, slug, "updatedAt") SELECT '${F(60)}', "companyId", 'Probe service', 'probe-service', now() FROM jobs WHERE id = '${j2}'`);
+      const j3 = await newJob(tx, 3, 30, 60, F(60));
+      await exec(tx, `UPDATE jobs SET status = 'IN_PROGRESS' WHERE id = $1::uuid`, j3);
+      await exec(tx, `UPDATE jobs SET status = 'DONE' WHERE id = $1::uuid`, j3);
+      // `required` frozen
+      const j4 = await newJob(tx, 4, 40, 60); await addItems(tx, j4, 1, true);
+      await exec(tx, "RESET ROLE"); await as(tx, "CITY_MANAGER", ctxMgrSA);
+      assert((await exec(tx, `UPDATE checklist_items SET required = false WHERE "jobId" = $1::uuid`, j4)) === 1, "a manager may waive an item before the job starts");
+      await exec(tx, `UPDATE checklist_items SET required = true WHERE "jobId" = $1::uuid`, j4);
+      await exec(tx, "RESET ROLE");
+      await exec(tx, `UPDATE jobs SET status = 'IN_PROGRESS' WHERE id = $1::uuid`, j4);
+      await as(tx, "CITY_MANAGER", ctxMgrSA);
+      await expectFail(tx, "waive after start", `UPDATE checklist_items SET required = false WHERE "jobId" = '${j4}'`, "cannot be waived");
+    });
+  });
+  await check("app_job_checklist_apply copies the service's templates (company-wide + this city's) once, and only into a job that has none", async () => {
+    await rolledBack(async (tx) => {
+      const [exp] = await q<{ n: bigint }>(tx, `SELECT count(*) n FROM checklist_templates WHERE "serviceId" = $1::uuid AND active AND ("cityId" IS NULL OR "cityId" = $2::uuid)`, svcId, sa.id);
+      const j = await newJob(tx, 1, 0, 60);
+      await as(tx, "CITY_MANAGER", ctxMgrSA);
+      const [r1] = await q<{ n: number }>(tx, `SELECT app_job_checklist_apply($1::uuid) n`, j);
+      const [r2] = await q<{ n: number }>(tx, `SELECT app_job_checklist_apply($1::uuid) n`, j);
+      assert(r1!.n === Number(exp!.n) && r1!.n >= 5 && r2!.n === 0, `first ${r1!.n}, second ${r2!.n}, expected ${exp!.n}`);
+      await exec(tx, "RESET ROLE"); await as(tx, "CITY_MANAGER", { companyId: co.id, userId: mgrOC, cityIds: [oc.id] });
+      const j2 = await newJob(tx, 2, 5, 60);
+      const [r3] = await q<{ n: number }>(tx, `SELECT app_job_checklist_apply($1::uuid) n`, j2);
+      assert(r3!.n === 0, "another city's manager copied a checklist onto a job they cannot see");
+    });
+  });
+
+  console.log("\nPhase 3: quotes (acceptance, expiry) and bookings");
+  const mkQuoteSql = (id: string, status: string, extra = "") =>
+    `INSERT INTO quotes (id, "companyId", "cityId", "customerId", status, lines, "subtotalMinor", "totalMinor", "publicToken", "sentAt" ${extra ? ", " + extra.split("|")[0] : ""}, "updatedAt")
+     SELECT '${id}', c."companyId", c."cityId", c.id, '${status}', '[{"description":"x","qty":1,"unitPriceMinor":100000,"totalMinor":100000}]', 100000, 100000, 'probe-token-${id.slice(-4)}',
+            ${status === "DRAFT" ? "NULL" : "now() - interval '1 day'"} ${extra ? ", " + extra.split("|")[1] : ""}, now()
+       FROM customers c WHERE c."cityId" = '${sa.id}' ORDER BY c.id LIMIT 1`;
+  await check("quote status: DRAFT -> SENT -> ACCEPTED | DECLINED | EXPIRED; accepting needs the customer's name and a quote that has not expired; the price freezes once sent", async () => {
+    await rolledBack(async (tx) => {
+      await exec(tx, mkQuoteSql(F(10), "DRAFT"));
+      await expectFail(tx, "DRAFT -> ACCEPTED", `UPDATE quotes SET status = 'ACCEPTED', "acceptedByName" = 'Jo Cruz' WHERE id = '${F(10)}'`, "cannot move from DRAFT to ACCEPTED");
+      await exec(tx, `UPDATE quotes SET "subtotalMinor" = 200000, "totalMinor" = 200000 WHERE id = $1::uuid`, F(10));      // a draft is editable
+      await exec(tx, `UPDATE quotes SET status = 'SENT', "validUntil" = now() + interval '7 days' WHERE id = $1::uuid`, F(10));
+      const [s] = await q<{ sentAt: Date | null }>(tx, `SELECT "sentAt" FROM quotes WHERE id = $1::uuid`, F(10));
+      assert(s!.sentAt !== null, "sentAt not stamped");
+      await expectFail(tx, "price edit after sending", `UPDATE quotes SET "subtotalMinor" = 1, "totalMinor" = 1 WHERE id = '${F(10)}'`, "frozen");
+      await expectFail(tx, "token swap after sending", `UPDATE quotes SET "publicToken" = 'x' WHERE id = '${F(10)}'`, "frozen");
+      await expectFail(tx, "accept without a name", `UPDATE quotes SET status = 'ACCEPTED' WHERE id = '${F(10)}'`, "quotes_acceptance_shape");
+      await exec(tx, `UPDATE quotes SET status = 'ACCEPTED', "acceptedByName" = 'Jo Cruz' WHERE id = $1::uuid`, F(10));
+      const [a] = await q<{ acceptedAt: Date | null }>(tx, `SELECT "acceptedAt" FROM quotes WHERE id = $1::uuid`, F(10));
+      assert(a!.acceptedAt !== null, "acceptedAt not stamped");
+      await expectFail(tx, "ACCEPTED is final", `UPDATE quotes SET status = 'SENT' WHERE id = '${F(10)}'`, "cannot move from ACCEPTED to SENT");
+      await exec(tx, mkQuoteSql(F(11), "SENT", `"validUntil"|now() - interval '1 hour'`));
+      await expectFail(tx, "accept after expiry", `UPDATE quotes SET status = 'ACCEPTED', "acceptedByName" = 'Jo Cruz' WHERE id = '${F(11)}'`, "has expired");
+      await exec(tx, mkQuoteSql(F(12), "SENT", `"validUntil"|now() + interval '3 days'`));
+      await exec(tx, `UPDATE quotes SET status = 'DECLINED', "declineReason" = 'too expensive' WHERE id = $1::uuid`, F(12));
+      const [d] = await q<{ declinedAt: Date | null }>(tx, `SELECT "declinedAt" FROM quotes WHERE id = $1::uuid`, F(12));
+      assert(d!.declinedAt !== null, "declinedAt not stamped");
+    });
+  });
+  await check("app_quotes_expire_due marks past-validity SENT quotes EXPIRED (SYSTEM sweep); app_company_by_quote_token finds the company before any session and returns only its id", async () => {
+    await rolledBack(async (tx) => {
+      await exec(tx, mkQuoteSql(F(10), "SENT", `"validUntil"|now() - interval '1 hour'`));
+      await exec(tx, mkQuoteSql(F(11), "SENT", `"validUntil"|now() + interval '2 days'`));
+      await as(tx, "SYSTEM", ctxSys);
+      const [n] = await q<{ n: number }>(tx, `SELECT app_quotes_expire_due() n`);
+      assert(n!.n >= 1, `expired ${n!.n}`);
+      const st = Object.fromEntries((await q<{ id: string; status: string }>(tx, `SELECT id, status::text FROM quotes WHERE id = ANY($1::uuid[])`, [F(10), F(11)])).map((r) => [r.id, r.status]));
+      assert(st[F(10)] === "EXPIRED" && st[F(11)] === "SENT", js(st));
+      await exec(tx, "RESET ROLE"); await noSession(tx);
+      const [t] = await q<{ id: string | null; none: string | null }>(tx, `SELECT app_company_by_quote_token('probe-token-${F(11).slice(-4)}') AS id, app_company_by_quote_token('no-such-token') AS none`);
+      assert(t!.id === co.id && t!.none === null, js(t));
+    });
+  });
+  await check("a booking that names a quote needs it ACCEPTED, for the same customer and city", async () => {
+    await rolledBack(async (tx) => {
+      await exec(tx, mkQuoteSql(F(10), "SENT", `"validUntil"|now() + interval '2 days'`));
+      const bk = (id: string, quote: string, cust = "q.\"customerId\"") => `INSERT INTO bookings (id, "companyId", "cityId", "quoteId", "customerId", "addressId", "startsAt", "endsAt", "updatedAt")
+        SELECT '${id}', q."companyId", q."cityId", q.id, ${cust}, (SELECT id FROM addresses WHERE "customerId" = q."customerId" LIMIT 1), now(), now() + interval '2 hours', now() FROM quotes q WHERE q.id = '${quote}'`;
+      await expectFail(tx, "SENT quote", bk(F(20), F(10)), "needs an ACCEPTED quote");
+      await exec(tx, `UPDATE quotes SET status = 'ACCEPTED', "acceptedByName" = 'Jo Cruz' WHERE id = $1::uuid`, F(10));
+      await expectFail(tx, "another customer", bk(F(21), F(10), `(SELECT id FROM customers WHERE "cityId" = '${sa.id}' AND id <> q."customerId" ORDER BY id LIMIT 1)`), "does not match");
+      await exec(tx, bk(F(22), F(10)));
+    });
+  });
+
+  console.log("\nPhase 3: job photos (metadata only)");
+  const photoSql = (photoId: string, jobId: string, userId: string, o: { key?: string; mime?: string; size?: number; status?: string; ready?: boolean; kind?: string } = {}) =>
+    `INSERT INTO job_photos (id, "companyId", "cityId", "jobId", "uploadedById", kind, status, "storageKey", "mimeType", "sizeBytes", "readyAt")
+     SELECT '${photoId}', "companyId", "cityId", id, '${userId}', '${o.kind ?? "BEFORE"}', '${o.status ?? "PENDING"}',
+            ${o.key ? `'${o.key}'` : `'jobs/' || "companyId" || '/' || id || '/${photoId}.' || '${(o.mime ?? "image/jpeg") === "image/png" ? "png" : (o.mime ?? "image/jpeg") === "image/webp" ? "webp" : (o.mime ?? "image/jpeg") === "image/heic" ? "heic" : "jpg"}'`},
+            '${o.mime ?? "image/jpeg"}', ${o.size ?? 120000}, ${o.ready ? "now()" : "NULL"}
+       FROM jobs WHERE id = '${jobId}'`;
+  await check("photo rows: the storage key is bound to company, job and photo id; only four image types; 1 byte to 10 MiB; READY needs a time; at most 40 per job", async () => {
+    await rolledBack(async (tx) => {
+      const j = await newJob(tx, 1, 0, 60); await assign(tx, j, pA);
+      await exec(tx, photoSql(F(30), j, pA));
+      await exec(tx, photoSql(F(31), j, pA, { mime: "image/png", kind: "AFTER", status: "READY", ready: true }));
+      await expectFail(tx, "svg", photoSql(F(32), j, pA, { mime: "image/svg+xml" }), "23514");
+      await expectFail(tx, "pdf", photoSql(F(32), j, pA, { mime: "application/pdf" }), "23514");
+      await expectFail(tx, "0 bytes", photoSql(F(32), j, pA, { size: 0 }), "job_photos_size");
+      await expectFail(tx, "11 MiB", photoSql(F(32), j, pA, { size: 11 * 1024 * 1024 }), "job_photos_size");
+      await expectFail(tx, "key of another job", photoSql(F(32), j, pA, { key: `jobs/${co.id}/${F(99)}/${F(32)}.jpg` }), "job_photos_key_bound");
+      await expectFail(tx, "key with ..", photoSql(F(32), j, pA, { key: `jobs/${co.id}/${j}/../${F(32)}.jpg` }), "job_photos_key_bound");
+      await expectFail(tx, "READY without a time", photoSql(F(32), j, pA, { status: "READY" }), "job_photos_ready_shape");
+      for (let k = 0; k < 38; k++) await exec(tx, photoSql(`00000000-0000-4000-8000-0000000f${String(1000 + k).padStart(4, "0")}`, j, pA));
+      await expectFail(tx, "the 41st photo", photoSql(F(33), j, pA), "already has 40 photos");
+    });
+  });
+  await check("photo RLS: crew read and add only on jobs they are assigned to, as themselves, while the job is open; crew confirm their own upload and change nothing else; nobody deletes", async () => {
+    await rolledBack(async (tx) => {
+      const j1 = await newJob(tx, 1, 0, 60); await assign(tx, j1, pA);
+      const j2 = await newJob(tx, 2, 5, 60); await assign(tx, j2, sub1);
+      await exec(tx, photoSql(F(30), j2, sub1));                                    // someone else's photo
+      await exec(tx, "RESET ROLE"); await as(tx, "STAFF", ctxOf(pA));
+      await exec(tx, photoSql(F(31), j1, pA));
+      await expectFail(tx, "as a colleague", photoSql(F(32), j1, pB), "row-level security");
+      await expectFail(tx, "on a job they are not on", `INSERT INTO job_photos (id, "companyId", "cityId", "jobId", "uploadedById", kind, status, "storageKey", "mimeType", "sizeBytes") VALUES ('${F(32)}', '${co.id}', '${sa.id}', '${j2}', '${pA}', 'BEFORE', 'PENDING', 'jobs/${co.id}/${j2}/${F(32)}.jpg', 'image/jpeg', 1000)`, "row-level security");
+      await expectFail(tx, "already READY", photoSql(F(32), j1, pA, { status: "READY", ready: true }), "row-level security");
+      const seen = await q<{ id: string }>(tx, `SELECT id FROM job_photos WHERE id::text LIKE '00000000-0000-4000-8000-0000000f%'`);
+      assert(js(seen.map((s) => s.id)) === js([F(31)]), `STAFF sees ${js(seen)}`);
+      assert((await exec(tx, `UPDATE job_photos SET status = 'READY', "readyAt" = now(), "sizeBytes" = 130000 WHERE id = '${F(31)}'`)) === 1, "crew could not confirm their upload");
+      // once READY the row is no longer theirs to touch: the policy hides it from UPDATE
+      assert((await exec(tx, `UPDATE job_photos SET "storageKey" = 'jobs/x' WHERE id = '${F(31)}'`)) === 0, "crew re-pointed a READY photo");
+      assert((await exec(tx, `UPDATE job_photos SET caption = 'hi' WHERE id = '${F(31)}'`)) === 0, "crew edited a READY photo");
+      await expectFail(tx, "delete", `DELETE FROM job_photos WHERE id = '${F(31)}'`, "permission denied");
+      await exec(tx, "RESET ROLE"); await as(tx, "SUBCONTRACTOR", ctxOf(sub1));
+      const subSees = await q<{ id: string }>(tx, `SELECT id FROM job_photos WHERE id::text LIKE '00000000-0000-4000-8000-0000000f%'`);
+      assert(js(subSees.map((s) => s.id)) === js([F(30)]), `SUBCONTRACTOR sees ${js(subSees)}`);
+      await exec(tx, "RESET ROLE"); await as(tx, "STAFF", ctxOf(pB));
+      assert((await q(tx, `SELECT id FROM job_photos WHERE id::text LIKE '00000000-0000-4000-8000-0000000f%'`)).length === 0, "an unassigned colleague sees photos");
+      await exec(tx, "RESET ROLE"); await exec(tx, `SELECT set_config('app.role', '', true), set_config('app.user_id', '', true)`);
+      await exec(tx, `UPDATE jobs SET status = 'IN_PROGRESS' WHERE id = $1::uuid`, j1); await tick(tx, j1); await addItems(tx, j1, 1); await tick(tx, j1);
+      await exec(tx, `UPDATE jobs SET status = 'DONE' WHERE id = $1::uuid`, j1);
+      await as(tx, "STAFF", ctxOf(pA));
+      await expectFail(tx, "photo after DONE", `INSERT INTO job_photos (id, "companyId", "cityId", "jobId", "uploadedById", kind, status, "storageKey", "mimeType", "sizeBytes") VALUES ('${F(34)}', '${co.id}', '${sa.id}', '${j1}', '${pA}', 'AFTER', 'PENDING', 'jobs/${co.id}/${j1}/${F(34)}.jpg', 'image/jpeg', 1000)`, "row-level security");
+    });
+  });
+  await check("photo scope by city: a manager reads and writes photos of their own city only; ADMIN all", async () => {
+    await rolledBack(async (tx) => {
+      const j1 = await newJob(tx, 1, 0, 60); await assign(tx, j1, pA);
+      await exec(tx, photoSql(F(30), j1, pA));
+      for (const [role, ctx, want] of [["CITY_MANAGER", ctxMgrSA, 1], ["CITY_MANAGER", { companyId: co.id, userId: mgrOC, cityIds: [oc.id] }, 0], ["ADMIN", ctxAdminP3, 1]] as const) {
+        await exec(tx, "RESET ROLE"); await as(tx, role, ctx);
+        const n = (await q(tx, `SELECT id FROM job_photos WHERE id = '${F(30)}'`)).length;
+        assert(n === want, `${role} sees ${n}, expected ${want}`);
+      }
+    });
+  });
+
+  console.log("\nPhase 3: who sees what (RLS per role)");
+  /** Fixture world, as the owner: three jobs (staff pA, subcontractor sub1, staff pB), each with a checklist, a photo and a history; time off for pA and pB. */
+  const world = async (tx: Tx) => {
+    const jA = await newJob(tx, 1, 0, 60), jS = await newJob(tx, 2, 5, 60), jB = await newJob(tx, 3, 10, 60);
+    await assign(tx, jA, pA); await assign(tx, jS, sub1, `"payoutMinor"=75000`); await assign(tx, jB, pB);
+    await assign(tx, jA, sub2);                                                    // a crew mate on pA's job
+    for (const [j, u, n] of [[jA, pA, 30], [jS, sub1, 31], [jB, pB, 32]] as const) { await addItems(tx, j, 2); await exec(tx, photoSql(F(n), j, u)); }
+    for (const [u, n] of [[pA, 70], [pB, 71]] as const) {
+      await exec(tx, `INSERT INTO time_off (id, "companyId", "userId", kind, status, "startsAt", "endsAt", "updatedAt") VALUES ($1::uuid, $2::uuid, $3::uuid, 'PERSONAL', 'PENDING', $4::timestamptz, $5::timestamptz, now())`, F(n), co.id, u, iso(200), iso(210));
+      await exec(tx, `INSERT INTO availability_windows (id, "companyId", "userId", "startsAt", "endsAt") VALUES ($1::uuid, $2::uuid, $3::uuid, $4::timestamptz, $5::timestamptz)`, F(n + 10), co.id, u, iso(300), iso(305));
+    }
+    return { jA, jS, jB };
+  };
+  const probe = async (tx: Tx, table: string, col = "id") => (await q<Record<string, string>>(tx, `SELECT ${col} AS k FROM ${table} WHERE ${col}::text LIKE '00000000-0000-4000-8000-0000000f%' ORDER BY 1`)).map((r) => r.k);
+  const ids = (...n: number[]) => n.map(F).sort();
+  await check("STAFF sees only their own jobs and what hangs off them; SUBCONTRACTOR the same; neither sees other crews, other people's time off, areas or templates", async () => {
+    await rolledBack(async (tx) => {
+      const w = await world(tx);
+      for (const [role, ctx, mine, photo, to, win] of [["STAFF", ctxOf(pA), w.jA, F(30), F(70), F(80)], ["SUBCONTRACTOR", ctxOf(sub1), w.jS, F(31), null, null]] as const) {
+        await exec(tx, "RESET ROLE"); await as(tx, role, ctx);
+        assert(js(await probe(tx, "jobs")) === js([mine]), `${role}: jobs ${js(await probe(tx, "jobs"))}`);
+        assert(js(await probe(tx, "job_photos")) === js([photo]), `${role}: photos`);
+        assert(js(await probe(tx, "job_status_events", `"jobId"`)) === js([mine]), `${role}: history`);
+        assert(js(await probe(tx, "checklist_items", `"jobId"`)) === js([mine, mine]), `${role}: checklist`);
+        const mineAssign = await q<{ userId: string }>(tx, `SELECT "userId" FROM job_assignments WHERE "jobId"::text LIKE '00000000-0000-4000-8000-0000000f%'`);
+        assert(mineAssign.length === 1 && mineAssign[0]!.userId === ctx.userId, `${role}: assignments ${js(mineAssign)}`);
+        if (to) {
+          assert(js(await probe(tx, "time_off")) === js([to]) && js(await probe(tx, "availability_windows")) === js([win]), `${role}: own time off and windows`);
+        } else {
+          assert((await probe(tx, "time_off")).length === 0, "the subcontractor sees other people's time off");
+        }
+        for (const t of ["service_areas", "checklist_templates", "schedule_overrides"]) {
+          assert(Number((await q<{ n: bigint }>(tx, `SELECT count(*) n FROM ${t}`))[0]!.n) === 0, `${role} reads ${t}`);
+        }
+        const rated = await q<{ userId: string }>(tx, `SELECT "userId" FROM user_rating_stats`);
+        assert(rated.length <= 1 && rated.every((r) => r.userId === ctx.userId), `${role} sees other people's ratings`);
+      }
+    });
+  });
+  await check("CITY_MANAGER sees their city's jobs, photos, history, time off and areas and nothing of another city; ADMIN and SYSTEM see the company", async () => {
+    await rolledBack(async (tx) => {
+      await world(tx);
+      const mgrOther = { companyId: co.id, userId: mgrOC, cityIds: [oc.id] };
+      const want = { jobs: ids(1, 2, 3), job_photos: ids(30, 31, 32), time_off: ids(70, 71), availability_windows: ids(80, 81) };
+      for (const [label, role, ctx, full] of [["manager", "CITY_MANAGER", ctxMgrSA, true], ["other city", "CITY_MANAGER", mgrOther, false], ["admin", "ADMIN", ctxAdminP3, true], ["system", "SYSTEM", ctxSys, true]] as const) {
+        await exec(tx, "RESET ROLE"); await as(tx, role, ctx);
+        for (const [t, ids_] of Object.entries(want)) {
+          const got = await probe(tx, t);
+          assert(js(got) === js(full ? ids_ : []), `${label}: ${t} sees ${js(got.map((g) => String(g).slice(-4)))}`);
+        }
+        const areas = Number((await q<{ n: bigint }>(tx, `SELECT count(*) n FROM service_areas WHERE "cityId" = '${sa.id}'`))[0]!.n);
+        assert((areas > 0) === full, `${label}: service areas of Santa Aurelia: ${areas}`);
+      }
+    });
+  });
+  await check("a SUBCONTRACTOR reads no pricing, no payroll and no other crew: every money table is empty to them, the only money column is their own payout, and the crew tools refuse them", async () => {
+    await rolledBack(async (tx) => {
+      await world(tx);
+      const tables = await q<{ table_name: string; column_name: string }>(tx,
+        `SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'public' AND column_name ~* '(minor|price|rate|bps|amount|payout)'`);
+      const moneyTables = [...new Set(tables.map((t) => t.table_name))];
+      for (const t of ["jobs", "job_photos", "job_status_events", "checklist_items", "time_off", "availability_windows", "service_areas", "checklist_templates", "schedule_overrides", "user_rating_stats"]) {
+        assert(!moneyTables.includes(t), `${t} has a money-looking column: ${js(tables.filter((x) => x.table_name === t))}`);
+      }
+      await exec(tx, "RESET ROLE"); await as(tx, "SUBCONTRACTOR", ctxOf(sub1));
+      for (const t of moneyTables.filter((x) => !["job_assignments", "users", "cities", "companies", "company_counters"].includes(x))) {
+        await exec(tx, "SAVEPOINT sp3");
+        const n = await q<{ n: bigint }>(tx, `SELECT count(*) n FROM "${t}"`).then((r) => Number(r[0]!.n), () => 0);   // no privilege at all also counts as nothing
+        await exec(tx, "ROLLBACK TO SAVEPOINT sp3");
+        assert(n === 0, `a subcontractor reads ${n} rows of ${t}`);
+      }
+      const own = await q<{ payoutMinor: number | null; userId: string }>(tx, `SELECT "userId", "payoutMinor" FROM job_assignments`);
+      assert(own.length >= 1 && own.every((r) => r.userId === sub1), `a subcontractor sees ${own.length} assignment rows, not only their own`);
+      for (const fn of [`app_crew_suggestion('${sa.id}', '${svcId}', '${iso(0)}', '${iso(2)}')`, `app_schedule_check('${pA}', '${sa.id}', '${iso(0)}', '${iso(1)}')`]) {
+        await expectFail(tx, fn.split("(")[0]!, `SELECT * FROM ${fn}`, "42501");
+      }
+    });
+  });
+  await check("time off: anyone asks for their own; only a manager of a shared city decides, never on their own request; dates are fixed; the decision is stamped by the database; nobody deletes", async () => {
+    await rolledBack(async (tx) => {
+      const ins = (id: string, user: string, status = "PENDING", by = "NULL") => `INSERT INTO time_off (id, "companyId", "userId", kind, status, "startsAt", "endsAt", "decidedById", "decidedAt", "updatedAt")
+        VALUES ('${id}', '${co.id}', '${user}', 'SICK', '${status}', '${iso(200)}', '${iso(210)}', ${by}, ${status === "PENDING" ? "NULL" : "now()"}, now())`;
+      await exec(tx, "RESET ROLE"); await as(tx, "STAFF", ctxOf(pA));
+      await exec(tx, ins(F(40), pA));
+      await expectFail(tx, "self-approved on insert", ins(F(41), pA, "APPROVED", `'${pA}'`), "row-level security");
+      await expectFail(tx, "for a colleague", ins(F(42), pB), "row-level security");
+      await expectFail(tx, "self-approve", `UPDATE time_off SET status = 'APPROVED' WHERE id = '${F(40)}'`, "only a manager decides");
+      await expectFail(tx, "change the dates", `UPDATE time_off SET "endsAt" = '${iso(300)}' WHERE id = '${F(40)}'`, "cannot change its dates");
+      await expectFail(tx, "delete", `DELETE FROM time_off WHERE id = '${F(40)}'`, "permission denied");
+      await exec(tx, "RESET ROLE"); await as(tx, "STAFF", ctxOf(pB));
+      assert((await probe(tx, "time_off")).length === 0, "a colleague reads someone's time off");
+      await exec(tx, "RESET ROLE"); await as(tx, "CITY_MANAGER", { companyId: co.id, userId: mgrOC, cityIds: [oc.id] });
+      assert((await probe(tx, "time_off")).length === 0, "another city's manager reads it");
+      assert((await exec(tx, `UPDATE time_off SET status = 'APPROVED' WHERE id = '${F(40)}'`)) === 0, "another city's manager decided it");
+      await exec(tx, "RESET ROLE"); await as(tx, "CITY_MANAGER", ctxMgrSA);
+      await exec(tx, `UPDATE time_off SET status = 'APPROVED', "decidedById" = '${pB}', "decidedAt" = '2000-01-01' WHERE id = '${F(40)}'`);
+      const [d] = await q<{ decidedById: string; decidedAt: Date }>(tx, `SELECT "decidedById", "decidedAt" FROM time_off WHERE id = '${F(40)}'`);
+      assert(d!.decidedById === mgrSA && Math.abs(d!.decidedAt.getTime() - Date.now()) < 120_000, `the decision is not stamped by the database: ${js(d)}`);
+      await exec(tx, ins(F(43), mgrSA));                                            // a manager's own request ...
+      await expectFail(tx, "manager approves their own", `UPDATE time_off SET status = 'APPROVED' WHERE id = '${F(43)}'`, "their own");
+      await exec(tx, "RESET ROLE"); await as(tx, "ADMIN", ctxAdminP3);
+      await exec(tx, `UPDATE time_off SET status = 'APPROVED' WHERE id = '${F(43)}'`);                // ... an admin may decide
+      await exec(tx, "RESET ROLE"); await as(tx, "SUBCONTRACTOR", ctxOf(sub1));
+      await exec(tx, ins(F(44), sub1));                                             // a subcontractor can ask too
+      assert((await exec(tx, `UPDATE time_off SET status = 'CANCELLED' WHERE id = '${F(44)}'`)) === 1, "cannot cancel their own");
+    });
+  });
+  await check("service areas and templates: managers read their city's rows, only ADMIN writes, a code is unique per (city, service); a service-specific row narrows its service", async () => {
+    await rolledBack(async (tx) => {
+      await exec(tx, "RESET ROLE"); await as(tx, "CITY_MANAGER", ctxMgrSA);
+      await expectFail(tx, "manager writes an area", `INSERT INTO service_areas (id, "companyId", "cityId", code, label, "updatedAt") VALUES (gen_random_uuid(), '${co.id}', '${sa.id}', '9199', 'x', now())`, "row-level security");
+      await expectFail(tx, "manager writes a template", `INSERT INTO checklist_templates (id, "companyId", "serviceId", label, "updatedAt") VALUES (gen_random_uuid(), '${co.id}', '${svcId}', 'x', now())`, "row-level security");
+      await exec(tx, "RESET ROLE"); await as(tx, "ADMIN", ctxAdminP3);
+      await exec(tx, `INSERT INTO service_areas (id, "companyId", "cityId", code, label, "updatedAt") VALUES ('${F(50)}', '${co.id}', '${sa.id}', '9199', 'probe', now())`);
+      await expectFail(tx, "duplicate code", `INSERT INTO service_areas (id, "companyId", "cityId", code, label, "updatedAt") VALUES ('${F(51)}', '${co.id}', '${sa.id}', '9199', 'again', now())`, "23505");
+      await expectFail(tx, "wildcard in a code", `INSERT INTO service_areas (id, "companyId", "cityId", code, label, "updatedAt") VALUES ('${F(52)}', '${co.id}', '${sa.id}', '91%', 'x', now())`, "service_areas_code_shape");
+      const tb = cities.find((c) => c.slug === "tanaw-bay")!;
+      const [off] = await q<{ id: string }>(tx, `SELECT id FROM services WHERE slug = 'office-clean'`);
+      const [reg] = await q<{ id: string }>(tx, `SELECT id FROM services WHERE slug = 'regular-clean'`);
+      const inArea = async (svc: string, pc: string) => (await q<{ ok: boolean }>(tx, `SELECT app_in_service_area($1::uuid, $2::uuid, $3) ok`, tb.id, svc, pc))[0]!.ok;
+      assert(await inArea(off!.id, "9401") && !(await inArea(off!.id, "9402")), "office clean in Tanaw Bay is limited to 9401");
+      assert((await inArea(reg!.id, "9402")) && (await inArea(reg!.id, " 9403 ")) && !(await inArea(reg!.id, "9999")) && !(await inArea(reg!.id, "")), "regular clean: the city's three prefixes, whitespace trimmed");
+      await exec(tx, `INSERT INTO cities (id, "companyId", name, slug, "updatedAt") VALUES ('${F(53)}', '${co.id}', 'Probe City', 'probe-city', now())`);
+      assert((await q<{ ok: boolean }>(tx, `SELECT app_in_service_area('${F(53)}'::uuid, $1::uuid, '1234') ok`, reg!.id))[0]!.ok, "a city with no rows must be unrestricted");
+    });
+  });
+
+  console.log("\nPhase 3: crew suggestion");
+  await check("app_crew_suggestion ranks free before busy, then nearest, then best rated; says why someone is busy; returns no pay, phone or e-mail; managers of the city only", async () => {
+    await rolledBack(async (tx) => {
+      const crew = [pA, pB, pC, sub1];
+      for (const u of crew) await exec(tx, `INSERT INTO user_services ("userId", "serviceId", "companyId") VALUES ($1::uuid, $2::uuid, $3::uuid) ON CONFLICT DO NOTHING`, u, svcId, co.id);
+      await exec(tx, `UPDATE users SET "workingHours" = NULL, active = true WHERE id = ANY($1::uuid[])`, crew);
+      for (const [u, avg] of [[pA, 4.5], [pB, 4.0], [pC, 4.9], [sub1, 3.0]] as const) {
+        await exec(tx, `INSERT INTO user_rating_stats ("userId", "companyId", "ratingAvg", "ratingCount", "updatedAt") VALUES ($1::uuid, $2::uuid, $3, 20, now()) ON CONFLICT ("userId") DO UPDATE SET "ratingAvg" = $3`, u, co.id, avg);
+      }
+      const addrs = await q<{ id: string }>(tx, `SELECT id FROM addresses WHERE "cityId" = $1::uuid ORDER BY id LIMIT 3`, sa.id);
+      const [target, near, far] = addrs.map((a) => a.id) as [string, string, string];
+      await exec(tx, `UPDATE addresses SET latitude = 10.000, longitude = 122.000 WHERE id = $1::uuid`, target);
+      await exec(tx, `UPDATE addresses SET latitude = 10.010, longitude = 122.000 WHERE id = $1::uuid`, near);     // ~1.1 km
+      await exec(tx, `UPDATE addresses SET latitude = 10.300, longitude = 122.000 WHERE id = $1::uuid`, far);      // ~33 km
+      const jobAt = async (n: number, startH: number, mins: number, addr: string, user: string) => {
+        const j = await newJob(tx, n, startH, mins); await exec(tx, `UPDATE jobs SET "addressId" = $2::uuid WHERE id = $1::uuid`, j, addr); await assign(tx, j, user); return j;
+      };
+      await jobAt(1, 93, 120, near, pC);                    // pC finished near the target two hours earlier
+      await jobAt(2, 93, 120, far, sub1);                   // sub1 finished far away
+      await jobAt(3, 97.5, 60, near, pA);                   // pA is double booked
+      await exec(tx, `INSERT INTO time_off (id, "companyId", "userId", kind, status, "startsAt", "endsAt", "decidedById", "decidedAt", "updatedAt") VALUES ($1::uuid, $2::uuid, $3::uuid, 'SICK', 'APPROVED', $4::timestamptz, $5::timestamptz, $6::uuid, now(), now())`, F(70), co.id, pB, iso(96), iso(100), mgrSA);
+      await exec(tx, "RESET ROLE"); await as(tx, "CITY_MANAGER", ctxMgrSA);
+      const ask = (addr: string | null) => q<{ rank: number; userId: string; isFree: boolean; conflicts: string[]; distanceKm: number | null; rating: string | null }>(tx,
+        `SELECT rank, "userId", "isFree", conflicts, "distanceKm", rating::text AS rating FROM app_crew_suggestion($1::uuid, $2::uuid, $3::timestamptz, $4::timestamptz, $5::uuid, NULL, 50)`, sa.id, svcId, iso(97), iso(99), addr);
+      const mine = (rows: Awaited<ReturnType<typeof ask>>) => rows.filter((r) => crew.includes(r.userId));
+      const withAddr = mine(await ask(target));
+      const byUser = Object.fromEntries(withAddr.map((r) => [r.userId, r]));
+      assert(byUser[pC]!.isFree && byUser[sub1]!.isFree && !byUser[pA]!.isFree && !byUser[pB]!.isFree, js(withAddr));
+      assert(js(byUser[pA]!.conflicts) === js(["DOUBLE_BOOKED"]) && js(byUser[pB]!.conflicts) === js(["TIME_OFF"]), js(withAddr));
+      assert(js(withAddr.map((r) => r.userId).slice(0, 2)) === js([pC, sub1]), `free first, nearest first: ${js(withAddr.map((r) => [r.userId.slice(0, 4), r.isFree, r.distanceKm]))}`);
+      assert(Math.abs(byUser[pC]!.distanceKm! - 1.11) < 0.05 && Math.abs(byUser[sub1]!.distanceKm! - 33.4) < 0.5, `distances ${byUser[pC]!.distanceKm}, ${byUser[sub1]!.distanceKm}`);
+      const noAddr = mine(await ask(null));
+      assert(noAddr.every((r) => r.distanceKm === null), "distances without an address");
+      assert(js(noAddr.filter((r) => r.isFree).map((r) => r.userId)) === js([pC, sub1]), "no distance: best rated (4.9 over 3.0) goes first");
+      const cols = await q<{ args: string[] }>(tx, `SELECT proargnames AS args FROM pg_proc WHERE proname = 'app_crew_suggestion'`);
+      assert(!cols[0]!.args.some((a) => /rate|phone|email|pay|price|minor|password/i.test(a)), `leaky column in ${js(cols[0]!.args)}`);
+      const km = await q<{ a: number; b: number | null }>(tx, `SELECT app_distance_km(0, 0, 1, 0) a, app_distance_km(NULL, 0, 1, 0) b`);
+      assert(Math.abs(km[0]!.a - 111.19) < 0.1 && km[0]!.b === null, js(km));
+      for (const [role, ctx] of [["STAFF", ctxOf(pA)], ["SUBCONTRACTOR", ctxOf(sub1)], ["CITY_MANAGER", { companyId: co.id, userId: mgrOC, cityIds: [oc.id] }]] as const) {
+        await exec(tx, "RESET ROLE"); await as(tx, role, ctx);
+        await expectFail(tx, role, `SELECT * FROM app_crew_suggestion('${sa.id}', '${svcId}', '${iso(97)}', '${iso(99)}')`, "42501");
+      }
+    });
+  });
+
+  console.log("\nPhase 3: access paths (EXPLAIN, seq scan disabled)");
+  await check("jobs by person and date, the overlap probe, time off by person, photos by job and the job history each use their index", async () => {
+    await rolledBack(async (tx) => {
+      await exec(tx, "SET LOCAL enable_seqscan = off");
+      const plan = async (sql: string, ...a: unknown[]) => (await q<{ "QUERY PLAN": string }>(tx, `EXPLAIN ${sql}`, ...a)).map((r) => r["QUERY PLAN"]).join("\n");
+      const cases: [string, string, RegExp, unknown[]][] = [
+        ["staff day view", `SELECT "jobId" FROM job_assignments WHERE "userId" = $1::uuid AND active AND "slotStart" >= $2::timestamptz AND "slotStart" < $3::timestamptz`, /job_assignments_user_slot_idx|job_assignments_no_double_booking/, [pA, iso(0), iso(24)]],
+        ["overlap probe", `SELECT 1 FROM job_assignments WHERE "userId" = $1::uuid AND active AND "overrideId" IS NULL AND tstzrange("slotStart", "slotEnd") && tstzrange($2::timestamptz, $3::timestamptz)`, /job_assignments_no_double_booking/, [pA, iso(0), iso(2)]],
+        ["time off", `SELECT 1 FROM time_off WHERE "userId" = $1::uuid AND status = 'APPROVED' AND "startsAt" < $3::timestamptz AND "endsAt" > $2::timestamptz`, /time_off_userId_startsAt_endsAt_idx/, [pA, iso(0), iso(2)]],
+        ["photos of a job", `SELECT id FROM job_photos WHERE "jobId" = $1::uuid AND kind = 'BEFORE'`, /job_photos_jobId_kind_createdAt_idx/, [F(1)]],
+        ["job history", `SELECT "toStatus" FROM job_status_events WHERE "jobId" = $1::uuid ORDER BY "at"`, /job_status_events_jobId_at_idx/, [F(1)]],
+        ["open quotes by expiry", `SELECT id FROM quotes WHERE status = 'SENT' AND "validUntil" <= $1::timestamptz`, /quotes_open_expiry_idx/, [iso(0)]],
+      ];
+      for (const [label, sql, re, args] of cases) {
+        const text = await plan(sql, ...args);
+        assert(re.test(text), `${label}: plan does not use ${re}:\n${text}`);
+      }
+    });
+  });
+
+  console.log("\nSeed: routing decisions match the shared RoutingCandidate contract");
+  await check("every seeded routing decision has candidates with userId, name, eligible, selected, reasons[], openLeads, capacity, weight of the right types", async () => {
+    const rows = await prisma.$queryRawUnsafe<{ id: string; candidates: unknown }[]>(`SELECT id, candidates FROM lead_routing_decisions`);
+    assert(rows.length > 0, "no routing decisions");
+    const bad: string[] = [];
+    const int = (x: unknown) => Number.isInteger(x) && (x as number) >= 0;
+    for (const r of rows) {
+      if (!Array.isArray(r.candidates)) { bad.push(r.id); continue; }
+      for (const c of r.candidates as Record<string, unknown>[]) {
+        const ok = typeof c.userId === "string" && /^[0-9a-f-]{36}$/.test(c.userId) && typeof c.name === "string" && typeof c.eligible === "boolean" && typeof c.selected === "boolean"
+          && Array.isArray(c.reasons) && c.reasons.length <= 10 && (c.reasons as unknown[]).every((x) => typeof x === "string" && x.length <= 200) && int(c.openLeads) && int(c.capacity) && int(c.weight);
+        if (!ok) { bad.push(r.id); break; }
+      }
+    }
+    assert(bad.length === 0, `${bad.length} decisions with a malformed candidate, e.g. ${bad[0]}`);
   });
 
   console.log(`\n${passed} passed, ${failures.length} failed`);
