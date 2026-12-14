@@ -70,8 +70,11 @@ export const Quote = z.object({
   customerId: Uuid,
   customerName: z.string(),
   leadId: Uuid.nullable(),
-  /** Additive. The service of the quote, from its price-list lines; null for an all-custom quote. Use its id as the booking `serviceId`. */
-  service: z.object({ id: Uuid, name: z.string() }).nullable(),
+  /**
+   * Additive. The service of the quote, from its price-list lines; null for an all-custom quote. Use its id as the booking `serviceId`.
+   * The API always sends it; it is typed optional only so older mock data keeps compiling.
+   */
+  service: z.object({ id: Uuid, name: z.string() }).nullable().optional(),
   currency: CurrencyCode,
   lines: z.array(QuoteLine).max(QUOTE_MAX_LINES),
   subtotalMinor: NonNegativeMoney,
