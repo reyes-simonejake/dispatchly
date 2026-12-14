@@ -1,5 +1,5 @@
 import { Injectable } from "@nestjs/common";
-import type { AssignCrewInput, CancelJobInput, JobDetail, JobListQuery, JobStatus, JobSummary, JobTransitionInput, Paged, RescheduleJobInput } from "@dispatchly/shared";
+import type { AssignCrewInput, CancelJobInput, JobDetail, JobListQuery, JobStatus, JobSummary, JobTransitionInput, Paged, ReassignJobInput, RescheduleJobInput } from "@dispatchly/shared";
 import type { Prisma } from "@prisma/client";
 import type { Principal } from "../auth/principal.js";
 import { ProblemException } from "../common/problem-details.js";
@@ -130,6 +130,50 @@ export class JobsService {
       entityId: value.id,
       cityId: job.cityId,
       after: { jobId, userId: person.id, isLead: input.isLead, overridden: overrideIds.length > 0 },
+      ...(input.override ? { reason: input.override.reason } : {}),
+    });
+    return this.load(tx, jobId, principal);
+  }
+
+  /**
+   * One call for the calendar drag between lanes: `fromUserId` leaves, `toUserId` joins at the SAME time (and takes the lead flag). Only the
+   * new person is checked and needs an override; the others on the job are untouched. Everything runs in the request transaction, so a
+   * refusal leaves the job exactly as it was.
+   */
+  async reassign(jobId: string, input: ReassignJobInput, principal: Principal): Promise<JobDetail> {
+    const tx = this.db.tx;
+    const job = await tx.job.findFirst({
+      where: { id: jobId, deletedAt: null },
+      select: { id: true, companyId: true, cityId: true, serviceId: true, status: true, scheduledStart: true, scheduledEnd: true, assignments: { select: { id: true, userId: true, isLead: true } } },
+    });
+    if (!job) throw jobNotFound();
+    if (CLOSED.includes(job.status)) throw problem(409, "Conflict", "job_closed", "This job is finished or cancelled. Nobody can be moved.");
+    const leaving = job.assignments.find((a) => a.userId === input.fromUserId);
+    if (!leaving) throw problem(422, "Unprocessable Content", "reassign_invalid", "That person is not on this job.");
+    if (job.assignments.some((a) => a.userId === input.toUserId)) throw problem(422, "Unprocessable Content", "reassign_invalid", "That person is already on this job.");
+    const person = await eligibleCrew(tx, input.toUserId, job.cityId, job.serviceId);
+    if (!person) throw problem(422, "Unprocessable Content", "crew_not_eligible", "That person is not active crew for this city and service.");
+    const { value, overrideIds } = await this.guard.run({
+      tx,
+      role: principal.role,
+      jobId,
+      cityId: job.cityId,
+      start: job.scheduledStart,
+      end: job.scheduledEnd,
+      people: [{ userId: person.id, name: person.name }],
+      override: input.override,
+      statement: async () => {
+        await tx.jobAssignment.deleteMany({ where: { id: leaving.id } });
+        return tx.jobAssignment.create({ data: { companyId: job.companyId, cityId: job.cityId, jobId, userId: person.id, isLead: leaving.isLead }, select: { id: true } });
+      },
+    });
+    await this.audit.record({
+      action: overrideIds.length ? "OVERRIDE" : "UPDATE",
+      entity: "job_assignment",
+      entityId: value.id,
+      cityId: job.cityId,
+      before: { jobId, userId: input.fromUserId, isLead: leaving.isLead },
+      after: { jobId, userId: person.id, isLead: leaving.isLead, overridden: overrideIds.length > 0 },
       ...(input.override ? { reason: input.override.reason } : {}),
     });
     return this.load(tx, jobId, principal);
