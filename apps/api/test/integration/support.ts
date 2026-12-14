@@ -55,6 +55,21 @@ export async function cleanup(owner: PrismaClient): Promise<void> {
   ]);
   await owner.leadEvent.deleteMany({ where });
   await owner.customerNote.deleteMany({ where });
+  // Phase 3: job-side tables (some append-only) go first, with triggers off; then bookings, quotes and the price list.
+  await owner.$transaction([
+    owner.$executeRaw`SET LOCAL session_replication_role = replica`,
+    owner.$executeRaw`DELETE FROM "job_photos" WHERE "companyId" IN (${F.company}::uuid, ${F.otherCompany}::uuid)`,
+    owner.$executeRaw`DELETE FROM "job_status_events" WHERE "companyId" IN (${F.company}::uuid, ${F.otherCompany}::uuid)`,
+    owner.$executeRaw`DELETE FROM "schedule_overrides" WHERE "companyId" IN (${F.company}::uuid, ${F.otherCompany}::uuid)`,
+    owner.$executeRaw`DELETE FROM "checklist_items" WHERE "companyId" IN (${F.company}::uuid, ${F.otherCompany}::uuid)`,
+    owner.$executeRaw`DELETE FROM "job_assignments" WHERE "companyId" IN (${F.company}::uuid, ${F.otherCompany}::uuid)`,
+    owner.$executeRaw`DELETE FROM "jobs" WHERE "companyId" IN (${F.company}::uuid, ${F.otherCompany}::uuid)`,
+    owner.$executeRaw`DELETE FROM "bookings" WHERE "companyId" IN (${F.company}::uuid, ${F.otherCompany}::uuid)`,
+    owner.$executeRaw`DELETE FROM "time_off" WHERE "companyId" IN (${F.company}::uuid, ${F.otherCompany}::uuid)`,
+    owner.$executeRaw`DELETE FROM "checklist_templates" WHERE "companyId" IN (${F.company}::uuid, ${F.otherCompany}::uuid)`,
+    owner.$executeRaw`DELETE FROM "price_items" WHERE "companyId" IN (${F.company}::uuid, ${F.otherCompany}::uuid)`,
+    owner.$executeRaw`DELETE FROM "service_areas" WHERE "companyId" IN (${F.company}::uuid, ${F.otherCompany}::uuid)`,
+  ]);
   await owner.quote.deleteMany({ where });
   await owner.lead.deleteMany({ where });
   await owner.address.deleteMany({ where });
