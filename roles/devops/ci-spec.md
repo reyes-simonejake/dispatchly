@@ -30,6 +30,7 @@ graph TD
 | ci-ok | fails unless every needed job is `success` or `skipped` | all above | 2 min |
 | dependency-review | blocks PRs adding deps with high/critical advisories or GPL/AGPL licences | none | 5 min |
 | secret-scan | gitleaks over full git history | none | 10 min |
+| no-local-storage | fails if any tracked file is under `.data/` or `uploads/` (SEC-37; catches `git add -f` past `.gitignore`) | none | 2 min |
 
 ## Why parallel jobs and not one job
 
@@ -70,3 +71,14 @@ The integration tests connect as the Postgres owner because they seed and clean 
 - No Turbo remote cache and no `.turbo` cache between runs (fine at this size).
 - Service images are pinned by major tag (`postgres:16-alpine`, `redis:7-alpine`), not digest. Compose and CI use the same tags. (SEC-15's note about compose `postgres:19` was stale: compose is `16-alpine`.)
 - Workflows not linted with actionlint in CI or locally yet (installing it was not possible in the authoring environment; YAML parse and `bash -n` of every `run` block were checked instead).
+
+## redis-server binary for e2e-real (composite action `.github/actions/setup-redis-server`)
+
+- `e2e/real/redis.spec.ts` starts its own Redis and stops/restarts it, so the service container cannot serve it. It skips unless `REDIS_SERVER_BIN` is set.
+- The action installs the apt `redis-server` with a temporary `policy-rc.d` (exit 101) so the package service never starts and port 6379 stays with the service container, asserts `redis-server --version` is 7.x, and exports `REDIS_SERVER_BIN` to the job env and as output `path`. The tests pick their own free ports.
+- Wiring (after PR #54 adds the `e2e-real` job): one step `- uses: ./.github/actions/setup-redis-server` before the real-API e2e step. Acceptance: the e2e-real summary shows `0 skipped`.
+- Ubuntu apt tracks Redis 7.x on current runner images; if a runner image moves to 8, the version guard fails loudly and the action should switch to the official Redis apt repo pinned to 7.
+
+## Local storage guard (SEC-37)
+
+`.gitignore` covers `.data/`, `uploads/`, `*.rdb` at any depth. gitleaks scans tracked content and history, so ignored files are unaffected. The `no-local-storage` job is the backstop. Before a hosted deploy photos must go to a private S3-compatible bucket with `STORAGE_SIGNING_SECRET` in the platform secret store (see deploy-plan).
