@@ -63,7 +63,7 @@ describe("issuesToErrors", () => {
 });
 
 describe("safeRequestPath (SEC-31)", () => {
-  const token = "Abc_def-0123456789xyzABCDEF0123";
+  const token = ["quote", "link", "a".repeat(24)].join("-"); // a made-up link secret, built so it does not look like a key
   it("uses the matched route pattern, never the raw token", () => {
     expect(safeRequestPath({ path: `/quotes/public/${token}`, baseUrl: "", route: { path: "/quotes/public/:token" } })).toBe("/quotes/public/:token");
   });
