@@ -180,8 +180,9 @@ function Loaded({ job }: { job: CrewJobDetail }) {
           </p>
         ) : null}
       </div>
+      {job.status === "SCHEDULED" || job.status === "IN_PROGRESS" ? <div aria-hidden className="h-24 md:hidden" /> : null}
       {job.status === "SCHEDULED" || job.status === "IN_PROGRESS" ? (
-        <div className="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-(--glass-bg-strong) px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur md:static md:z-auto md:max-w-xl md:border-0 md:bg-transparent md:p-0 md:backdrop-blur-none" data-testid="crew-action-bar">
+        <div className="fixed inset-x-3 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-30 rounded-3xl glass p-2 shadow-pop md:static md:z-auto md:max-w-xl md:rounded-none md:border-0 md:bg-transparent md:p-0 md:shadow-none md:backdrop-blur-none" data-testid="crew-action-bar">
           <div className="mx-auto grid max-w-xl gap-1.5">
             {job.status === "SCHEDULED" ? (
               <Button size="lg" className="h-14 w-full rounded-full text-base active:scale-[0.98]" disabled={start.isPending} onClick={() => start.mutate()}>
@@ -190,7 +191,7 @@ function Loaded({ job }: { job: CrewJobDetail }) {
               </Button>
             ) : (
               <>
-                <Button size="lg" className="h-14 w-full rounded-full text-base active:scale-[0.98]" disabled={finish.isPending || blocked !== null} aria-describedby={blocked ? "finish-reason" : undefined} onClick={() => finish.mutate()}>
+                <Button size="lg" className="h-14 w-full rounded-full text-base active:scale-[0.98] disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100" disabled={finish.isPending || blocked !== null} aria-describedby={blocked ? "finish-reason" : undefined} onClick={() => finish.mutate()}>
                   <Check aria-hidden />
                   {finish.isPending ? "Finishing…" : "I’m finished"}
                 </Button>

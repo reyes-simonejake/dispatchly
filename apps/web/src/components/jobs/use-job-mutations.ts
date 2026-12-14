@@ -1,3 +1,4 @@
+import { ApiError } from "@/api/client";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import type { JobStatus } from "@dispatchly/shared";
@@ -47,11 +48,35 @@ export function useJobMutations() {
     mutationFn: ({ job, startsAt, endsAt, assigneeId }: ScheduleVars) =>
       guard.attempt(async (override) => {
         const timeChanged = startsAt !== job.startsAt || endsAt !== job.endsAt;
-        // Time first, then the new lead, then the old one steps off: the job is never left without anyone if a step is refused.
-        if (timeChanged) await p3.jobs.reschedule(job.id, { startsAt, endsAt, ...(override ? { override } : {}) });
-        if (assigneeId !== job.assigneeId && assigneeId) {
-          await p3.jobs.assign(job.id, { userId: assigneeId, isLead: true, ...(override ? { override } : {}) });
-          if (job.assigneeId) await p3.jobs.unassign(job.id, job.assigneeId);
+        const swap = Boolean(assigneeId) && assigneeId !== job.assigneeId;
+        const ov = override ? { override } : {};
+        if (!swap) {
+          if (timeChanged) await p3.jobs.reschedule(job.id, { startsAt, endsAt, ...ov });
+          return;
+        }
+        // Handing the job to someone else: the old lead steps off first, so only the new person is checked at the new time.
+        // If a step is refused, everything is put back, so the job is never left without a cleaner.
+        let moved = false;
+        if (job.assigneeId) {
+          // Already off the job (a refused earlier try, or someone else changed it): nothing to undo.
+          await p3.jobs.unassign(job.id, job.assigneeId).catch((e: unknown) => {
+            if (!(e instanceof ApiError && e.status === 404)) throw e;
+          });
+        }
+        try {
+          if (timeChanged) {
+            await p3.jobs.reschedule(job.id, { startsAt, endsAt, ...ov });
+            moved = true;
+          }
+          await p3.jobs.assign(job.id, { userId: assigneeId, isLead: true, ...ov });
+        } catch (error) {
+          try {
+            if (moved) await p3.jobs.reschedule(job.id, { startsAt: job.startsAt, endsAt: job.endsAt });
+            if (job.assigneeId) await p3.jobs.assign(job.id, { userId: job.assigneeId, isLead: true });
+          } catch {
+            // The screen refreshes from the server when this settles, so what is shown stays true.
+          }
+          throw error;
         }
       }, `${job.customerName} at ${formatTime(startsAt)}`),
     onMutate: async ({ job, startsAt, endsAt, assigneeId }) => ({ rollback: await patchLists<Job>(queryClient, key, replaceById<Job>(job.id, { startsAt, endsAt, assigneeId })) }),
