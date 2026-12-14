@@ -161,6 +161,30 @@ enum RoutingDecisionKind {
   ESCALATED
 }
 
+enum TimeOffKind {
+  VACATION
+  SICK
+  PERSONAL
+  OTHER
+}
+
+enum TimeOffStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum PhotoKind {
+  BEFORE
+  AFTER
+}
+
+enum PhotoStatus {
+  PENDING
+  READY
+}
+
 enum AuditAction {
   CREATE
   UPDATE
@@ -218,6 +242,15 @@ model Company {
   customerNotes   CustomerNote[]
   messages        Message[]
 
+  timeOff             TimeOff[]
+  availabilityWindows AvailabilityWindow[]
+  serviceAreas        ServiceArea[]
+  checklistTemplates  ChecklistTemplate[]
+  jobPhotos           JobPhoto[]
+  jobStatusEvents     JobStatusEvent[]
+  scheduleOverrides   ScheduleOverride[]
+  userRatingStats     UserRatingStats[]
+
   @@map("companies")
 }
 
@@ -242,6 +275,8 @@ model City {
   timezone         String   @default("Asia/Manila")
   /// Outward postcode prefixes (or similar) covered; used for service-area conflict checks.
   serviceAreaCodes String[]
+  /// Minutes of travel kept free after every job (CHECK 0..240). Part of the busy window the double-booking guard uses.
+  travelBufferMin  Int      @default(30)
   active           Boolean  @default(true)
   createdAt        DateTime @default(now()) @db.Timestamptz(3)
   updatedAt        DateTime @updatedAt @db.Timestamptz(3)
@@ -271,6 +306,12 @@ model City {
   customerNotes   CustomerNote[]
   messages        Message[]
 
+  serviceAreas       ServiceArea[]
+  checklistTemplates ChecklistTemplate[]
+  jobPhotos          JobPhoto[]
+  jobStatusEvents    JobStatusEvent[]
+  scheduleOverrides  ScheduleOverride[]
+
   @@unique([companyId, slug])
   @@unique([id, companyId])
   @@map("cities")
@@ -293,6 +334,9 @@ model Service {
   leads           Lead[]
   jobs            Job[]
   commissionRules CommissionRule[]
+
+  serviceAreas       ServiceArea[]
+  checklistTemplates ChecklistTemplate[]
 
   @@unique([companyId, slug])
   @@unique([id, companyId])
@@ -369,8 +413,18 @@ model User {
   refreshTokens   RefreshToken[]
   leadEvents      LeadEvent[]
   customerNotes   CustomerNote[]
-  messagesTo      Message[]      @relation("MessageRecipientUser")
-  messagesSent    Message[]      @relation("MessageActor")
+  messagesTo      Message[]             @relation("MessageRecipientUser")
+  messagesSent    Message[]             @relation("MessageActor")
+
+  timeOff               TimeOff[]            @relation("TimeOffUser")
+  timeOffDecided        TimeOff[]            @relation("TimeOffDecider")
+  availabilityWindows   AvailabilityWindow[] @relation("AvailabilityUser")
+  availabilityCreated   AvailabilityWindow[] @relation("AvailabilityCreator")
+  jobPhotos             JobPhoto[]
+  jobStatusEvents       JobStatusEvent[]
+  scheduleOverrides     ScheduleOverride[]   @relation("OverrideUser")
+  scheduleOverridesMade ScheduleOverride[]   @relation("OverrideActor")
+  ratingStats           UserRatingStats[]
 
   @@unique([companyId, email])
   @@unique([id, companyId])
@@ -477,6 +531,9 @@ model Address {
   /// Site contact shown to assigned crew (so crew need no access to the customer record).
   contactName String?
   accessNotes String?
+  /// WGS84 degrees, both or neither (CHECK). Written by the API after geocoding; used by the crew suggestion for "nearest".
+  latitude    Float?
+  longitude   Float?
   createdAt   DateTime  @default(now()) @db.Timestamptz(3)
   updatedAt   DateTime  @updatedAt @db.Timestamptz(3)
   deletedAt   DateTime? @db.Timestamptz(3)
@@ -662,27 +719,31 @@ model LeadRoutingDecision {
 }
 
 model Quote {
-  id            String      @id @default(uuid()) @db.Uuid
-  companyId     String      @db.Uuid
-  cityId        String      @db.Uuid
-  leadId        String?     @db.Uuid
-  customerId    String      @db.Uuid
-  status        QuoteStatus @default(DRAFT)
-  currency      String      @default("PHP") @db.Char(3)
+  id             String      @id @default(uuid()) @db.Uuid
+  companyId      String      @db.Uuid
+  cityId         String      @db.Uuid
+  leadId         String?     @db.Uuid
+  customerId     String      @db.Uuid
+  status         QuoteStatus @default(DRAFT)
+  currency       String      @default("PHP") @db.Char(3)
   /// Line snapshot: [{ priceItemId, description, qty, unitPriceMinor, totalMinor }]
-  lines         Json
-  subtotalMinor Int
-  discountMinor Int         @default(0)
-  taxMinor      Int         @default(0)
-  totalMinor    Int
+  lines          Json
+  subtotalMinor  Int
+  discountMinor  Int         @default(0)
+  taxMinor       Int         @default(0)
+  totalMinor     Int
   /// Opaque token for the customer-facing quote page.
-  publicToken   String      @unique @default(uuid())
-  validUntil    DateTime?   @db.Timestamptz(3)
-  sentAt        DateTime?   @db.Timestamptz(3)
-  acceptedAt    DateTime?   @db.Timestamptz(3)
-  createdAt     DateTime    @default(now()) @db.Timestamptz(3)
-  updatedAt     DateTime    @updatedAt @db.Timestamptz(3)
-  deletedAt     DateTime?   @db.Timestamptz(3)
+  publicToken    String      @unique @default(uuid())
+  validUntil     DateTime?   @db.Timestamptz(3)
+  sentAt         DateTime?   @db.Timestamptz(3)
+  acceptedAt     DateTime?   @db.Timestamptz(3)
+  /// Name typed by the customer on the public page when accepting (2..120 chars). Required for ACCEPTED; nothing else is kept.
+  acceptedByName String?
+  declinedAt     DateTime?   @db.Timestamptz(3)
+  declineReason  String?
+  createdAt      DateTime    @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime    @updatedAt @db.Timestamptz(3)
+  deletedAt      DateTime?   @db.Timestamptz(3)
 
   company  Company  @relation(fields: [companyId], references: [id], onDelete: Restrict)
   city     City     @relation(fields: [cityId, companyId], references: [id, companyId], onDelete: Restrict)
@@ -753,6 +814,9 @@ model Job {
   onSiteMinutes       Int?
   notes               String?
   customerConfirmedAt DateTime? @db.Timestamptz(3)
+  /// Set with status CANCELLED, together with a reason of 3..500 chars (CHECK).
+  cancelledAt         DateTime? @db.Timestamptz(3)
+  cancelReason        String?
   createdAt           DateTime  @default(now()) @db.Timestamptz(3)
   updatedAt           DateTime  @updatedAt @db.Timestamptz(3)
   deletedAt           DateTime? @db.Timestamptz(3)
@@ -764,10 +828,13 @@ model Job {
   address  Address  @relation(fields: [addressId, companyId, cityId], references: [id, companyId, cityId], onDelete: Restrict)
   booking  Booking? @relation(fields: [bookingId, companyId], references: [id, companyId], onDelete: SetNull)
 
-  assignments JobAssignment[]
-  checklist   ChecklistItem[]
-  invoices    Invoice[]
-  messages    Message[]
+  assignments  JobAssignment[]
+  checklist    ChecklistItem[]
+  invoices     Invoice[]
+  messages     Message[]
+  photos       JobPhoto[]
+  statusEvents JobStatusEvent[]
+  overrides    ScheduleOverride[]
 
   @@unique([id, companyId])
   @@unique([companyId, reference])
@@ -791,12 +858,22 @@ model JobAssignment {
   isLead      Boolean  @default(false)
   /// Agreed fixed payout in minor units (subcontractors / per-job pay); null = computed from rules.
   payoutMinor Int?
+  /// Busy window of this assignment: [job.scheduledStart, job.scheduledEnd + city.travelBufferMin). MAINTAINED BY THE DATABASE
+  /// (BEFORE trigger from the job): whatever the app writes here is overwritten. The double-booking guard works on it.
+  slotStart   DateTime @default(now()) @db.Timestamptz(3)
+  slotEnd     DateTime @default(now()) @db.Timestamptz(3)
+  /// false once the job is cancelled or soft-deleted (frees the slot). Database-maintained.
+  active      Boolean  @default(true)
+  /// Manager override that lets this assignment overlap another one. Attached by the trigger (or set to an override of the same
+  /// job and person); dropped when the job moves outside the approved window.
+  overrideId  String?  @db.Uuid
   createdAt   DateTime @default(now()) @db.Timestamptz(3)
 
-  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  city    City    @relation(fields: [cityId, companyId], references: [id, companyId], onDelete: Restrict)
-  job     Job     @relation(fields: [jobId, companyId, cityId], references: [id, companyId, cityId], onDelete: Cascade)
-  user    User    @relation(fields: [userId, companyId], references: [id, companyId], onDelete: Restrict)
+  company  Company           @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  city     City              @relation(fields: [cityId, companyId], references: [id, companyId], onDelete: Restrict)
+  job      Job               @relation(fields: [jobId, companyId, cityId], references: [id, companyId, cityId], onDelete: Cascade)
+  user     User              @relation(fields: [userId, companyId], references: [id, companyId], onDelete: Restrict)
+  override ScheduleOverride? @relation(fields: [overrideId, companyId, jobId, userId], references: [id, companyId, jobId, userId], onDelete: NoAction)
 
   @@unique([jobId, userId])
   // Jobs by staff (join to jobs.scheduledStart for the date window)
@@ -813,6 +890,8 @@ model ChecklistItem {
   label     String
   sort      Int       @default(0)
   done      Boolean   @default(false)
+  /// false = may stay unticked when the job is marked DONE. Frozen once the job has started.
+  required  Boolean   @default(true)
   doneAt    DateTime? @db.Timestamptz(3)
   doneById  String?   @db.Uuid
 
@@ -1094,4 +1173,200 @@ model Message {
   @@index([invoiceId, createdAt])
   @@index([recipientUserId, createdAt(sort: Desc)])
   @@map("messages")
+}
+
+// ───────────────────────── Phase 3: scheduling, photos, history ─────────────────────────
+
+/// A person's absence. Only APPROVED rows block scheduling (app_schedule_check). Not city-scoped: it belongs to a person and is
+/// visible to them, to a manager who shares a city with them and to ADMIN (app_user_visible). Never deleted.
+model TimeOff {
+  id          String        @id @default(uuid()) @db.Uuid
+  companyId   String        @db.Uuid
+  userId      String        @db.Uuid
+  kind        TimeOffKind   @default(VACATION)
+  status      TimeOffStatus @default(PENDING)
+  startsAt    DateTime      @db.Timestamptz(3)
+  endsAt      DateTime      @db.Timestamptz(3)
+  note        String?
+  /// Stamped by the database on a decision (the caller and the time), whatever the client sends.
+  decidedById String?       @db.Uuid
+  decidedAt   DateTime?     @db.Timestamptz(3)
+  createdAt   DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime      @updatedAt @db.Timestamptz(3)
+
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  user      User    @relation("TimeOffUser", fields: [userId, companyId], references: [id, companyId], onDelete: Restrict)
+  decidedBy User?   @relation("TimeOffDecider", fields: [decidedById, companyId], references: [id, companyId], onDelete: SetNull)
+
+  @@unique([id, companyId])
+  @@index([userId, startsAt, endsAt])
+  @@index([companyId, status, startsAt])
+  @@map("time_off")
+}
+
+/// One-off EXTRA availability (a Saturday shift) on top of the weekly users.workingHours. Written by managers.
+model AvailabilityWindow {
+  id          String   @id @default(uuid()) @db.Uuid
+  companyId   String   @db.Uuid
+  userId      String   @db.Uuid
+  startsAt    DateTime @db.Timestamptz(3)
+  endsAt      DateTime @db.Timestamptz(3)
+  note        String?
+  createdById String?  @db.Uuid
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  user      User    @relation("AvailabilityUser", fields: [userId, companyId], references: [id, companyId], onDelete: Restrict)
+  createdBy User?   @relation("AvailabilityCreator", fields: [createdById, companyId], references: [id, companyId], onDelete: SetNull)
+
+  @@unique([id, companyId])
+  @@index([userId, startsAt, endsAt])
+  @@map("availability_windows")
+}
+
+/// Where a city serves a service. `code` is a postcode PREFIX (letters, digits, space, hyphen). serviceId NULL = every service.
+/// A service-specific row narrows the city's list for that service; a city with no rows for a service is unrestricted for it.
+/// Unique per (city, service-or-all, code) by an expression index.
+model ServiceArea {
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @db.Uuid
+  cityId    String   @db.Uuid
+  serviceId String?  @db.Uuid
+  code      String
+  label     String
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  company Company  @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  city    City     @relation(fields: [cityId, companyId], references: [id, companyId], onDelete: Restrict)
+  service Service? @relation(fields: [serviceId, companyId], references: [id, companyId], onDelete: Restrict)
+
+  @@unique([id, companyId])
+  @@index([companyId, cityId, active])
+  @@map("service_areas")
+}
+
+/// Default checklist of a service (cityId NULL = every city). Copied onto a job by app_job_checklist_apply(job).
+model ChecklistTemplate {
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @db.Uuid
+  serviceId String   @db.Uuid
+  cityId    String?  @db.Uuid
+  label     String
+  sort      Int      @default(0)
+  required  Boolean  @default(true)
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  service Service @relation(fields: [serviceId, companyId], references: [id, companyId], onDelete: Restrict)
+  city    City?   @relation(fields: [cityId, companyId], references: [id, companyId], onDelete: Restrict)
+
+  @@unique([id, companyId])
+  @@index([companyId, serviceId, active, sort])
+  @@index([cityId])
+  @@map("checklist_templates")
+}
+
+/// Photo METADATA (no bytes). The object lives in private storage under storageKey, which the SERVER builds and a CHECK binds to
+/// `jobs/<companyId>/<jobId>/<id>.<jpg|png|webp|heic>`. PENDING until the API confirms the upload. Soft delete only.
+/// Signed-URL scope: see the job_photos migration header (one key, <= 5 min, issued only after an RLS read as the caller).
+model JobPhoto {
+  id           String      @id @default(uuid()) @db.Uuid
+  companyId    String      @db.Uuid
+  cityId       String      @db.Uuid
+  jobId        String      @db.Uuid
+  uploadedById String?     @db.Uuid
+  kind         PhotoKind
+  status       PhotoStatus @default(PENDING)
+  storageKey   String
+  /// image/jpeg, image/png, image/webp or image/heic (CHECK)
+  mimeType     String
+  /// 1 .. 10 485 760 (CHECK)
+  sizeBytes    Int
+  caption      String?
+  takenAt      DateTime?   @db.Timestamptz(3)
+  readyAt      DateTime?   @db.Timestamptz(3)
+  createdAt    DateTime    @default(now()) @db.Timestamptz(3)
+  deletedAt    DateTime?   @db.Timestamptz(3)
+
+  company    Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  city       City    @relation(fields: [cityId, companyId], references: [id, companyId], onDelete: Restrict)
+  job        Job     @relation(fields: [jobId, companyId, cityId], references: [id, companyId, cityId], onDelete: Restrict)
+  uploadedBy User?   @relation(fields: [uploadedById, companyId], references: [id, companyId], onDelete: SetNull)
+
+  @@unique([companyId, storageKey])
+  @@index([jobId, kind, createdAt])
+  @@index([uploadedById, createdAt(sort: Desc)])
+  @@map("job_photos")
+}
+
+/// Append-only history of job status changes, written by a SECURITY DEFINER trigger (the app role has SELECT only).
+model JobStatusEvent {
+  id         String     @id @default(uuid()) @db.Uuid
+  companyId  String     @db.Uuid
+  cityId     String     @db.Uuid
+  jobId      String     @db.Uuid
+  fromStatus JobStatus?
+  toStatus   JobStatus
+  actorId    String?    @db.Uuid
+  at         DateTime   @db.Timestamptz(3)
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  city    City    @relation(fields: [cityId, companyId], references: [id, companyId], onDelete: Restrict)
+  job     Job     @relation(fields: [jobId, companyId, cityId], references: [id, companyId, cityId], onDelete: Cascade)
+  actor   User?   @relation(fields: [actorId, companyId], references: [id, companyId], onDelete: SetNull)
+
+  @@index([jobId, at])
+  @@index([companyId, cityId, at(sort: Desc)])
+  @@map("job_status_events")
+}
+
+/// A manager's recorded decision to let one person overlap another booking, with the reason (5..500 chars) and the conflicts that
+/// existed. Append-only; every insert also writes an audit_logs row (action OVERRIDE). Create it with app_schedule_override().
+model ScheduleOverride {
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @db.Uuid
+  cityId    String   @db.Uuid
+  jobId     String   @db.Uuid
+  userId    String   @db.Uuid
+  reason    String
+  actorId   String   @db.Uuid
+  /// Busy window approved (job window + city buffer).
+  slotStart DateTime @db.Timestamptz(3)
+  slotEnd   DateTime @db.Timestamptz(3)
+  /// What app_schedule_check reported at the time: [{ kind, refId, startsAt, endsAt }].
+  conflicts Json     @default("[]")
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  city    City    @relation(fields: [cityId, companyId], references: [id, companyId], onDelete: Restrict)
+  job     Job     @relation(fields: [jobId, companyId, cityId], references: [id, companyId, cityId], onDelete: Cascade)
+  user    User    @relation("OverrideUser", fields: [userId, companyId], references: [id, companyId], onDelete: Restrict)
+  actor   User    @relation("OverrideActor", fields: [actorId, companyId], references: [id, companyId], onDelete: Restrict)
+
+  assignments JobAssignment[]
+
+  @@unique([id, companyId, jobId, userId])
+  @@index([jobId, userId])
+  @@index([companyId, cityId, createdAt(sort: Desc)])
+  @@map("schedule_overrides")
+}
+
+/// Average review per person (1.00..5.00) and how many reviews it rests on. A cache for the crew suggestion: Phase 4 keeps it
+/// current from reviews. Read: the person, managers of a shared city, ADMIN. Write: ADMIN / SYSTEM.
+model UserRatingStats {
+  userId      String   @id @db.Uuid
+  companyId   String   @db.Uuid
+  ratingAvg   Decimal  @db.Decimal(3, 2)
+  ratingCount Int
+  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  user    User    @relation(fields: [userId, companyId], references: [id, companyId], onDelete: Cascade)
+
+  @@index([companyId])
+  @@map("user_rating_stats")
 }

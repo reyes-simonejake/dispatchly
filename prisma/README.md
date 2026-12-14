@@ -35,8 +35,14 @@ Owner: **db**. Schema, migrations (incl. RLS), deterministic seed.
 | `migrations/20261211000200_messages_manager_insert` | SEC-27: only ADMIN, SYSTEM, CITY_MANAGER write `messages`. |
 | `migrations/20261211000300_customer_merge_scope` | SEC-21/19: non-admin merge refused when rows are in unseen cities; no phone/email copied into the audit row or merge note. |
 | `migrations/20261211000400_intake_unverified_match` | SEC-20: `leads.matchUnverified`; double submit needs the same phone; repeat messages kept. |
+| `migrations/20261214000100_scheduling_data` | `time_off`, `availability_windows`, `service_areas` (backfilled from `cities.serviceAreaCodes`), `checklist_templates`; `cities.travelBufferMin`, `checklist_items.required`; `app_job_checklist_apply()`, `app_in_service_area()`. |
+| `migrations/20261214000200_quote_acceptance` | `quotes.acceptedByName/declinedAt/declineReason`, status-transition + price-freeze trigger, `app_quotes_expire_due()`, `app_company_by_quote_token()`; a booking naming a quote needs it ACCEPTED. |
+| `migrations/20261214000300_job_state_machine` | `jobs.cancelledAt/cancelReason`, `jobs_state_machine` trigger (one step at a time, server-stamped times for crew), DONE guard counts required items only, append-only `job_status_events`. |
+| `migrations/20261214000400_job_photos` | `job_photos` metadata (no bytes): key bound to company/job/photo id, mime allow-list, 10 MiB cap, 40 per job, crew RLS. |
+| `migrations/20261214000500_double_booking_guard` | `btree_gist` exclusion on `job_assignments` (person + time + city travel buffer), append-only `schedule_overrides` + audit row, `app_schedule_check()`, `app_schedule_override()`. |
+| `migrations/20261214000600_crew_suggestion` | `addresses.latitude/longitude`, `user_rating_stats`, `app_distance_km()`, `app_crew_suggestion()`. |
 | `seed.ts` / `reset.ts` / `db-reset.ts` | Deterministic fictional seed (Philippines, PHP, 12% VAT); guarded reset. |
-| `verify.ts` | RLS / constraint / trigger / seed-arithmetic checks (84); every mutation is rolled back. |
+| `verify.ts` | RLS / constraint / trigger / seed-arithmetic checks (115); every mutation is rolled back. |
 
 ## Commands (from repo root)
 ```
@@ -114,6 +120,25 @@ Exact contracts, error codes and examples: `handoffs/2026-12-07-db-to-backend-ph
 | `app_revoke_sessions(userId)` | bump `users.sessionsValidAfter` (self or ADMIN/SYSTEM) |
 `NULL` result = unknown. `companies.widgetKey` is a public identifier (`wk_` + 24-64 alphanumerics), not a secret; `NULL` disables intake.
 
+## Phase 3 functions (booking, scheduling, jobs)
+Exact signatures and the API error mapping: `handoffs/2026-12-14-db-to-backend-phase3.md`. All are `EXECUTE` for `dispatchly_app` only, with a pinned `search_path`.
+| Function | Use |
+|---|---|
+| `app_schedule_check(user, city, start, end [, excludeJob])` | managers: why this person cannot take the slot (`DOUBLE_BOOKED`, `TIME_OFF`, `OUTSIDE_HOURS`) |
+| `app_schedule_override(job, user, start, end, reason)` | ADMIN / CITY_MANAGER: record a reasoned override (audited), then repeat the assignment or reschedule |
+| `app_crew_suggestion(city, service, start, end [, address, excludeJob, limit])` | managers: free first, then nearest, then best rated; says why someone is busy; no pay or contact data |
+| `app_job_checklist_apply(job)` | copy the service's templates (company-wide + the job's city) into a job that has no checklist |
+| `app_in_service_area(city, service, postcode)` | a city with no area rows is unrestricted; a service-specific row narrows that service |
+| `app_company_by_quote_token(token)` | company id for a public quote link (before any session) |
+| `app_quotes_expire_due()` | SYSTEM sweep: SENT quotes past `validUntil` become EXPIRED |
+Double booking: a person's busy window is `[scheduledStart, scheduledEnd + city travelBufferMin)`, kept on `job_assignments.slotStart/slotEnd` by a trigger
+(the app cannot write them). A clash raises SQLSTATE `23P01` (HTTP 409). Cancelled jobs hold no slot. Crew cannot create assignments (RLS refuses before any conflict detail is shown).
+
+Photos: the database stores metadata only. Storage keys are `jobs/<companyId>/<jobId>/<photoId>.<ext>`. A signed URL must be for exactly one key, valid at most
+5 minutes, and issued only after the caller has read the `job_photos` row under RLS (so crew only get photos of their own jobs, subcontractors never other crews').
+
+Subcontractors: no pricing columns are readable; the only money column they can read is their own `job_assignments.payoutMinor`. `verify.ts` scans for this.
+
 ## Follow-ups: company list, sent messages, TOTP
 Contracts, error codes and examples: `handoffs/2026-12-10-db-to-backend-followups.md`. All `EXECUTE` for `dispatchly_app` only.
 | Function | Use |
@@ -158,6 +183,12 @@ Helpers: `app_is_manager()` = ADMIN, SYSTEM, CITY_MANAGER; `app_is_field()` = ST
 | `lead_events`, `lead_routing_decisions` | city-scoped | own leads; manager reassignment entries hidden | none |
 | `customer_notes` | city-scoped | tied customers; own notes editable | none |
 | `messages` insert | yes | no | no |
+| `time_off`, `availability_windows` | read + write, own cities (never your own request) | own rows; request, cancel | same as STAFF |
+| `job_photos` | read + write, own cities | assigned jobs: read, add own PENDING while the job is open, confirm own | same as STAFF |
+| `job_status_events` | read, own cities (append-only) | assigned jobs, read | same as STAFF |
+| `schedule_overrides` | read; ADMIN / CITY_MANAGER insert as themselves | none | none |
+| `service_areas`, `checklist_templates` | read own cities; ADMIN writes | none | none |
+| `user_rating_stats` | read, shared cities; ADMIN/SYSTEM write | own row | own row |
 | `users`, `user_cities`, `user_services` | ADMIN/SYSTEM all; CITY_MANAGER self + users sharing a city | same as manager | self only |
 A field role may change a job only in `status, startedAt, completedAt, onSiteMinutes, notes, customerConfirmedAt, updatedAt`, and only
 `SCHEDULED/IN_PROGRESS -> IN_PROGRESS/DONE`; it may tick checklist items as itself and change nothing else. The triggers read `app.role`, so

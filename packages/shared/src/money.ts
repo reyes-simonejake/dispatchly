@@ -83,6 +83,11 @@ export function taxMinor(netMinor: number, rateBps: number = VAT_RATE_BPS): numb
   return divRoundHalfAwayFromZero(netMinor * rateBps, 10_000);
 }
 
+/** A share of an amount in basis points (e.g. a 30% deposit = 3000 bps), rounded half away from zero. Same rounding as VAT. */
+export function bpsOfMinor(amountMinor: number, rateBps: number): number {
+  return taxMinor(amountMinor, rateBps);
+}
+
 export interface TotalsLineInput {
   quantity: number;
   unitPriceMinor: number;

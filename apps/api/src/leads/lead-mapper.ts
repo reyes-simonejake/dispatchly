@@ -1,5 +1,7 @@
-import { InboxLead, LeadDetail, type LeadSource, RoutingDecision } from "@dispatchly/shared";
+import { InboxLead, LeadDetail, LeadEvent, type LeadSource, RoutingCandidate, RoutingDecision } from "@dispatchly/shared";
+import { Logger } from "@nestjs/common";
 import type { Prisma } from "@prisma/client";
+import { z } from "zod";
 import { computeSla } from "./sla.js";
 
 /** Fields every inbox read selects. Never `include` a whole user: only names leave the API, never contact or pay data. */
@@ -123,28 +125,70 @@ export interface DetailExtras {
   }>;
 }
 
+const log = new Logger("LeadMapper");
+
+/**
+ * What a stored candidate may look like. Rows written before a contract change lack `openLeads`, `capacity` or
+ * `weight`; those default to 0. Anything else wrong drops that one candidate. New writes stay strict
+ * (`RoutingCandidate`); only the READ path is tolerant.
+ */
+const StoredCandidate = z.object({
+  userId: RoutingCandidate.shape.userId,
+  name: z.string().catch(""),
+  eligible: z.boolean().catch(false),
+  selected: z.boolean().catch(false),
+  reasons: z.array(z.string()).catch([]),
+  openLeads: z.number().int().min(0).catch(0),
+  capacity: z.number().int().min(0).catch(0),
+  weight: z.number().int().min(0).catch(0),
+});
+
+/** Pure. Stored candidates JSON to contract candidates, never throwing. Returns how many entries were dropped. */
+export function normalizeCandidates(raw: unknown): { candidates: RoutingCandidate[]; dropped: number } {
+  if (!Array.isArray(raw)) return { candidates: [], dropped: raw == null ? 0 : 1 };
+  const out: RoutingCandidate[] = [];
+  let dropped = 0;
+  for (const item of raw.slice(0, 200)) {
+    const c = StoredCandidate.safeParse(item);
+    if (!c.success) {
+      dropped++;
+      continue;
+    }
+    out.push({ ...c.data, reasons: c.data.reasons.slice(0, 10).map((r) => r.slice(0, 200)) });
+  }
+  return { candidates: out, dropped };
+}
+
 export function toLeadDetail(row: LeadListRow, extras: DetailExtras, now: Date, role = "ADMIN"): LeadDetail {
-  return LeadDetail.parse({
-    ...toInboxLead(row, now, role),
-    message: extras.message,
-    events: extras.events.map((e) => ({ id: e.id, kind: e.kind, at: e.at.toISOString(), text: e.text, by: e.actor?.name ?? null })),
-    routing: extras.routing.map((d) =>
-      RoutingDecision.parse({
-        id: d.id,
-        kind: d.kind,
-        at: d.createdAt.toISOString(),
-        ruleVersion: d.ruleVersion,
-        rule: d.rule,
-        explanation: d.explanation,
-        assigneeId: d.assigneeId,
-        assigneeName: d.assignee?.name ?? null,
-        previousAssigneeId: d.previousAssigneeId,
-        previousAssigneeName: d.previousAssignee?.name ?? null,
-        actorName: d.actor?.name ?? null,
-        reason: d.reason,
-        decidedInMs: d.decidedInMs,
-        candidates: Array.isArray(d.candidates) ? d.candidates : [],
-      }),
-    ),
-  });
+  const routing: RoutingDecision[] = [];
+  for (const d of extras.routing) {
+    const { candidates, dropped } = normalizeCandidates(d.candidates);
+    const parsed = RoutingDecision.safeParse({
+      id: d.id,
+      kind: d.kind,
+      at: d.createdAt.toISOString(),
+      ruleVersion: d.ruleVersion,
+      rule: d.rule,
+      explanation: d.explanation,
+      assigneeId: d.assigneeId,
+      assigneeName: d.assignee?.name ?? null,
+      previousAssigneeId: d.previousAssigneeId,
+      previousAssigneeName: d.previousAssignee?.name ?? null,
+      actorName: d.actor?.name ?? null,
+      reason: d.reason,
+      decidedInMs: d.decidedInMs,
+      candidates,
+    });
+    // A bad stored row degrades the response (that entry is left out); it never fails it. Ids only in the log.
+    if (parsed.success) routing.push(parsed.data);
+    else log.warn(`routing decision ${d.id} of lead ${row.id} omitted: does not match the contract`);
+    if (dropped > 0) log.warn(`routing decision ${d.id}: ${dropped} unreadable candidate(s) left out`);
+  }
+  const events: LeadEvent[] = [];
+  for (const e of extras.events) {
+    const parsed = LeadEvent.safeParse({ id: e.id, kind: e.kind, at: e.at.toISOString(), text: e.text, by: e.actor?.name ?? null });
+    if (parsed.success) events.push(parsed.data);
+    else log.warn(`event ${e.id} of lead ${row.id} omitted: does not match the contract`);
+  }
+  return LeadDetail.parse({ ...toInboxLead(row, now, role), message: extras.message, events, routing });
 }

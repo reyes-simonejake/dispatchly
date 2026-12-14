@@ -12,6 +12,7 @@ import { insertDecision, insertLeadEvent, loadCandidates, lockCityRouting } from
 import { AUTOMATIC_DECISIONS, type LeadListRow, leadSelectFor, toInboxLead, toLeadDetail } from "./lead-mapper.js";
 import { slaWhere } from "./sla.js";
 import { isIntakeEcho } from "./intake-echo.js";
+import { staffMaySeeEvent } from "./staff-events.js";
 
 const OPEN_STATUSES = ["NEW", "ASSIGNED", "CONTACTED", "QUOTED"] as const;
 
@@ -236,7 +237,7 @@ export class LeadsService {
     // SEC-17: staff never read a manager's decision or another person's ASSIGNED entry (both carry the reason).
     const visibleEvents = staff ? { OR: [{ kind: { not: "ASSIGNED" as const } }, { actorId: null }, { actorId: principal.userId }] } : {};
     const [events, routing] = await Promise.all([
-      tx.leadEvent.findMany({ where: { leadId: id, ...visibleEvents }, orderBy: [{ at: "asc" }, { id: "asc" }], take: 500, select: { id: true, kind: true, at: true, text: true, actor: { select: { name: true } } } }),
+      tx.leadEvent.findMany({ where: { leadId: id, ...visibleEvents }, orderBy: [{ at: "asc" }, { id: "asc" }], take: 500, select: { id: true, kind: true, at: true, text: true, actorId: true, actor: { select: { name: true } } } }),
       tx.leadRoutingDecision.findMany({
         where: { leadId: id, ...(staff ? AUTOMATIC_DECISIONS : {}) },
         orderBy: [{ createdAt: "asc" }, { id: "asc" }],
@@ -248,7 +249,9 @@ export class LeadsService {
         },
       }),
     ]);
+    const own = new Set(routing.filter((d) => d.assigneeId === principal.userId && d.explanation).map((d) => d.explanation as string));
+    const shownEvents = events.filter((e) => !isIntakeEcho(e) && (!staff || staffMaySeeEvent(e, principal.userId, own)));
     const { message, ...listRow } = row;
-    return toLeadDetail(listRow as LeadListRow, { message, events: events.filter((e) => !isIntakeEcho(e)), routing }, now, principal.role);
+    return toLeadDetail(listRow as LeadListRow, { message, events: shownEvents, routing }, now, principal.role);
   }
 }
