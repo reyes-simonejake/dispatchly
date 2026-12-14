@@ -1,46 +1,64 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import type { JobStatus } from "@dispatchly/shared";
-import { api } from "@/api";
+import { p3 } from "@/api/phase3";
 import type { Job } from "@/api/types";
+import { ConflictDeclined, useScheduleGuard } from "@/components/schedule/schedule-guard";
 import { JOB_STATUS } from "@/components/status";
 import { formatTime } from "@/lib/format";
 import { invalidate, patchLists, replaceById, undoToast } from "@/lib/optimistic";
 import { useSession } from "@/lib/session";
 
-type StatusVars = { job: Pick<Job, "id" | "customerName" | "status">; status: JobStatus; undo?: boolean };
+type StatusVars = { job: Pick<Job, "id" | "customerName" | "status">; to: "IN_PROGRESS" | "DONE"; reopen?: boolean };
 type ScheduleVars = { job: Job; startsAt: string; endsAt: string; assigneeId: string; message: string; warning?: string; undo?: boolean };
 
+const quiet = (e: unknown) => !(e instanceof ConflictDeclined);
+
 /**
- * Job changes, applied to the screen at once and rolled back if the server says no.
- * Every change confirms with an Undo toast; an undo is itself a change without one.
+ * Job changes for managers, shown on screen at once and rolled back if the server says no.
+ * Clashes open the shared clash dialog; the server always has the last word (one step at a time, checklist before DONE).
  */
 export function useJobMutations() {
   const { persona } = useSession();
   const queryClient = useQueryClient();
+  const guard = useScheduleGuard();
   const key = [persona.id, "jobs"];
   const settle = () => invalidate(queryClient, persona.id, "jobs", "dashboard", "invoices", "notifications");
 
   const status = useMutation({
-    mutationFn: ({ job, status }: StatusVars) => api.jobs.setStatus(job.id, status),
-    onMutate: async ({ job, status }) => ({ rollback: await patchLists<Job>(queryClient, key, replaceById<Job>(job.id, { status })) }),
+    mutationFn: ({ job, to, reopen }: StatusVars) => (reopen ? p3.jobs.reopen(job.id) : p3.jobs.transition(job.id, { to })),
+    onMutate: async ({ job, to }) => ({ rollback: await patchLists<Job>(queryClient, key, replaceById<Job>(job.id, { status: to as JobStatus })) }),
     onError: (e, _v, ctx) => {
       ctx?.rollback();
       toast.error(e.message);
     },
-    onSuccess: (_j, { job, status: next, undo }) => {
-      if (undo) return toast.success(`Put back to ${JOB_STATUS[next].label}`);
-      undoToast(`${job.customerName}: ${JOB_STATUS[next].label}`, () => status.mutate({ job: { ...job, status: next }, status: job.status, undo: true }));
-    },
+    onSuccess: (_j, { job, to, reopen }) => toast.success(reopen ? `${job.customerName} is open again` : `${job.customerName}: ${JOB_STATUS[to].label}`),
+    onSettled: settle,
+  });
+
+  const cancel = useMutation({
+    mutationFn: ({ job, reason }: { job: Pick<Job, "id" | "customerName">; reason: string }) => p3.jobs.cancel(job.id, { reason }),
+    onSuccess: (_d, { job }) => toast.success(`Cancelled the job for ${job.customerName}`),
+    onError: (e) => toast.error(e.message),
     onSettled: settle,
   });
 
   const schedule = useMutation({
-    mutationFn: ({ job, startsAt, endsAt, assigneeId }: ScheduleVars) => api.jobs.schedule(job.id, { startsAt, endsAt, assigneeId }),
+    mutationFn: ({ job, startsAt, endsAt, assigneeId }: ScheduleVars) =>
+      guard.attempt(async (override) => {
+        const timeChanged = startsAt !== job.startsAt || endsAt !== job.endsAt;
+        // Time first, then the new lead, then the old one steps off: the job is never left without anyone if a step is refused.
+        if (timeChanged) await p3.jobs.reschedule(job.id, { startsAt, endsAt, ...(override ? { override } : {}) });
+        if (assigneeId !== job.assigneeId && assigneeId) {
+          await p3.jobs.assign(job.id, { userId: assigneeId, isLead: true, ...(override ? { override } : {}) });
+          if (job.assigneeId) await p3.jobs.unassign(job.id, job.assigneeId);
+        }
+      }, `${job.customerName} at ${formatTime(startsAt)}`),
     onMutate: async ({ job, startsAt, endsAt, assigneeId }) => ({ rollback: await patchLists<Job>(queryClient, key, replaceById<Job>(job.id, { startsAt, endsAt, assigneeId })) }),
     onError: (e, _v, ctx) => {
       ctx?.rollback();
-      toast.error(e.message);
+      if (quiet(e)) toast.error(e.message);
+      else toast("Left where it was.");
     },
     onSuccess: (_j, { job, startsAt, endsAt, assigneeId, message, warning, undo }) => {
       if (undo) return toast.success(`Put ${job.customerName} back at ${formatTime(startsAt)}`);
@@ -53,5 +71,5 @@ export function useJobMutations() {
     onSettled: settle,
   });
 
-  return { status, schedule };
+  return { status, schedule, cancel };
 }
