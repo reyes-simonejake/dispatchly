@@ -8,6 +8,9 @@
  *    @dispatchly/shared at 12% VAT, so rows satisfy the DB CHECKs and equal what the API computes.
  *  - Runs as the DB owner (bypasses RLS). Resets first, so it is safe to re-run.
  *  - Needs @dispatchly/shared built (the `seed` script builds it first).
+ *  - Phase 3: no person is double-booked (the database refuses it), jobs step through the real state machine, and a fixed
+ *    "working week" story (quotes in every state, a booking that collides with a job, one audited override, time off,
+ *    photos) is added after the bulk data. Coordinates are invented (a made-up grid, not real places).
  *
  *   pnpm --filter @dispatchly/db seed
  */
@@ -68,11 +71,20 @@ const BARANGAYS = ["Brgy. Maliwanag", "Brgy. Matahimik", "Brgy. Mapayapa", "Brgy
 
 // Invented cities. serviceAreaCodes are made-up 4-digit postal prefixes.
 const CITIES = [
-  { slug: "santa-aurelia", name: "Santa Aurelia", code: "91" },
-  { slug: "port-marisol", name: "Port Marisol", code: "92" },
-  { slug: "san-isidoro", name: "San Isidoro", code: "93" },
-  { slug: "tanaw-bay", name: "Tanaw Bay", code: "94" },
+  { slug: "santa-aurelia", name: "Santa Aurelia", code: "91", bufferMin: 30 },
+  { slug: "port-marisol", name: "Port Marisol", code: "92", bufferMin: 45 },
+  { slug: "san-isidoro", name: "San Isidoro", code: "93", bufferMin: 30 },
+  { slug: "tanaw-bay", name: "Tanaw Bay", code: "94", bufferMin: 20 },
 ] as const;
+/** Invented city centres on a made-up grid (not real places); addresses scatter within about 6 km, derived from a hash (no PRNG). */
+const CITY_GEO = [[10.0, 122.0], [10.9, 122.7], [11.8, 123.4], [12.7, 124.1]] as const;
+function geo(ci: number, key: string | number): { latitude: number; longitude: number } {
+  const h = createHash("sha1").update(`geo:${key}`).digest();
+  const dx = (h.readUInt16BE(0) / 65535 - 0.5) * 0.12;
+  const dy = (h.readUInt16BE(2) / 65535 - 0.5) * 0.12;
+  const [lat, lng] = CITY_GEO[ci]!;
+  return { latitude: Math.round((lat + dy) * 1e6) / 1e6, longitude: Math.round((lng + dx) * 1e6) / 1e6 };
+}
 const TIMEZONE = "Asia/Manila";
 
 /** Base price list in PESOS per size (small, medium, large), within the demo price bands. Converted to centavos below. */
@@ -87,7 +99,15 @@ const SERVICES = [
 const SIZE_LABELS = ["Small (1-2 bed)", "Medium (3 bed)", "Large (4+ bed)"] as const;
 const pesos = (n: number) => n * 100; // pesos -> centavos
 
-const CHECKLIST = ["Arrive and walk-through", "Kitchen surfaces and sink", "Bathroom and toilet", "Floors vacuumed and mopped", "Final photo and customer sign-off"];
+/** Default checklist per service (templates). Five items each so every job keeps one shape; an item with `optional` need not be ticked for DONE. */
+const CHECKLISTS: Record<string, { label: string; optional?: boolean }[]> = {
+  "regular-clean": [{ label: "Arrive and walk-through" }, { label: "Kitchen surfaces and sink" }, { label: "Bathroom and toilet" }, { label: "Take out the trash (if the customer asks)", optional: true }, { label: "Final photo and customer sign-off" }],
+  "deep-clean": [{ label: "Arrive and walk-through" }, { label: "Kitchen: oven front, hood and cabinets" }, { label: "Bathroom: grout, fixtures and mirrors" }, { label: "Floors scrubbed, edges and baseboards" }, { label: "Final photo and customer sign-off" }],
+  "end-of-tenancy": [{ label: "Arrive, walk-through and meter photos" }, { label: "Kitchen and appliances inside and out" }, { label: "Bathrooms descaled" }, { label: "Windows, sills and door frames" }, { label: "Final photo and landlord or customer sign-off" }],
+  "carpet-care": [{ label: "Arrive and check the fabric labels" }, { label: "Pre-treat stains" }, { label: "Steam clean" }, { label: "Furniture back in place", optional: true }, { label: "Final photo and customer sign-off" }],
+  "window-clean": [{ label: "Arrive and walk-through" }, { label: "Inside glass and frames" }, { label: "Outside glass (safe reach only)" }, { label: "Sills and tracks wiped" }, { label: "Final photo and customer sign-off" }],
+  "office-clean": [{ label: "Sign in with the front desk" }, { label: "Desks and shared surfaces" }, { label: "Kitchenette and restrooms" }, { label: "Floors and bins" }, { label: "Final photo and manager sign-off" }],
+};
 
 // DEMO ONLY. Every seeded user shares the fictional password "demo-password" (argon2id, fixed salt so the seed stays
 // deterministic) and nobody has 2FA enrolled. That is acceptable for a local database full of invented people and
@@ -145,7 +165,7 @@ export async function seed(prisma: PrismaClient): Promise<void> {
   await prisma.city.createMany({
     data: cities.map((c) => ({
       id: c.id, companyId, name: c.name, slug: c.slug, timezone: TIMEZONE,
-      serviceAreaCodes: [`${c.code}01`, `${c.code}02`, `${c.code}03`],
+      serviceAreaCodes: [`${c.code}01`, `${c.code}02`, `${c.code}03`], travelBufferMin: c.bufferMin,
     })),
   });
   // Company default city (composite FK (defaultCityId, id) -> cities (id, companyId): the city must be the company's own).
@@ -168,6 +188,22 @@ export async function seed(prisma: PrismaClient): Promise<void> {
       id: p.id, companyId, serviceId: p.serviceId, kind: p.kind, name: p.name,
       sizeLabel: p.kind === "BASE" ? p.name.split(": ")[1] : null, unitPriceMinor: p.unit,
     })),
+  });
+
+  // ───────── Phase 3 reference data: service areas and checklist templates ─────────
+  // Every city serves its three postcode prefixes for every service; Tanaw Bay serves Office Clean in one prefix only
+  // (a service-specific row narrows the city's list for that service).
+  await prisma.serviceArea.createMany({
+    data: [
+      ...cities.flatMap((c) => [1, 2, 3].map((k) => ({ id: uid("area", `${c.slug}-${k}`), companyId, cityId: c.id, code: `${c.code}0${k}`, label: `${c.name} district ${k}` }))),
+      { id: uid("area", "tanaw-bay-office"), companyId, cityId: cities[3]!.id, serviceId: services[5]!.id, code: "9401", label: "Tanaw Bay business district (offices only)" },
+    ],
+  });
+  await prisma.checklistTemplate.createMany({
+    data: [
+      ...services.flatMap((s) => CHECKLISTS[s.slug]!.map((it, i) => ({ id: uid("tpl", `${s.slug}-${i}`), companyId, serviceId: s.id, label: it.label, sort: i, required: !it.optional }))),
+      { id: uid("tpl", "deep-clean-port-marisol-extra"), companyId, serviceId: services[1]!.id, cityId: cities[1]!.id, label: "Ask the guard about the weekly water shutoff", sort: 9, required: false },
+    ],
   });
 
   // ───────── people: 1 admin, 4 city managers, 14 staff, 6 subcontractors = 25 ─────────
@@ -214,6 +250,36 @@ export async function seed(prisma: PrismaClient): Promise<void> {
   await prisma.userService.createMany({
     data: people.flatMap((p) => p.serviceIdx.map((si) => ({ userId: p.id, serviceId: services[si]!.id, companyId }))),
   });
+  // Average review per crew member (the cache Phase 4 will maintain from reviews): 3.80 .. 4.99, 8 .. 47 reviews, from the index only.
+  await prisma.userRatingStats.createMany({
+    data: people.map((p, i) => ({ p, i })).filter(({ p }) => p.role === "STAFF" || p.role === "SUBCONTRACTOR").map(({ p, i }) => ({
+      userId: p.id, companyId, ratingAvg: (380 + ((i * 37) % 120)) / 100, ratingCount: 8 + ((i * 11) % 40),
+    })),
+  });
+
+  // ───────── scheduling helpers: nobody is double-booked (the database refuses it, so the seed must not try) ─────────
+  const byId = (a: { id: string }, b: { id: string }) => a.id.localeCompare(b.id);
+  /** Busy windows per person, [start, end + the city's travel buffer) in ms: the same window the database stores on the assignment. */
+  const busy = new Map<string, [number, number][]>();
+  const bufMs = (ci: number) => CITIES[ci]!.bufferMin * MIN;
+  const isFree = (id: string, s: number, e: number, ci: number) => !(busy.get(id) ?? []).some(([bs, be]) => bs < e + bufMs(ci) && s < be);
+  const reserve = (id: string, s: number, e: number, ci: number) => {
+    if (!busy.has(id)) busy.set(id, []);
+    busy.get(id)!.push([s, e + bufMs(ci)]);
+  };
+  const workDays = new Map(userRows.map((u) => [u.id as string, Object.keys((u.workingHours ?? {}) as object)]));
+  const DOW = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+  /** First free person from `pool` (rotating from `from`), moving the start later by whole hours when nobody is free. No PRNG. */
+  function placeCrew(pool: Person[], from: number, ci: number, s0: number, durMs: number, maxShiftH: number, accept: (p: Person, start: number) => boolean = () => true) {
+    for (let h = 0; h <= maxShiftH; h++) {
+      const s = s0 + h * HOUR;
+      for (let k = 0; k < pool.length; k++) {
+        const p = pool[(from + k) % pool.length]!;
+        if (accept(p, s) && isFree(p.id, s, s + durMs, ci)) return { person: p, start: s };
+      }
+    }
+    return null;
+  }
 
   // ───────── campaigns and daily spend (90 days) ─────────
   const campaigns = [
@@ -256,12 +322,14 @@ export async function seed(prisma: PrismaClient): Promise<void> {
   });
 
   // ───────── customers, addresses, leads, routing, quotes, bookings, jobs ─────────
-  const L = { customers: [] as Prisma.CustomerCreateManyInput[], addresses: [] as Prisma.AddressCreateManyInput[], leads: [] as Prisma.LeadCreateManyInput[], routing: [] as Prisma.LeadRoutingDecisionCreateManyInput[], quotes: [] as Prisma.QuoteCreateManyInput[], bookings: [] as Prisma.BookingCreateManyInput[], jobs: [] as Prisma.JobCreateManyInput[], assigns: [] as Prisma.JobAssignmentCreateManyInput[], checklist: [] as Prisma.ChecklistItemCreateManyInput[], invoices: [] as Prisma.InvoiceCreateManyInput[], lines: [] as Prisma.InvoiceLineCreateManyInput[], payments: [] as Prisma.PaymentCreateManyInput[], events: [] as Prisma.LeadEventCreateManyInput[], notes: [] as Prisma.CustomerNoteCreateManyInput[] };
+  const L = { customers: [] as Prisma.CustomerCreateManyInput[], addresses: [] as Prisma.AddressCreateManyInput[], leads: [] as Prisma.LeadCreateManyInput[], routing: [] as Prisma.LeadRoutingDecisionCreateManyInput[], quotes: [] as Prisma.QuoteCreateManyInput[], bookings: [] as Prisma.BookingCreateManyInput[], jobs: [] as Prisma.JobCreateManyInput[], assigns: [] as Prisma.JobAssignmentCreateManyInput[], checklist: [] as Prisma.ChecklistItemCreateManyInput[], photos: [] as Prisma.JobPhotoCreateManyInput[], invoices: [] as Prisma.InvoiceCreateManyInput[], lines: [] as Prisma.InvoiceLineCreateManyInput[], payments: [] as Prisma.PaymentCreateManyInput[], events: [] as Prisma.LeadEventCreateManyInput[], notes: [] as Prisma.CustomerNoteCreateManyInput[] };
   const personById = new Map(people.map((p) => [p.id, p]));
   const NOTE_TEXTS = ["Prefers morning visits.", "Has two cats; keep doors closed.", "Pays by bank transfer; send the invoice by email.", "Gate guard must be told before arrival.", "Asked about a recurring weekly clean."];
   const customersByCity: { id: string; addressId: string; name: string }[][] = cities.map(() => []);
   const rrCounter: Record<string, number> = {};
   const jobStatusUpdates: Record<string, string[]> = { IN_PROGRESS: [], DONE: [], PAID: [], CANCELLED: [] };
+  const CANCEL_REASONS = ["Customer moved to another week", "Customer is away on that day", "Customer chose another provider", "Duplicate booking"];
+  const cancelInfo = new Map<string, { at: number; reason: string }>();
   let custN = 0, jobN = 0, invN = 0, payN = 0;
 
   const eligible = (ci: number, si: number, roles: Person["role"][]) =>
@@ -314,7 +382,7 @@ export async function seed(prisma: PrismaClient): Promise<void> {
       const [f = "x", l = "y"] = contactName.toLowerCase().split(" ");
       const email = chance(0.85) ? `${f}.${l}.${custN}@example.test` : null;
       L.customers.push({ id: cid, companyId, cityId: city.id, name: contactName, phone, phoneNorm: phone.replace(/\s/g, ""), email, emailNorm: email, tags: chance(0.1) ? ["vip"] : [], createdAt: at(createdAt) });
-      L.addresses.push({ id: aid, companyId, cityId: city.id, customerId: cid, label: "Home", line1: `${int(1, 240)} ${pick(STREETS)}, ${pick(BARANGAYS)}`, postcode: `${city.code}0${int(1, 3)}`, contactName, accessNotes: chance(0.3) ? "Ring the gate bell; guard keeps the spare key" : null, createdAt: at(createdAt) });
+      L.addresses.push({ id: aid, companyId, cityId: city.id, customerId: cid, label: "Home", line1: `${int(1, 240)} ${pick(STREETS)}, ${pick(BARANGAYS)}`, postcode: `${city.code}0${int(1, 3)}`, ...geo(ci, `c${custN}`), contactName, accessNotes: chance(0.3) ? "Ring the gate bell; guard keeps the spare key" : null, createdAt: at(createdAt) });
       if (chance(0.12)) {
         const mgr = people.find((p) => p.role === "CITY_MANAGER" && p.cityIdx.includes(ci))!;
         L.notes.push({ id: uid("cnote", custN), companyId, cityId: city.id, customerId: cid, body: pick(NOTE_TEXTS), authorId: mgr.id, createdAt: at(createdAt + int(1, 20) * HOUR) });
@@ -406,7 +474,8 @@ export async function seed(prisma: PrismaClient): Promise<void> {
     const quoteAt = Math.min((firstContactAt ?? createdAt) + int(10, 180) * MIN, ANCHOR - 2 * MIN);
     L.quotes.push({
       id: quoteId, companyId, cityId: city.id, leadId, customerId: customer.id, currency: CURRENCY,
-      status: status === "BOOKED" ? "ACCEPTED" : "SENT", lines, subtotalMinor: subtotal, discountMinor: discount, taxMinor: tax, totalMinor: total,
+      status: status === "BOOKED" ? "ACCEPTED" : quoteAt + 14 * DAY < ANCHOR ? "EXPIRED" : "SENT",
+      acceptedByName: status === "BOOKED" ? contactName : null, lines, subtotalMinor: subtotal, discountMinor: discount, taxMinor: tax, totalMinor: total,
       publicToken: quoteToken(n), validUntil: at(quoteAt + 14 * DAY), sentAt: at(quoteAt),
       acceptedAt: status === "BOOKED" ? at(quoteAt + int(1, 48) * HOUR) : null, createdAt: at(quoteAt), updatedAt: at(quoteAt),
     });
@@ -419,10 +488,28 @@ export async function seed(prisma: PrismaClient): Promise<void> {
     // booking and job
     const live = n % 20 === 7; // a few jobs on site right now for the dispatch board
     // Whole hours between 08:00 and 16:00 Manila time (00:00-08:00 UTC), 1-9 days after the quote.
-    const startsAt = live ? ANCHOR - 40 * MIN : Math.floor((quoteAt + int(1, 9) * DAY) / DAY) * DAY + int(0, 8) * HOUR;
-    const endsAt = startsAt + service.mins * MIN;
+    let startsAt = live ? ANCHOR - 40 * MIN : Math.floor((quoteAt + int(1, 9) * DAY) / DAY) * DAY + int(0, 8) * HOUR;
     const bookingId = uid("booking", n);
     const cancelled = !live && chance(0.06);
+    // Who does it, and when. Nobody may hold two overlapping jobs (the database refuses it), so the lead is the first FREE person
+    // of the pool (rotating by lead number); when nobody is free the start moves later by whole hours. This uses no PRNG and the
+    // original random picks below are still drawn, so every other number in the seed is what it was before Phase 3.
+    const crewPool = eligible(ci, si, ["STAFF"]);
+    const cityStaff = people.filter((p) => p.role === "STAFF" && p.cityIdx.includes(ci));
+    const leadPool = (crewPool.length ? crewPool : cityStaff).slice().sort(byId);
+    const dur = service.mins * MIN;
+    let lead: Person;
+    if (cancelled) {
+      lead = leadPool[n % leadPool.length]!; // a cancelled job holds no slot
+    } else {
+      const placed = placeCrew(leadPool, n, ci, startsAt, dur, live ? 0 : 36)
+        ?? (live ? placeCrew(people.filter((p) => p.role === "STAFF").sort(byId), n, ci, startsAt, dur, 0) : null);
+      if (!placed) throw new Error(`seed: nobody is free for the job of lead ${n}`);
+      lead = placed.person;
+      startsAt = placed.start;
+      reserve(lead.id, startsAt, startsAt + dur, ci);
+    }
+    const endsAt = startsAt + dur;
     L.bookings.push({
       id: bookingId, companyId, cityId: city.id, quoteId, customerId: customer.id, addressId: customer.addressId,
       status: cancelled ? "CANCELLED" : "CONFIRMED", startsAt: at(startsAt), endsAt: at(endsAt),
@@ -447,21 +534,34 @@ export async function seed(prisma: PrismaClient): Promise<void> {
       createdAt: at(quoteAt + HOUR), updatedAt: at(quoteAt + HOUR),
     });
     if (jStatus !== "SCHEDULED") jobStatusUpdates[jStatus]!.push(jobId);
+    if (jStatus === "CANCELLED") cancelInfo.set(jobId, { at: Math.max(quoteAt + 2 * HOUR, startsAt - (1 + (jobN % 3)) * DAY), reason: CANCEL_REASONS[jobN % CANCEL_REASONS.length]! });
 
     // crew
-    const crewPool = eligible(ci, si, ["STAFF"]);
-    const lead = crewPool.length ? pick(crewPool) : people.find((p) => p.role === "STAFF" && p.cityIdx.includes(ci))!;
+    if (crewPool.length) pick(crewPool); // draw the random pick the lead used to be (keeps the stream of the earlier seed)
     L.assigns.push({ id: uid("assign", `${jobN}-0`), companyId, cityId: city.id, jobId, userId: lead.id, isLead: true });
     const subs = eligible(ci, si, ["SUBCONTRACTOR"]);
     if (subs.length && chance(0.4)) {
-      L.assigns.push({ id: uid("assign", `${jobN}-1`), companyId, cityId: city.id, jobId, userId: pick(subs).id, isLead: false, payoutMinor: Math.round((subtotal * 0.45) / 100) * 100 });
+      const sub = pick(subs);
+      if (cancelled || isFree(sub.id, startsAt, endsAt, ci)) {
+        if (!cancelled) reserve(sub.id, startsAt, endsAt, ci);
+        L.assigns.push({ id: uid("assign", `${jobN}-1`), companyId, cityId: city.id, jobId, userId: sub.id, isLead: false, payoutMinor: Math.round((subtotal * 0.45) / 100) * 100 });
+      }
     }
 
     // checklist
-    CHECKLIST.forEach((label, i) => {
+    CHECKLISTS[service.slug]!.forEach((item, i) => {
       const done = finished || (jStatus === "IN_PROGRESS" && i < int(1, 4));
-      L.checklist.push({ id: uid("check", `${jobN}-${i}`), companyId, cityId: city.id, jobId, label, sort: i, done, doneAt: done ? at(startsAt + (i + 1) * 20 * MIN) : null, doneById: done ? lead.id : null });
+      L.checklist.push({ id: uid("check", `${jobN}-${i}`), companyId, cityId: city.id, jobId, label: item.label, sort: i, required: !item.optional, done, doneAt: done ? at(startsAt + (i + 1) * 20 * MIN) : null, doneById: done ? lead.id : null });
     });
+    if (jobN % 4 === 0 && (jStatus === "IN_PROGRESS" || finished)) {
+      // photo metadata only (no bytes): before when the crew started, after when they finished
+      const shots: { kind: "BEFORE" | "AFTER"; when: number }[] = [{ kind: "BEFORE", when: startsAt + 8 * MIN }];
+      if (finished) shots.push({ kind: "AFTER", when: endsAt - 6 * MIN });
+      for (const { kind, when } of shots) {
+        const photoId = uid("photo", `${jobN}-${kind}`);
+        L.photos.push({ id: photoId, companyId, cityId: city.id, jobId, uploadedById: lead.id, kind, status: "READY", storageKey: `jobs/${companyId}/${jobId}/${photoId}.jpg`, mimeType: "image/jpeg", sizeBytes: 180_000 + ((jobN * 7919) % 900_000), takenAt: at(when), readyAt: at(when + MIN), createdAt: at(when) });
+      }
+    }
 
     // invoice for finished jobs
     if (finished) {
@@ -503,20 +603,36 @@ export async function seed(prisma: PrismaClient): Promise<void> {
   await insert(L.leads, (c) => prisma.lead.createMany({ data: c }));
   await insert(L.events, (c) => prisma.leadEvent.createMany({ data: c }));
   await insert(L.notes, (c) => prisma.customerNote.createMany({ data: c }));
+  // Every candidate carries the full RoutingCandidate shape of packages/shared (openLeads = the person's open leads now).
+  const loadNow = new Map<string, number>();
+  for (const l of L.leads) if (l.assigneeId && ["NEW", "ASSIGNED", "CONTACTED", "QUOTED"].includes(l.status as string)) loadNow.set(l.assigneeId as string, (loadNow.get(l.assigneeId as string) ?? 0) + 1);
+  for (const r of L.routing) r.candidates = (r.candidates as Cand[]).map((c) => ({ ...c, openLeads: loadNow.get(c.userId) ?? 0 }));
   await insert(L.routing, (c) => prisma.leadRoutingDecision.createMany({ data: c }));
   await insert(L.quotes, (c) => prisma.quote.createMany({ data: c }));
   await insert(L.bookings, (c) => prisma.booking.createMany({ data: c }));
   await insert(L.jobs, (c) => prisma.job.createMany({ data: c }));
+  // Cancelled jobs are cancelled BEFORE their crew is attached: a cancelled job holds no slot, so it cannot collide with a live one.
+  for (const [id, c] of cancelInfo) {
+    await prisma.$executeRaw`UPDATE "jobs" SET "status" = 'CANCELLED', "cancelledAt" = ${at(c.at)}::timestamptz, "cancelReason" = ${c.reason} WHERE "id" = ${id}::uuid`;
+  }
   await insert(L.assigns, (c) => prisma.jobAssignment.createMany({ data: c }));
   await insert(L.checklist, (c) => prisma.checklistItem.createMany({ data: c }));
+  await insert(L.photos, (c) => prisma.jobPhoto.createMany({ data: c }));
   await insert(L.invoices, (c) => prisma.invoice.createMany({ data: c }));
   await insert(L.lines, (c) => prisma.invoiceLine.createMany({ data: c }));
   await insert(L.payments, (c) => prisma.payment.createMany({ data: c }));
-  // Apply real job statuses last: the DB trigger checks checklist and payments exist.
-  for (const status of ["IN_PROGRESS", "DONE", "PAID", "CANCELLED"] as const) {
-    if (jobStatusUpdates[status]!.length) {
-      await prisma.job.updateMany({ where: { id: { in: jobStatusUpdates[status]! } }, data: { status } });
-    }
+  // Apply real job statuses last, one legal step at a time (SCHEDULED -> IN_PROGRESS -> DONE -> PAID; the state machine refuses to
+  // skip) and after the children exist (the DONE and PAID guards read the checklist and the payments). The times were seeded with
+  // the job; the status history rows take their time from them (PAID from updatedAt, so it is set to the invoice's paid time).
+  const started = [...jobStatusUpdates.IN_PROGRESS!, ...jobStatusUpdates.DONE!, ...jobStatusUpdates.PAID!];
+  if (started.length) await prisma.job.updateMany({ where: { id: { in: started } }, data: { status: "IN_PROGRESS" } });
+  const finishedIds = [...jobStatusUpdates.DONE!, ...jobStatusUpdates.PAID!];
+  if (finishedIds.length) await prisma.job.updateMany({ where: { id: { in: finishedIds } }, data: { status: "DONE" } });
+  if (jobStatusUpdates.PAID!.length) {
+    const paidAt = new Map(L.invoices.map((i) => [i.jobId as string, (i.paidAt as Date | null)?.getTime() ?? ANCHOR]));
+    const ids = jobStatusUpdates.PAID!;
+    await prisma.$executeRaw`UPDATE "jobs" j SET "status" = 'PAID', "updatedAt" = v."at"
+      FROM unnest(${ids}::uuid[], ${ids.map((id) => at(paidAt.get(id) ?? ANCHOR))}::timestamptz[]) AS v("id", "at") WHERE j."id" = v."id"`;
   }
 
   // ───────── Phase 2 demo story (fixed ids, no PRNG, created after the bulk data) ─────────
@@ -543,7 +659,7 @@ export async function seed(prisma: PrismaClient): Promise<void> {
   const T = (offsetMs: number) => at(ANCHOR + offsetMs);
   const addr = (cid: string, ci: number, n: number, name: string, createdAt: Date) => ({
     id: uid("address", `story-${n}`), companyId, cityId: cities[ci]!.id, customerId: cid, label: "Home",
-    line1: `${10 + n} ${STREETS[n % STREETS.length]}, ${BARANGAYS[n % BARANGAYS.length]}`, postcode: `${CITIES[ci]!.code}01`, contactName: name, createdAt,
+    line1: `${10 + n} ${STREETS[n % STREETS.length]}, ${BARANGAYS[n % BARANGAYS.length]}`, postcode: `${CITIES[ci]!.code}01`, ...geo(ci, `story-${n}`), contactName: name, createdAt,
   });
   const storyCustomer = async (key: string, ci: number, name: string, phone: string, email: string | null, createdAt: Date) => {
     const id = uid("customer", `story-${key}`);
@@ -763,14 +879,190 @@ export async function seed(prisma: PrismaClient): Promise<void> {
   await insert(storyEvents, (c) => prisma.leadEvent.createMany({ data: c }));
   await prisma.message.createMany({ data: storyMessages });
 
+  // ───────── Phase 3 demo story (fixed ids, no PRNG): a working week in Santa Aurelia ─────────
+  // Quotes in every state; bookings and jobs across the week of Mon 1 June (08:00 Manila = 00:00 UTC); photos on the finished jobs;
+  // ONE deliberate conflict (an accepted quote whose booking, Wed 10:00-12:00, collides with a crew member's Wed 09:00-11:00 job:
+  // drag it onto that person and the database says double booked, drag it onto the free person and it works); ONE audited manager
+  // override (Thu, the same crew member holds an overlapping job, with a reason); time off in every state; an extra Saturday
+  // availability window. Everyone placed here is free in the bulk data (placeCrew), so nothing violates the double-booking guard.
+  {
+    const ci = 0, city = cities[ci]!, mgr = mgrOf(ci);
+    const D = (day: number, hours = 0) => Date.UTC(2026, 5, 1 + day) + Math.round(hours * HOUR); // day 0 = Mon 1 June 00:00 UTC
+    const svc = (slug: string) => services.findIndex((x) => x.slug === slug);
+    const staff0 = people.filter((p) => p.role === "STAFF" && p.cityIdx.includes(ci)).sort(byId);
+    const subs0 = people.filter((p) => p.role === "SUBCONTRACTOR" && p.cityIdx.includes(ci)).sort(byId);
+    const worksOn = (p: Person, ms: number) => (workDays.get(p.id) ?? []).includes(DOW[new Date(ms + 8 * HOUR).getUTCDay()]!);
+    const poolFor = (si: number) => {
+      const e = eligible(ci, si, ["STAFF"]).sort(byId);
+      return e.length ? e : staff0;
+    };
+
+    const NAMES = ["Lorna Evangelista", "Teodoro Salvador", "Marites Quiambao", "Gerry Dimaculangan", "Pia Katigbak", "Arnel Hilario", "Cecile Ocampo", "Bong Fajardo"];
+    const custs = NAMES.map((name, k) => {
+      const [f = "x", l = "y"] = name.toLowerCase().split(" ");
+      return { id: uid("customer", `p3-${k}`), addressId: uid("address", `p3-${k}`), name, email: `${f}.${l}.p3${k}@example.test`, phone: `+63 900 004 ${String(k + 1).padStart(4, "0")}` };
+    });
+    await prisma.customer.createMany({ data: custs.map((c) => ({ id: c.id, companyId, cityId: city.id, name: c.name, phone: c.phone, phoneNorm: c.phone.replace(/\s/g, ""), email: c.email, emailNorm: c.email, tags: [], createdAt: at(ANCHOR - 20 * DAY) })) });
+    await prisma.address.createMany({
+      data: custs.map((c, k) => ({
+        id: c.addressId, companyId, cityId: city.id, customerId: c.id, label: "Home", line1: `${20 + k} ${STREETS[k % STREETS.length]}, ${BARANGAYS[k % BARANGAYS.length]}`,
+        postcode: `${CITIES[ci].code}0${(k % 3) + 1}`, ...geo(ci, `p3-${k}`), contactName: c.name, createdAt: at(ANCHOR - 20 * DAY),
+      })),
+    });
+
+    /** A quote from the price list (medium size). Prices come from computeTotals, as everywhere else. */
+    const mkQuote = async (key: string, custIdx: number, si: number, status: "DRAFT" | "SENT" | "ACCEPTED" | "DECLINED" | "EXPIRED", t: { sentAt?: number; validUntil?: number; acceptedAt?: number; declinedAt?: number; declineReason?: string }) => {
+      const base = prices.filter((p) => p.serviceId === services[si]!.id && p.kind === "BASE")[1]!;
+      const tot = computeTotals({ lines: [{ quantity: 1, unitPriceMinor: base.unit }], discountMinor: 0, vatRateBps: VAT_RATE_BPS });
+      const id = uid("quote", `p3-${key}`);
+      const created = t.sentAt ?? ANCHOR - 6 * HOUR;
+      await prisma.quote.create({
+        data: {
+          id, companyId, cityId: city.id, customerId: custs[custIdx]!.id, currency: CURRENCY, status,
+          lines: [{ priceItemId: base.id, description: base.name, qty: 1, unitPriceMinor: base.unit, totalMinor: base.unit }],
+          subtotalMinor: tot.subtotalMinor, discountMinor: tot.discountMinor, taxMinor: tot.taxMinor, totalMinor: tot.totalMinor, publicToken: quoteToken(`p3-${key}`),
+          sentAt: t.sentAt ? at(t.sentAt) : null, validUntil: t.validUntil ? at(t.validUntil) : null,
+          acceptedAt: t.acceptedAt ? at(t.acceptedAt) : null, acceptedByName: t.acceptedAt ? custs[custIdx]!.name : null,
+          declinedAt: t.declinedAt ? at(t.declinedAt) : null, declineReason: t.declineReason ?? null, createdAt: at(created), updatedAt: at(created),
+        },
+      });
+      return id;
+    };
+    // Quotes in every state (none of these has a booking except the accepted ones below).
+    await mkQuote("draft", 6, svc("regular-clean"), "DRAFT", {});
+    await mkQuote("sent", 7, svc("deep-clean"), "SENT", { sentAt: ANCHOR - 5 * HOUR, validUntil: ANCHOR + 9 * DAY });
+    await mkQuote("expired", 5, svc("carpet-care"), "EXPIRED", { sentAt: ANCHOR - 21 * DAY, validUntil: ANCHOR - 7 * DAY });
+    await mkQuote("declined", 4, svc("deep-clean"), "DECLINED", { sentAt: ANCHOR - 4 * DAY, validUntil: ANCHOR + 10 * DAY, declinedAt: ANCHOR - 3 * DAY, declineReason: "Found a cheaper provider" });
+
+    // Bookings and jobs. Each has its own ACCEPTED quote; the checklist is copied from the service template.
+    type Plan = { key: string; cust: number; slug: string; day: number; hour: number; status: "SCHEDULED" | "DONE"; photos?: boolean; crew?: "sub"; sameAs?: string; extraWindow?: boolean };
+    const jobsMade = new Map<string, { jobId: string; userId: string; start: number; end: number; slot: [number, number] }>();
+    const mkJob = async (pl: Plan, start: number) => {
+      const si = svc(pl.slug), service = services[si]!, dur = service.mins * MIN;
+      const end = start + dur;
+      const quoteId = await mkQuote(`job-${pl.key}`, pl.cust, si, "ACCEPTED", { sentAt: start - 6 * DAY, validUntil: start + 8 * DAY, acceptedAt: start - 4 * DAY });
+      const bookingId = uid("booking", `p3-${pl.key}`), jobId = uid("job", `p3-${pl.key}`);
+      await prisma.booking.create({ data: { id: bookingId, companyId, cityId: city.id, quoteId, customerId: custs[pl.cust]!.id, addressId: custs[pl.cust]!.addressId, status: "CONFIRMED", startsAt: at(start), endsAt: at(end), createdAt: at(start - 4 * DAY), updatedAt: at(start - 4 * DAY) } });
+      const done = pl.status === "DONE";
+      await prisma.job.create({
+        data: {
+          id: jobId, companyId, cityId: city.id, serviceId: service.id, customerId: custs[pl.cust]!.id, addressId: custs[pl.cust]!.addressId, bookingId,
+          scheduledStart: at(start), scheduledEnd: at(end), startedAt: done ? at(start + 4 * MIN) : null, completedAt: done ? at(end + 7 * MIN) : null,
+          onSiteMinutes: done ? service.mins + 3 : null, customerConfirmedAt: done ? at(end + 20 * MIN) : null, createdAt: at(start - 4 * DAY), updatedAt: at(start - 4 * DAY),
+        },
+      });
+      return { jobId, service, start, end, dur, done, si };
+    };
+    const crewUp = async (j: Awaited<ReturnType<typeof mkJob>>, plKey: string, p: Person, isLead: boolean, payoutMinor?: number) => {
+      await prisma.jobAssignment.create({ data: { id: uid("assign", `p3-${plKey}-${p.id.slice(0, 4)}`), companyId, cityId: city.id, jobId: j.jobId, userId: p.id, isLead, payoutMinor: payoutMinor ?? null } });
+      reserve(p.id, j.start, j.end, ci);
+    };
+    const finishUp = async (j: Awaited<ReturnType<typeof mkJob>>, plKey: string, lead: Person, photos: boolean) => {
+      await prisma.checklistItem.createMany({
+        data: CHECKLISTS[j.service.slug]!.map((it, i) => ({ id: uid("check", `p3-${plKey}-${i}`), companyId, cityId: city.id, jobId: j.jobId, label: it.label, sort: i, required: !it.optional, done: j.done, doneAt: j.done ? at(j.start + (i + 1) * 20 * MIN) : null, doneById: j.done ? lead.id : null })),
+      });
+      if (photos) {
+        await prisma.jobPhoto.createMany({
+          data: (["BEFORE", "AFTER"] as const).flatMap((kind) => [0, 1].map((k) => {
+            const id = uid("photo", `p3-${plKey}-${kind}-${k}`), when = kind === "BEFORE" ? j.start + (8 + k) * MIN : j.end - (6 - k) * MIN;
+            return { id, companyId, cityId: city.id, jobId: j.jobId, uploadedById: lead.id, kind, status: "READY" as const, storageKey: `jobs/${companyId}/${j.jobId}/${id}.jpg`, mimeType: "image/jpeg", sizeBytes: 210_000 + k * 37_000, takenAt: at(when), readyAt: at(when + MIN), createdAt: at(when) };
+          })),
+        });
+      }
+      if (j.done) {
+        await prisma.job.update({ where: { id: j.jobId }, data: { status: "IN_PROGRESS" } });
+        await prisma.job.update({ where: { id: j.jobId }, data: { status: "DONE" } });
+      }
+    };
+
+    const plans: Plan[] = [
+      { key: "mon-regular", cust: 0, slug: "regular-clean", day: 0, hour: 0, status: "DONE", photos: true },
+      { key: "mon-deep", cust: 1, slug: "deep-clean", day: 0, hour: 0, status: "DONE", photos: true },
+      { key: "tue-regular", cust: 2, slug: "regular-clean", day: 1, hour: 0, status: "SCHEDULED" },
+      { key: "tue-deep", cust: 3, slug: "deep-clean", day: 1, hour: 0, status: "SCHEDULED" },
+      { key: "wed-conflict", cust: 4, slug: "regular-clean", day: 2, hour: 1, status: "SCHEDULED" },
+      { key: "thu-a", cust: 5, slug: "carpet-care", day: 3, hour: 1, status: "SCHEDULED" },
+      { key: "fri-eot", cust: 6, slug: "end-of-tenancy", day: 4, hour: 0, status: "SCHEDULED", crew: "sub" },
+      { key: "sat-office", cust: 7, slug: "office-clean", day: 5, hour: 1, status: "SCHEDULED", extraWindow: true },
+    ];
+    const crewOf = new Map<string, Person>();
+    for (const [i, pl] of plans.entries()) {
+      // the wanted start; when the bulk data already keeps everyone busy then, the start moves later by whole hours (max 4)
+      const si = svc(pl.slug), dur = services[si]!.mins * MIN, want = D(pl.day, pl.hour);
+      let placed: { person: Person; start: number } | null;
+      if (pl.crew === "sub") {
+        const subPool = eligible(ci, si, ["SUBCONTRACTOR"]).sort(byId);
+        placed = placeCrew(subPool.length ? subPool : subs0, i, ci, want, dur, 4, (p, s) => worksOn(p, s));
+      } else if (pl.extraWindow) {
+        // someone who does NOT work Saturdays: the availability window below is what makes this job legal
+        placed = placeCrew(poolFor(si), i, ci, want, dur, 4, (p, s) => !worksOn(p, s)) ?? placeCrew(staff0, i, ci, want, dur, 4);
+      } else {
+        placed = placeCrew(poolFor(si), i, ci, want, dur, 4, (p, s) => worksOn(p, s));
+      }
+      if (!placed) throw new Error(`seed: Phase 3 story: nobody is free for ${pl.key}`);
+      const lead = placed.person;
+      const j = await mkJob(pl, placed.start);
+      crewOf.set(pl.key, lead);
+      await crewUp(j, pl.key, lead, true, lead.role === "SUBCONTRACTOR" ? pesos(3800) : undefined);
+      await finishUp(j, pl.key, lead, !!pl.photos);
+      jobsMade.set(pl.key, { jobId: j.jobId, userId: lead.id, start: j.start, end: j.end, slot: [j.start, j.end + bufMs(ci)] });
+      if (pl.extraWindow) {
+        await prisma.availabilityWindow.create({ data: { id: uid("avail", "p3-sat"), companyId, userId: lead.id, startsAt: at(D(5, 0)), endsAt: at(D(5, 5)), note: "Extra Saturday shift for the office clean", createdById: mgr.id, createdAt: at(ANCHOR - 2 * DAY) } });
+      }
+    }
+
+    // THE OVERRIDE (Thursday): the carpet job (09:00-11:00) is held by `u`. A window clean (10:30-12:00) is added to the same person
+    // on purpose. The manager's reason is recorded first (override row + audit row); the assignment then goes through.
+    {
+      const u = crewOf.get("thu-a")!, a = jobsMade.get("thu-a")!;
+      const w = await mkJob({ key: "thu-b-override", cust: 0, slug: "window-clean", day: 3, hour: 0, status: "SCHEDULED" }, a.start + 90 * MIN);
+      const slot: [number, number] = [w.start, w.end + bufMs(ci)];
+      await prisma.scheduleOverride.create({
+        data: {
+          id: uid("override", "p3-thu"), companyId, cityId: city.id, jobId: w.jobId, userId: u.id, actorId: mgr.id,
+          reason: `Customer asked for the windows at the same time as the carpet job; ${u.name} starts the carpet first and a second crew member joins`,
+          slotStart: at(slot[0]), slotEnd: at(slot[1]), createdAt: at(ANCHOR - 5 * HOUR),
+          conflicts: [{ kind: "DOUBLE_BOOKED", refId: a.jobId, startsAt: at(a.slot[0]).toISOString(), endsAt: at(a.slot[1]).toISOString() }],
+        },
+      });
+      await crewUp(w, "thu-b-override", u, true);
+      await finishUp(w, "thu-b-override", u, false);
+    }
+
+    // THE CONFLICT (Wednesday): this accepted quote is waiting for a crew. Its booking (10:00-12:00) overlaps `s`'s 09:00-11:00 job.
+    {
+      const w = jobsMade.get("wed-conflict")!;
+      const quoteId = await mkQuote("pending-booking", 3, svc("regular-clean"), "ACCEPTED", { sentAt: ANCHOR - 20 * HOUR, validUntil: ANCHOR + 13 * DAY, acceptedAt: ANCHOR - 3 * HOUR });
+      await prisma.booking.create({ data: { id: uid("booking", "p3-pending"), companyId, cityId: city.id, quoteId, customerId: custs[3]!.id, addressId: custs[3]!.addressId, status: "PENDING", startsAt: at(w.start + HOUR), endsAt: at(w.start + 3 * HOUR), createdAt: at(ANCHOR - 3 * HOUR), updatedAt: at(ANCHOR - 3 * HOUR) } });
+    }
+
+    // Time off in every state. Approved rows go to people with no job in that window (checked), so a seeded job is never "under" an absence.
+    const toff = async (key: string, p: Person, kind: "VACATION" | "SICK" | "PERSONAL" | "OTHER", status: "PENDING" | "APPROVED" | "REJECTED" | "CANCELLED", s: number, e: number, note: string) =>
+      prisma.timeOff.create({
+        data: {
+          id: uid("timeoff", `p3-${key}`), companyId, userId: p.id, kind, status, startsAt: at(s), endsAt: at(e), note,
+          decidedById: status === "APPROVED" || status === "REJECTED" ? mgr.id : null, decidedAt: status === "APPROVED" || status === "REJECTED" ? at(ANCHOR - 2 * DAY) : null,
+          createdAt: at(ANCHOR - 4 * DAY), updatedAt: at(ANCHOR - 2 * DAY),
+        },
+      });
+    const freeStaff = (s: number, e: number) => staff0.filter((p) => isFree(p.id, s, e, ci)).sort(byId);
+    const away = freeStaff(D(4), D(5, 10))[0], sick = freeStaff(D(0), D(0, 9))[0], pend = freeStaff(D(7), D(8, 10))[0];
+    if (away) await toff("vacation", away, "VACATION", "APPROVED", D(4), D(5, 10), "Family trip");
+    if (sick) await toff("sick", sick, "SICK", "APPROVED", D(0), D(0, 9), "Sick day");
+    if (pend) await toff("pending", pend, "PERSONAL", "PENDING", D(7), D(8, 10), "Passport appointment");
+    await toff("rejected", staff0[staff0.length - 1]!, "VACATION", "REJECTED", D(9), D(12, 10), "Peak week: please pick another date");
+    await toff("cancelled", staff0[0]!, "OTHER", "CANCELLED", D(14), D(14, 10), "No longer needed");
+  }
+
   // Prisma stamps defaulted createdAt / @updatedAt with the real clock; pin them so the seed is byte-for-byte repeatable.
   const base = at(ANCHOR - 120 * DAY);
-  for (const t of ["companies", "cities", "services", "price_items", "users", "campaigns", "ad_spends", "commission_rules", "job_assignments"]) {
+  for (const t of ["companies", "cities", "services", "price_items", "users", "campaigns", "ad_spends", "commission_rules", "job_assignments", "service_areas", "checklist_templates"]) {
     await prisma.$executeRawUnsafe(`UPDATE "${t}" SET "createdAt" = $1 WHERE "createdAt" > now() - interval '1 day'`, base);
   }
-  for (const t of ["companies", "cities", "services", "price_items", "users", "campaigns", "customers", "addresses", "leads", "quotes", "bookings", "jobs", "invoices", "payments"]) {
+  for (const t of ["companies", "cities", "services", "price_items", "users", "campaigns", "customers", "addresses", "leads", "quotes", "bookings", "jobs", "invoices", "payments", "service_areas", "checklist_templates"]) {
     await prisma.$executeRawUnsafe(`UPDATE "${t}" SET "updatedAt" = "createdAt"`);
   }
+  await prisma.$executeRawUnsafe(`UPDATE "user_rating_stats" SET "updatedAt" = $1`, base);
 
   // ───────── audit log samples ─────────
   const admin = people[0]!;
@@ -789,7 +1081,7 @@ export async function seed(prisma: PrismaClient): Promise<void> {
     `seeded: 1 company, ${cities.length} cities, ${services.length} services, ${people.length} users, ${camp.length} campaigns, ` +
       `${spend.length} spend rows, ${L.customers.length} customers, ${L.leads.length} leads, ${L.quotes.length} quotes, ` +
       `${L.jobs.length} jobs, ${L.invoices.length} invoices, ${L.payments.length} payments, ${L.events.length} lead events, ${L.notes.length} customer notes ` +
-      `(+ Phase 2 story: 4 routed leads, 1 returning customer matched by phone, 1 merged duplicate pair, ${storyMessages.length} sent messages)`,
+      `(+ Phase 2 story: 4 routed leads, 1 returning customer matched by phone, 1 merged duplicate pair, ${storyMessages.length} sent messages; Phase 3 story: quotes in every state, a Mon-Sat booking week with a seeded conflict and one audited override, time off in every state, photos, service areas and checklist templates)`,
   );
 }
 

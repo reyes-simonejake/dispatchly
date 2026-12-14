@@ -1,0 +1,5 @@
+# db -> qa
+**Branch** `db/phase3-booking-jobs`. `prisma/verify.ts` now has 115 checks (was 84), all pass on a fresh migrate + seed; on `main`'s schema it fails.
+**Seed story to test against (Santa Aurelia):** quotes in every state; a Mon-Sat week of bookings/jobs; Wednesday PENDING booking that collides with a crew member's job (use `app_schedule_check`); Thursday job with one audited override; time off in APPROVED, SICK, PENDING, REJECTED, CANCELLED; a Saturday availability window; photos on DONE jobs.
+**Try to break:** double-book one person (23P01, also by race), reschedule into a clash, assign as STAFF/SUBCONTRACTOR (RLS refusal, no clash detail), skip a job state, cancel without a reason, tick-and-finish with optional items open, edit a sent quote, accept an expired quote, upload a photo as another crew member / after DONE / 41st photo / svg, self-approve time off, subcontractor reads pricing or other crews.
+**Seed fix:** routing candidates now carry `openLeads` so `GET /leads/:id` stops returning 500 (reseed). Test rows in verify use 2027 dates; reseed is deterministic.
