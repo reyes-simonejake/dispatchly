@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadConfig } from "../../src/config/env.js";
 import { ProblemDetailsFilter } from "../../src/common/problem-details.js";
 
-const TOKEN = "Zk3pQv8LmN2xRt7YbC4dHs9WfJ6aGe1U";
+const TOKEN = "tok".repeat(11); // a made-up, low-entropy stand-in for a quote or photo link secret
 
 function host(path: string, routePath: string) {
   const sent: string[] = [];
