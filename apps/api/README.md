@@ -30,6 +30,43 @@ pnpm --filter @dispatchly/api dev          # builds, then watches; http://localh
 | GET | `/me` | bearer | `Session` |
 | GET | `/docs`, `/docs/openapi.json` | public | Swagger UI / OpenAPI 3.0 (on by default only when `NODE_ENV=development`; elsewhere only with `OPENAPI_ENABLED=true`) |
 
+### Phase 3 endpoints (full list and shapes: `/docs`)
+
+| Area | Paths | Roles |
+|---|---|---|
+| Quotes | `GET/POST /quotes`, `GET /quotes/:id`, `POST /quotes/:id/send` | ADMIN, CITY_MANAGER, STAFF (own leads) |
+| Public quote (no login, token in the URL, rate limited) | `GET /public/quotes/:token`, `POST .../accept`, `POST .../decline` | public |
+| Booking | `POST /bookings` (accepted quote to booking + job + crew) | ADMIN, CITY_MANAGER |
+| Schedule | `GET /schedule/check`, `GET /schedule/crew-suggestions` | ADMIN, CITY_MANAGER |
+| Jobs (managers) | `GET /jobs`, `GET /jobs/:id`, `POST /jobs/:id/{assignments,reschedule,transition,cancel,reopen}`, `DELETE /jobs/:id/assignments/:userId` | ADMIN, CITY_MANAGER |
+| Crew | `GET /crew/jobs/today`, `GET /crew/jobs`, `GET /crew/jobs/:id`, `POST .../start`, `POST .../finish`, `PATCH .../checklist/:itemId`, `PUT .../notes` | STAFF, SUBCONTRACTOR |
+| Photos | `GET/POST /jobs/:jobId/photos`, `POST .../:photoId/confirm`, `GET .../:photoId/url` | all four roles (RLS decides which jobs) |
+
+A crew conflict (double booking, time off, outside working hours) is `409` with `code: "schedule_conflict"`, `conflicts[]` and
+`overrideAllowed`. A manager repeats the SAME request with `override: { reason }` (5 to 500 characters): the API records the override
+(`schedule_overrides` and an `OVERRIDE` audit row) and runs the statement again. STAFF and SUBCONTRACTOR can never override.
+
+## Photo storage
+
+Photos are metadata in `job_photos` and bytes behind the `StoragePort` interface (`src/photos/storage.port.ts`). The API never accepts
+a client key: the key is built on the server as `jobs/<companyId>/<jobId>/<photoId>.<ext>`. Signed URLs cover ONE key, last at most 5
+minutes (`clampUrlTtl`) and are issued only after the photo row was read as the caller (RLS). Type (JPEG, PNG, WebP, HEIC) and size
+(1 byte to 10 MiB) are checked on announce, on upload and again on the stored bytes (magic-byte sniff) before the photo is `READY`.
+
+Default driver `local`: files under `STORAGE_LOCAL_DIR`, served by this API on `PUT/GET /storage/local/:token` (HMAC-signed, expiring
+tokens; not in OpenAPI). For a hosted deployment add an S3-compatible adapter (Cloudflare R2, Backblaze B2, Supabase Storage or MinIO
+all have free tiers):
+
+1. Implement `StoragePort` (`signUpload`, `signDownload`, `stat`, `readHead`, `remove`) with presigned `PUT` / `GET` URLs scoped to the
+   one key, `Content-Type` and `Content-Length` bound into the signature, expiry from `expiresInSec`.
+2. Add the driver name to `STORAGE_DRIVER` in `src/config/env.ts` and the bucket settings as env vars (secrets only in the host's secret store).
+3. Switch the `STORAGE_PORT` provider in `src/photos/photos.module.ts` on `config.STORAGE_DRIVER`. Nothing else changes. Keep the bucket private.
+
+## Quote expiry
+
+`quote-jobs` BullMQ queue, one repeating `quote-sweep` per company every 5 minutes (calls `app_quotes_expire_due`). A public page also
+reads a past-due SENT quote as EXPIRED before the sweep runs, and the database refuses to accept it.
+
 Every error is `application/problem+json` (`ProblemDetails` in `packages/shared`).
 
 ## Request pipeline
@@ -70,6 +107,9 @@ process at boot with the variable names (never the values). Empty values (`FOO=`
 | `TRUST_PROXY` | in production | `0` elsewhere | Express `trust proxy`: hop count 0-5 or proxy IPs/CIDRs (`loopback`, `uniquelocal`, ...). `true` is refused. Hosted behind one platform proxy: `1` |
 | `INTAKE_COMPANY_MAX_PER_HOUR` | no | `200` | 1-10000. Stored website-form leads per company per hour, all addresses together (shared in Redis; public intake closes with 503 if Redis is down) |
 | `SESSION_MAX_DAYS` | no | `30` | 1-90. A login ends this long after it started, however often it rotates |
+| `STORAGE_DRIVER` | no | `local` | Photo store. Only `local` ships (see Photo storage) |
+| `STORAGE_LOCAL_DIR` | no | `.data/photos` | Directory of the local photo store. Keep it outside any web-served folder |
+| `STORAGE_SIGNING_SECRET` | no | random per process | HMAC key of the signed local URLs. Set it when more than one API instance runs. Must differ from the JWT secrets |
 | `PORT` | no | `3000` | |
 | `OPENAPI_ENABLED` | no | `true` only in development | Set `true` to serve `/docs` elsewhere |
 

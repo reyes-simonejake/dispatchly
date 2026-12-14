@@ -184,10 +184,7 @@ test("the new owner (a cleaner) sees the inquiry without the manager's reason or
 });
 
 test("the cleaner's list of what happened does not repeat the first owner's routing text", async ({ browser }) => {
-  // BUG (frontend/backend, low): F2 fixed the routing panel, but "What happened" still lists the first assignment
-  // event ("Assigned to <previous owner> in 0s ... Skipped: <someone> (at capacity)"), and the API sends it to the
-  // new owner in `events`. handoffs/2026-12-14-qa-to-frontend-backend-real-api-followup.md
-  test.fail(true, "cleaner's 'What happened' still shows the previous owner's assignment text");
+  // Regression guard for D2 (fixed in PR #56): the new owner must not get the first owner's assignment text.
   const context = await newContext(browser);
   const page = await context.newPage();
   await signIn(page, STAFF_A[owner]!, `/leads?open=${leadId}`);

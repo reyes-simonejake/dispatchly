@@ -181,6 +181,25 @@ export const EnvSchema = z
       .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "must be a lowercase slug")
       .max(63)
       .optional(),
+    /**
+     * Where job photos are stored. "local" = a directory on this machine, served through signed URLs by this API: for development, demos and a
+     * single instance. A hosted deployment adds an S3-compatible adapter (see apps/api/README.md, "Photo storage") and a new value here.
+     */
+    STORAGE_DRIVER: z.enum(["local"]).default("local"),
+    /** Directory of the local photo store (relative paths are from the API's working directory). Keep it OUTSIDE any web-served folder. */
+    STORAGE_LOCAL_DIR: z.string().min(1).max(500).default(".data/photos"),
+    /**
+     * HMAC key for the signed local photo URLs. Optional: without it a random key is generated at boot (URLs last 5 minutes, so a restart only
+     * invalidates links in flight). Set it when more than one API instance runs, so every instance accepts the others' URLs.
+     */
+    STORAGE_SIGNING_SECRET: z
+      .string()
+      .max(512)
+      .superRefine((secret, ctx) => {
+        const reason = weakSecretReason(secret);
+        if (reason) ctx.addIssue({ code: "custom", message: reason });
+      })
+      .optional(),
     /** Serve Swagger UI and the OpenAPI JSON at /docs. Defaults to on ONLY when NODE_ENV=development. */
     OPENAPI_ENABLED: z
       .enum(["true", "false"])
@@ -190,6 +209,9 @@ export const EnvSchema = z
   .superRefine((env, ctx) => {
     if (env.JWT_REFRESH_SECRET === env.JWT_ACCESS_SECRET) {
       ctx.addIssue({ code: "custom", path: ["JWT_REFRESH_SECRET"], message: "must differ from JWT_ACCESS_SECRET" });
+    }
+    if (env.STORAGE_SIGNING_SECRET !== undefined && [env.JWT_ACCESS_SECRET, env.JWT_REFRESH_SECRET].includes(env.STORAGE_SIGNING_SECRET)) {
+      ctx.addIssue({ code: "custom", path: ["STORAGE_SIGNING_SECRET"], message: "must differ from the JWT secrets" });
     }
     if (env.TOTP_ENCRYPTION_KEY !== undefined && [env.JWT_ACCESS_SECRET, env.JWT_REFRESH_SECRET].includes(env.TOTP_ENCRYPTION_KEY)) {
       ctx.addIssue({ code: "custom", path: ["TOTP_ENCRYPTION_KEY"], message: "must differ from the JWT secrets" });

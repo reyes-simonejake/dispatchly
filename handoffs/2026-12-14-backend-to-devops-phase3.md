@@ -1,0 +1,2 @@
+# backend -> devops
+New optional env vars: `STORAGE_DRIVER` (`local`), `STORAGE_LOCAL_DIR` (default `.data/photos`, needs a persistent, non-public volume), `STORAGE_SIGNING_SECRET` (set it when running more than one instance; different from the JWT secrets). Local storage is for dev and demos; a hosted deployment needs the S3-compatible adapter (README, "Photo storage"). New BullMQ queue `quote-jobs` (same Redis). No new CI services.
