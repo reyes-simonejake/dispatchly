@@ -118,6 +118,12 @@ describe("LocalStorage", () => {
     expect(await store.stat(other)).toBeNull();
     await expect(stat(join(dir, other))).rejects.toThrow();
   });
+  it("is write-once: a second write to the same key is refused and keeps the first bytes (SEC-29)", async () => {
+    expect(await store.writeStream(key, Readable.from([Buffer.from("<html>")]), 10)).toBe("exists");
+    expect((await store.readHead(key, 6))?.toString()).toBe("abcdef");
+    const { readdir } = await import("node:fs/promises");
+    expect((await readdir(join(dir, `jobs/${co}/${job}`))).filter((f) => f.endsWith(".part"))).toEqual([]);
+  });
   it("removes an object and answers null for a missing one", async () => {
     await store.remove(key);
     expect(await store.stat(key)).toBeNull();

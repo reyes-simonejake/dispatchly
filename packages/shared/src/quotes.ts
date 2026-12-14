@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { IsoDateTime, MAX_PAGE, Uuid } from "./common.js";
+import { IsoDateTime, MAX_PAGE, safeText, Uuid } from "./common.js";
 import { QuoteStatus } from "./enums.js";
 import { bpsOfMinor, computeTotals, CurrencyCode, NonNegativeMoney, VAT_RATE_BPS } from "./money.js";
 import { QuoteLine } from "./entities.js";
@@ -85,13 +85,13 @@ export type Quote = z.infer<typeof Quote>;
 
 /** Owner: backend. `POST /public/quotes/:token/accept`. The typed name is the customer's acceptance (2 to 120 characters). */
 export const AcceptQuoteInput = z.strictObject({
-  name: z.string().trim().min(2, "Type your full name to accept.").max(120, "Keep the name under 120 characters."),
+  name: safeText().pipe(z.string().trim().min(2, "Type your full name to accept.").max(120, "Keep the name under 120 characters.")),
 });
 export type AcceptQuoteInput = z.infer<typeof AcceptQuoteInput>;
 
 /** Owner: backend. `POST /public/quotes/:token/decline`. */
 export const DeclineQuoteInput = z.strictObject({
-  reason: z.string().trim().max(500, "Keep it under 500 characters.").optional(),
+  reason: safeText().pipe(z.string().trim().max(500, "Keep it under 500 characters.")).optional(),
 });
 export type DeclineQuoteInput = z.infer<typeof DeclineQuoteInput>;
 

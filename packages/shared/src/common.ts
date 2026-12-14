@@ -8,6 +8,14 @@ export const Uuid = z.guid();
 export type Uuid = z.infer<typeof Uuid>;
 
 /**
+ * Owner: backend. Free text must not hold a NUL character (U+0000): Postgres cannot store it and would answer 500 (SEC-30). Use as
+ * `z.string().trim().refine(...noNul)` or via `safeText()`. The API's global validation pipe also refuses NUL anywhere in a body or query
+ * string, so this is the schema-level half of the same rule.
+ */
+export const noNul = [(v: string) => !v.includes("\u0000"), { message: "Text cannot contain a NUL character." }] as const;
+export const safeText = () => z.string().refine(noNul[0], noNul[1]);
+
+/**
  * Owner: backend. A UTC timestamp as an ISO 8601 string with a `Z` suffix, e.g. "2026-12-07T09:30:00.000Z".
  * Offsets like "+08:00" are rejected on purpose: the API stores and returns UTC only; the UI localises.
  */

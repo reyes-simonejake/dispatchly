@@ -21,9 +21,9 @@ fixtures/personas.ts   the five demo personas, their expected nav and denied rou
 fixtures/test.ts       `test` with `persona`, `scenario` and `theme` options: test.use({ persona: "staff" })
 tests/smoke.spec.ts    each persona lands on the right home screen with the right nav
 tests/access.spec.ts   permission-denied deep links, no pricing for partner teams, city scoping
-tests/flows.spec.ts    mock scenarios, command palette, Today hold-to-finish, jobs board, 375px, skip link
+tests/flows.spec.ts    mock scenarios, command palette, Today checklist gate, jobs board, 375px, skip link
 tests/phase3.spec.ts   Phase 3 on the mock: public quote, board DONE gate, clash and override, crew phone view, photo limits, no pricing for crew
-                       (skips itself until the Phase 3 web UI, PR #62, is on the checkout)
+                       (skips itself on a checkout without the Phase 3 web UI)
 tests/a11y.spec.ts     axe on Dashboard, Inquiries, Invoices and Today, light and dark
 ```
 

@@ -1,5 +1,5 @@
 import { Injectable } from "@nestjs/common";
-import type { AssignCrewInput, CancelJobInput, JobDetail, JobListQuery, JobStatus, JobSummary, JobTransitionInput, Paged, RescheduleJobInput } from "@dispatchly/shared";
+import type { AssignCrewInput, CancelJobInput, JobDetail, JobListQuery, JobStatus, JobSummary, JobTransitionInput, Paged, ReopenJobInput, RescheduleJobInput } from "@dispatchly/shared";
 import type { Prisma } from "@prisma/client";
 import type { Principal } from "../auth/principal.js";
 import { ProblemException } from "../common/problem-details.js";
@@ -27,9 +27,12 @@ export async function moveJob(
   jobId: string,
   to: JobStatus,
   principal: Principal,
-  extra: { cancelReason?: string } = {},
+  extra: { cancelReason?: string; reopenReason?: string } = {},
 ): Promise<{ from: JobStatus }> {
-  const job = await tx.job.findFirst({ where: { id: jobId, deletedAt: null }, select: { id: true, status: true, cityId: true, checklist: { select: { required: true, done: true } } } });
+  const job = await tx.job.findFirst({
+    where: { id: jobId, deletedAt: null },
+    select: { id: true, status: true, cityId: true, completedAt: true, onSiteMinutes: true, checklist: { select: { required: true, done: true } } },
+  });
   if (!job) throw jobNotFound();
   const verdict = judgeTransition(job.status, to, principal.role);
   if (!verdict.ok) throw problem(verdict.status, verdict.status === 403 ? "Forbidden" : "Conflict", verdict.code, verdict.detail);
@@ -37,6 +40,9 @@ export async function moveJob(
     const open = requiredRemaining(job.checklist);
     if (open > 0) throw problem(409, "Conflict", "job_checklist_incomplete", `${open} required checklist ${open === 1 ? "item is" : "items are"} still open.`);
   }
+  const reopening = job.status === "DONE" && to === "IN_PROGRESS";
+  if (reopening && !extra.reopenReason) throw problem(400, "Bad Request", "validation_failed", "Say why the job is reopened.");
+  const reason = reopening ? extra.reopenReason : extra.cancelReason;
   const data: Prisma.JobUpdateManyMutationInput = { status: to, ...(to === "CANCELLED" ? { cancelReason: extra.cancelReason ?? null } : {}) };
   const moved = await tx.job.updateMany({ where: { id: jobId, status: job.status }, data });
   if (moved.count === 0) throw problem(409, "Conflict", "job_invalid_transition", "The job changed while you were working. Reload it.");
@@ -45,9 +51,10 @@ export async function moveJob(
     entity: "job",
     entityId: jobId,
     cityId: job.cityId,
-    before: { status: job.status },
+    // A reopen clears completedAt and onSiteMinutes in the database: keep the old values here so the pay basis has a history (SEC-35).
+    before: reopening ? { status: job.status, completedAt: job.completedAt?.toISOString() ?? null, onSiteMinutes: job.onSiteMinutes } : { status: job.status },
     after: { status: to },
-    ...(extra.cancelReason ? { reason: extra.cancelReason } : {}),
+    ...(reason ? { reason } : {}),
   });
   return { from: job.status };
 }
@@ -194,9 +201,9 @@ export class JobsService {
     return this.load(this.db.tx, jobId, principal);
   }
 
-  /** Managers only: DONE back to IN_PROGRESS. The database clears the finish time and on-site minutes. */
-  async reopen(jobId: string, principal: Principal): Promise<JobDetail> {
-    await moveJob(this.db.tx, this.audit, jobId, "IN_PROGRESS", principal);
+  /** Managers only: DONE back to IN_PROGRESS, with a reason. The database clears the finish time and on-site minutes; the audit row keeps them. */
+  async reopen(jobId: string, input: ReopenJobInput, principal: Principal): Promise<JobDetail> {
+    await moveJob(this.db.tx, this.audit, jobId, "IN_PROGRESS", principal, { reopenReason: input.reason });
     return this.load(this.db.tx, jobId, principal);
   }
 }

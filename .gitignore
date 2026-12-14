@@ -10,3 +10,12 @@ test-results/
 !.env.example
 .DS_Store
 *.log
+
+# Local storage (SEC-37): photo store (.data/photos), uploads and throwaway runtime data. Never commit customer files.
+.data/
+**/.data/
+uploads/
+**/uploads/
+tmp-storage/
+*.rdb
+dump.rdb

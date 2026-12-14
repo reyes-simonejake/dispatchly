@@ -49,3 +49,18 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # PR comments would need pull-requests: write; findings show in the job log and summary instead.
           GITLEAKS_ENABLE_COMMENTS: "false"
+
+  # SEC-37: local storage (photos, uploads) must never be tracked. .gitignore stops the accident; this catches `git add -f`.
+  no-local-storage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: No tracked files under .data/ or uploads/
+        run: |
+          bad="$(git ls-files | grep -E '(^|/)(\.data|uploads)/' || true)"
+          if [ -n "$bad" ]; then
+            echo "::error::Local storage files are tracked (SEC-37):"; echo "$bad"; exit 1
+          fi

@@ -31,6 +31,7 @@ import {
   TONE,
   trackHours,
 } from "./geometry";
+import { BookingSheet } from "@/components/booking/booking-sheet";
 import { QuickCreateContent, type Slot } from "./quick-create";
 
 export interface CalendarPerson {
@@ -55,6 +56,9 @@ interface Draft {
   open: boolean;
 }
 
+const pad = (n: number) => String(n).padStart(2, "0");
+const localDate = (iso: string) => `${new Date(iso).getFullYear()}-${pad(new Date(iso).getMonth() + 1)}-${pad(new Date(iso).getDate())}`;
+const localTime = (iso: string) => `${pad(new Date(iso).getHours())}:${pad(new Date(iso).getMinutes())}`;
 const canMove = (j: Job) => j.status === "SCHEDULED" || j.status === "IN_PROGRESS";
 const KEY_HELP = "Left and right arrows move it 15 minutes. Up and down move it to another cleaner. Hold Shift with left or right to make it shorter or longer. Enter saves, Escape cancels.";
 
@@ -157,6 +161,7 @@ export function DayTimeline({ jobs, day, isToday, people, canEdit }: { jobs: Job
   };
   const [draft, setDraft] = useState<Draft | null>(null);
   const [announce, setAnnounce] = useState("");
+  const [booking, setBooking] = useState<Slot | null>(null);
   const suppressClick = useRef(false);
   /** After a keyboard save, focus returns to the block once it re-mounts in its new row. */
   const refocus = useRef<{ id: string; row: string } | null>(null);
@@ -442,7 +447,7 @@ export function DayTimeline({ jobs, day, isToday, people, canEdit }: { jobs: Job
                             {formatTime(draftSlot.startsAt)}
                           </div>
                         </PopoverAnchor>
-                        {rowDraft.open ? <QuickCreateContent slot={draftSlot} lk={lk} onDone={() => setDraft(null)} /> : null}
+                        {rowDraft.open ? <QuickCreateContent slot={draftSlot} lk={lk} onDone={() => setDraft(null)} onBook={(slot) => (setDraft(null), setBooking(slot))} /> : null}
                       </Popover>
                     ) : null}
                   </div>
@@ -460,6 +465,14 @@ export function DayTimeline({ jobs, day, isToday, people, canEdit }: { jobs: Job
           ) : null}
         </div>
       </div>
+      {booking ? (
+        <BookingSheet
+          key={booking.startsAt + booking.assigneeId}
+          open
+          onOpenChange={(o) => !o && setBooking(null)}
+          initial={{ date: localDate(booking.startsAt), start: localTime(booking.startsAt), end: localTime(booking.endsAt), userId: booking.assigneeId }}
+        />
+      ) : null}
       {showNow ? <p className="sr-only">The dark line marks the time now, {formatTime(new Date(now).toISOString())}.</p> : null}
     </section>
   );

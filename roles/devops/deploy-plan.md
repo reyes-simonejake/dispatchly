@@ -9,7 +9,7 @@ Owner: devops. Status: **plan only**. No accounts created, nothing deployed. Fre
 | Web (`apps/web`, Vite SPA) | **Cloudflare Pages** | Vercel Hobby | Git integration gives a preview URL per PR/branch; static SPA needs no server; generous free bandwidth. Vercel Hobby is fine too (non-commercial demo). |
 | API (`apps/api`, NestJS + BullMQ workers) | **Render** free web service | Koyeb free instance | Native Node build or Dockerfile, health-check path, deploy hooks, one-click rollback. |
 | Postgres | **Neon** free | none | Serverless Postgres 16, pooled + direct URLs, branching (usable for PR preview DBs later). |
-| Redis | **Upstash** free (Redis with TLS) | none | Free tier; works with BullMQ via the `rediss://` URL. The API refuses to boot in production on a `redis://` URL. Local and CI use `redis:7-alpine`; keep Upstash on a 7.x-compatible endpoint with `noeviction`. |
+| Redis | **Upstash** free (Redis with TLS) | none | Free tier; works with BullMQ via the `rediss://` URL. The API refuses to boot in production on a `redis://` URL. Local, CI and the load-balanced stack all use `redis:7-alpine` (Dependabot ignores Redis majors); keep Upstash on a 7.x-compatible endpoint with `noeviction`. |
 
 ```
  browser ──► Cloudflare Pages (static, per-PR previews)
@@ -63,7 +63,7 @@ Migrations must be **expand/contract** (add column, backfill, deploy code, drop 
 
 **Free hosting:** the platform's own proxy is the load balancer and TLS terminator, and a free Render or Koyeb service runs a **single instance** (horizontal scaling is a paid feature; check current plan limits). So hosted: no nginx, `TRUST_PROXY=1`, `QUEUE_WORKER_ENABLED=true`, health check path `/health`, and the API's in-app limits are the only rate limit. Verify the hop count after the first deploy (send a forged `X-Forwarded-For`; the limit bucket must not change). Do not run this compose stack as if it were the hosted setup.
 
-**Still needs Redis (backend):** the API's limits are in memory per instance, so two replicas allow twice the numbers and a restart clears them. See `handoffs/2026-12-12-devops-to-backend-shared-rate-limit.md`. Until it is done, nginx is the only limit shared across replicas.
+**Shared limiter (done, backend):** all API limits are counted in Redis (`RATE_LIMIT_STORE=redis`, the default), so replicas enforce one limit. Every replica must share the same `REDIS_URL`, `QUEUE_PREFIX` and `JWT_REFRESH_SECRET` (counter keys derive from them). `RATE_LIMIT_STORE=memory` is for tests and one local instance only. When Redis is down: public lead intake answers 503, other limits count per instance, one warning per outage; the API still boots and `/health/ready` answers 503.
 
 ## Health endpoint contract (backend)
 
@@ -76,7 +76,7 @@ Migrations must be **expand/contract** (add column, backfill, deploy code, drop 
 |---|---|---|
 | Render | Spins down after ~15 min without traffic; first request takes up to ~1 min. BullMQ workers in the same process stop too, so delayed jobs (SLA reassign) fire late. | Web shows a "waking the demo server" state when the first API call is slow (frontend). Deploy verify waits up to 3 min. Optional uptime ping on `/health` every 10–14 min during demo hours (one service awake 24/7 is still within the monthly free instance hours, but check current limits). |
 | Neon | Compute suspends after ~5 min idle; resume adds a short delay (sub-second to a few seconds). | Prisma connect timeout ≥ 10 s; `/health` does not touch the DB so pings don't keep Neon awake. |
-| Upstash | No cold start, but the free tier caps commands. BullMQ polls Redis constantly and can use up a free quota. When Render spins the API down the worker stops with it; delayed SLA jobs then run when the API wakes (the sweep job is the safety net), so an SLA reassign can be late on the free tier. `/health/ready` PINGs Redis, so it counts against the quota: use only `/health` for uptime pings. | Backend: one worker, larger `drainDelay` / `stalledInterval`, no repeatable jobs at high frequency. Watch the Upstash usage graph after first deploy. |
+| Upstash | No cold start, but the free tier caps commands. BullMQ polls Redis constantly and can use up a free quota. When Render spins the API down the worker stops with it; delayed SLA jobs then run when the API wakes (the sweep job is the safety net), so an SLA reassign can be late on the free tier. `/health/ready` PINGs Redis, so it counts against the quota: use only `/health` for uptime pings. | Backend: one worker, larger `drainDelay` / `stalledInterval`, no repeatable jobs at high frequency. Watch the Upstash usage graph after first deploy. **Budget:** the rate limiter costs 2 Redis commands per signed-in request and 1 per public request, on top of BullMQ's idle polling. Upstash's free tier has been 500K commands per month (unverified, confirm on the pricing page): that is at most about 250K signed-in requests a month before any BullMQ traffic, so a demo is fine but a load test or a public launch is not. If the quota is hit, Redis commands fail: public intake answers 503. Fallback: `RATE_LIMIT_STORE=memory` on the single free instance (no shared limit needed with one replica). |
 | Cloudflare Pages | Static CDN, no cold start. | none |
 
 ## Required secrets (where they live)

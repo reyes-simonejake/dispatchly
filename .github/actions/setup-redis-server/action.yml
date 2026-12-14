@@ -1,0 +1,33 @@
+name: Setup redis-server binary
+description: Install the redis-server 7.x binary (no service, no port 6379) for tests that start and stop their own Redis. Exposes its path as REDIS_SERVER_BIN.
+
+outputs:
+  path:
+    description: Absolute path of the redis-server binary
+    value: ${{ steps.bin.outputs.path }}
+
+runs:
+  using: composite
+  steps:
+    # policy-rc.d (exit 101) stops apt from starting the package's systemd service, so nothing listens on 6379
+    # and the redis service container keeps that port. The tests start their own server on free ports.
+    - name: Install redis-server (not started)
+      shell: bash
+      run: |
+        set -euo pipefail
+        printf '#!/bin/sh\nexit 101\n' | sudo tee /usr/sbin/policy-rc.d >/dev/null
+        sudo chmod +x /usr/sbin/policy-rc.d
+        sudo apt-get update -qq
+        sudo apt-get install -y --no-install-recommends redis-server
+        sudo rm -f /usr/sbin/policy-rc.d
+    - name: Check version (must be 7.x) and export path
+      id: bin
+      shell: bash
+      run: |
+        set -euo pipefail
+        bin="$(command -v redis-server)"
+        ver="$("$bin" --version)"
+        echo "$ver"
+        echo "$ver" | grep -qE 'v=7\.' || { echo "::error::redis-server is not 7.x (compose and hosted use 7)"; exit 1; }
+        echo "path=$bin" >> "$GITHUB_OUTPUT"
+        echo "REDIS_SERVER_BIN=$bin" >> "$GITHUB_ENV"

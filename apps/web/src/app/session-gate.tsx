@@ -1,4 +1,5 @@
 import { LoginScreen } from "@/components/auth/login-screen";
+import { ScheduleGuardProvider } from "@/components/schedule/schedule-guard";
 import { AppShell } from "@/components/shell/app-shell";
 import { ErrorState, LoadingState } from "@/components/states/states";
 import { SessionProvider } from "@/lib/session";
@@ -14,7 +15,9 @@ export function SignedInApp() {
       )}
       signIn={(notice, onSignedIn) => <LoginScreen notice={notice} onSignedIn={onSignedIn} />}
     >
-      <AppShell />
+      <ScheduleGuardProvider>
+        <AppShell />
+      </ScheduleGuardProvider>
     </SessionProvider>
   );
 }

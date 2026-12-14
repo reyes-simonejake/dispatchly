@@ -142,3 +142,15 @@ describe("photo input", () => {
     expect(CreatePhotoInput.safeParse({ kind: "AFTER", mimeType: "image/png", sizeBytes: 5, storageKey: "jobs/x" }).success).toBe(false);
   });
 });
+
+describe("NUL in free text (SEC-30)", () => {
+  it("is refused in the typed name, decline reason, cancel and reopen reasons", async () => {
+    const { DeclineQuoteInput, CancelJobInput, ReopenJobInput } = await import("./index.js");
+    expect(AcceptQuoteInput.safeParse({ name: "Eve\u0000Mallory" }).success).toBe(false);
+    expect(DeclineQuoteInput.safeParse({ reason: "no\u0000" }).success).toBe(false);
+    expect(CancelJobInput.safeParse({ reason: "bad\u0000" }).success).toBe(false);
+    expect(ReopenJobInput.safeParse({ reason: "missed\u0000room" }).success).toBe(false);
+    expect(ReopenJobInput.safeParse({ reason: "Missed a room" }).success).toBe(true);
+    expect(ReopenJobInput.safeParse({}).success).toBe(false);
+  });
+});
