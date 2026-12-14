@@ -25,6 +25,7 @@ async function signIn(who: string, name: string) {
 }
 
 const SECRET = "performance-concern-reason";
+const FIRST_OWNER_TEXT = "Assigned to Sol Staff Two in 0s. Skipped: Bea (at capacity 6 of 6).";
 const MERGE_SECRET = "complaint-about-colleague-reason";
 let moved: string;
 let theirs: string;
@@ -45,8 +46,9 @@ beforeAll(async () => {
   moved = (await owner.lead.create({ data: { ...base, name: "Moved", phone: "0917 700 0003", assigneeId: F.staffA2 } })).id;
   theirs = (await owner.lead.create({ data: { ...base, name: "Theirs", phone: "0917 700 0002", customerId: otherCustomer, assigneeId: F.staffA2, matchUnverified: true } })).id;
   await owner.leadRoutingDecision.create({
-    data: { companyId: F.company, cityId: F.cityA, leadId: moved, assigneeId: F.staffA2, kind: "INITIAL", rule: "weighted", ruleVersion: 1, explanation: "Assigned to Sol Staff Two: fewest open leads.", candidates: [] },
+    data: { companyId: F.company, cityId: F.cityA, leadId: moved, assigneeId: F.staffA2, kind: "INITIAL", rule: "weighted", ruleVersion: 1, explanation: "Assigned to Sol Staff Two: fewest open leads.", candidates: [{ userId: F.staffA2, name: "Sol Staff Two", eligible: true, selected: true, reasons: ["city match"] }] }, // legacy shape: no openLeads/capacity/weight
   });
+  await owner.leadEvent.create({ data: { companyId: F.company, cityId: F.cityA, leadId: moved, kind: "ASSIGNED", text: FIRST_OWNER_TEXT } });
   await post("mgrA", `/leads/${moved}/reassign`, { assigneeId: F.staffA1, reason: SECRET }).expect(200);
 });
 afterAll(async () => {
@@ -64,6 +66,23 @@ describe("SEC-17: STAFF", () => {
     expect(detail.routingExplanation).toBe("Assigned to you by a manager");
     expect(JSON.stringify([list, detail])).not.toContain(SECRET);
     expect(detail.routing.every((d: { kind: string; reason: string | null }) => d.kind !== "MANUAL" && d.reason === null)).toBe(true);
+  });
+
+  it("does not repeat the first owner's routing text in events or the customer timeline", async () => {
+    const detail = (await get("staffA1", `/leads/${moved}`).expect(200)).body;
+    expect(JSON.stringify(detail.events)).not.toContain("Sol Staff Two");
+    expect(JSON.stringify(detail.events)).not.toContain(SECRET);
+    const mgr = (await get("mgrA", `/leads/${moved}`).expect(200)).body;
+    expect(JSON.stringify(mgr.events)).toContain(FIRST_OWNER_TEXT);
+    await owner.lead.update({ where: { id: moved }, data: { customerId: customer } });
+    const tl = (await get("staffA1", `/customers/${customer}/timeline`).expect(200)).body;
+    expect(JSON.stringify(tl)).not.toContain("Sol Staff Two");
+    await owner.lead.update({ where: { id: moved }, data: { customerId: null } });
+  });
+
+  it("opens a lead whose stored routing decision is of an older shape (manager and staff)", async () => {
+    const m = (await get("mgrA", `/leads/${moved}`).expect(200)).body;
+    expect(m.routing.find((d: { kind: string }) => d.kind === "INITIAL").candidates[0].openLeads).toBe(0);
   });
 
   it("while the manager still sees the reason", async () => {

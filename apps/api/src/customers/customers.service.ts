@@ -31,7 +31,9 @@ import {
   timelineFromNote,
   timelineFromQuote,
 } from "./timeline.js";
+import { AUTOMATIC_DECISIONS } from "../leads/lead-mapper.js";
 import { isIntakeEcho } from "../leads/intake-echo.js";
+import { staffMaySeeEvent } from "../leads/staff-events.js";
 
 const notFound = () => new ProblemException({ type: "about:blank", title: "Not Found", status: 404, detail: "The customer does not exist or you cannot access it.", code: "not_found" });
 
@@ -171,19 +173,21 @@ export class CustomersService {
     if (!exists) throw notFound();
     const take = TIMELINE_PER_SOURCE;
     const newest = [{ createdAt: "desc" as const }, { id: "desc" as const }];
-    const [leads, events, notes, quotes, bookings, jobs, invoices] = await Promise.all([
+    const [ownDecisions, leads, events, notes, quotes, bookings, jobs, invoices] = await Promise.all([
+      staff ? tx.leadRoutingDecision.findMany({ where: { lead: { customerId: id, ...ownLead }, assigneeId: principal.userId, ...AUTOMATIC_DECISIONS }, take: 500, select: { explanation: true } }) : [],
       tx.lead.findMany({ where: { customerId: id, deletedAt: null, ...ownLead }, orderBy: newest, take, select: { id: true, createdAt: true, channel: true, utmCampaign: true, service: { select: { name: true } } } }),
-      tx.leadEvent.findMany({ where: { lead: { customerId: id, ...ownLead }, ...visibleEvents }, orderBy: [{ at: "desc" }, { id: "desc" }], take, select: { id: true, leadId: true, kind: true, at: true, text: true, actor: { select: { name: true } } } }),
+      tx.leadEvent.findMany({ where: { lead: { customerId: id, ...ownLead }, ...visibleEvents }, orderBy: [{ at: "desc" }, { id: "desc" }], take, select: { id: true, leadId: true, kind: true, at: true, text: true, actorId: true, actor: { select: { name: true } } } }),
       tx.customerNote.findMany({ where: { customerId: id }, orderBy: newest, take, select: { id: true, customerId: true, body: true, createdAt: true, author: { select: { name: true } } } }),
       tx.quote.findMany({ where: { customerId: id, deletedAt: null }, orderBy: newest, take, select: { id: true, status: true, createdAt: true, sentAt: true, acceptedAt: true } }),
       tx.booking.findMany({ where: { customerId: id, deletedAt: null }, orderBy: newest, take, select: { id: true, status: true, createdAt: true, startsAt: true } }),
       tx.job.findMany({ where: { customerId: id, deletedAt: null }, orderBy: newest, take, select: { id: true, reference: true, status: true, createdAt: true, startedAt: true, completedAt: true } }),
       tx.invoice.findMany({ where: { customerId: id, deletedAt: null }, orderBy: newest, take, select: { id: true, number: true, status: true, createdAt: true, issuedAt: true } }),
     ]);
+    const own = new Set(ownDecisions.flatMap((d) => (d.explanation ? [d.explanation] : [])));
     return pageTimeline(
       [
         ...leads.map(timelineFromLead),
-        ...events.filter((e) => !isIntakeEcho(e)).map(timelineFromLeadEvent),
+        ...events.filter((e) => !isIntakeEcho(e) && (!staff || staffMaySeeEvent(e, principal.userId, own))).map(timelineFromLeadEvent),
         ...notes.map((n) => timelineFromNote({ ...n, body: noteBodyFor(principal.role, n.body) })),
         ...quotes.map(timelineFromQuote),
         ...bookings.map(timelineFromBooking),
