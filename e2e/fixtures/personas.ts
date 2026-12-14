@@ -48,7 +48,7 @@ export const PERSONAS: Record<PersonaKey, PersonaSpec> = {
     name: "Bea Santillan",
     firstName: "Bea",
     home: "/today",
-    nav: ["Today", "My schedule", "My jobs"],
+    nav: ["Today", "My jobs"],
     denied: ["/dashboard", "/leads", "/customers", "/invoices", "/staff", "/settings"],
     cityName: "Santa Aurelia",
   },

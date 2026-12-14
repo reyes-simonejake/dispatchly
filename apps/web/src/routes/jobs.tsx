@@ -1,14 +1,8 @@
-import { zodResolver } from "@hookform/resolvers/zod";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { ClipboardList, Download, MapPin, Plus, SearchX, X } from "lucide-react";
-import { useMemo, useState } from "react";
-import { useForm, useWatch } from "react-hook-form";
+import { useMemo } from "react";
 import { toast } from "sonner";
-import type { z } from "zod";
-import type { JobStatus } from "@dispatchly/shared";
-import { api } from "@/api";
 import { queries } from "@/api/queries";
-import { NewJobForm } from "@/api/schemas";
 import type { Job } from "@/api/types";
 import { SecondaryActions } from "@/components/header-actions";
 import { PersonAvatar } from "@/components/common/person-avatar";
@@ -17,25 +11,23 @@ import { CardButton } from "@/components/data-table/card-button";
 import { DataTable } from "@/components/data-table/data-table";
 import { columnHelper } from "@/components/data-table/features";
 import { FilterSelect, SearchInput, SegmentTabs } from "@/components/data-table/toolbar";
+import { BookingSheet } from "@/components/booking/booking-sheet";
 import { JobBoard } from "@/components/jobs/job-board";
+import { JobDetailSheet } from "@/components/jobs/job-detail-sheet";
 import { useJobMutations } from "@/components/jobs/use-job-mutations";
 import { matches, useTableUrlState } from "@/components/data-table/url-state";
-import { DetailList, DetailSection, DetailSheet, QuickAction } from "@/components/detail-sheet";
-import { SelectField } from "@/components/forms/fields";
-import { FormSheet } from "@/components/forms/form-sheet";
 import { LinkButton } from "@/components/link-button";
 import { EmptyState, EmptyStrip, QueryView, TableSkeleton } from "@/components/states/states";
 import { JOB_STATUS, JobStatusLabel } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
-import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
 import { downloadCsv } from "@/lib/csv";
-import { CSV_CURRENCY, formatDate, formatDateTime, formatMoney, formatTime, moneyForCsv } from "@/lib/format";
+import { CSV_CURRENCY, formatDate, formatDateTime, moneyForCsv } from "@/lib/format";
 import { type Lookups, useLookups } from "@/lib/lookups";
 import { useScope, useSession } from "@/lib/session";
 import { useNewParam } from "@/lib/use-new-param";
 import { useNow } from "@/lib/use-now";
+import { CrewJobsScreen } from "@/components/crew/crew-jobs";
 import { RouteGate, ScreenHeader } from "./route-gate";
 
 const DAY = 86_400_000;
@@ -64,7 +56,7 @@ function inSeg(j: Job, seg: string, now: number) {
 
 interface Actions {
   open: (j: Job) => void;
-  setStatus: (j: Job, s: JobStatus) => void;
+  setStatus: (j: Job, to: "IN_PROGRESS" | "DONE") => void;
   canEdit: boolean;
 }
 
@@ -84,11 +76,8 @@ function JobMenu({ job, actions }: { job: Job; actions: Actions }) {
           <DropdownMenuItem disabled={job.status !== "SCHEDULED"} onSelect={() => actions.setStatus(job, "IN_PROGRESS")}>
             Start cleaning
           </DropdownMenuItem>
-          <DropdownMenuItem disabled={job.status !== "IN_PROGRESS" && job.status !== "SCHEDULED"} onSelect={() => actions.setStatus(job, "DONE")}>
+          <DropdownMenuItem disabled={job.status !== "IN_PROGRESS"} onSelect={() => actions.setStatus(job, "DONE")}>
             Mark as finished
-          </DropdownMenuItem>
-          <DropdownMenuItem disabled={job.status !== "SCHEDULED"} onSelect={() => actions.setStatus(job, "CANCELLED")}>
-            Cancel job
           </DropdownMenuItem>
         </>
       ) : null}
@@ -154,139 +143,6 @@ function makeColumns(lk: Lookups, opts: { crew: boolean; showCity: boolean }, ac
   ];
 }
 
-function NewJobSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
-  const { persona } = useSession();
-  const lk = useLookups();
-  const queryClient = useQueryClient();
-  const [tomorrow] = useState(() => new Date(Date.now() + DAY).toISOString().slice(0, 10));
-  const form = useForm<z.input<typeof NewJobForm>, unknown, NewJobForm>({
-    resolver: zodResolver(NewJobForm),
-    defaultValues: { customerName: "", address: "", cityId: persona.cityId ?? "", serviceId: "", assigneeId: "", date: tomorrow, time: "09:00", price: "" as unknown as number },
-  });
-  const { errors } = form.formState;
-  const cityId = useWatch({ control: form.control, name: "cityId" });
-  const staff = useQuery({ ...queries.staff(useScope()), enabled: open });
-  const create = useMutation({
-    mutationFn: ({ date, time, price, ...rest }: NewJobForm) => api.jobs.create({ ...rest, startsAt: new Date(`${date}T${time}:00`).toISOString(), priceMinor: Math.round(price * 100) }),
-    onSuccess: (j) => {
-      toast.success(`${j.reference} booked for ${formatDateTime(j.startsAt)}`, { description: `${lk.person(j.assigneeId)} can see it on their Today page now.` });
-      form.reset();
-      onOpenChange(false);
-    },
-    onError: (e) => toast.error(e.message),
-    onSettled: () => Promise.all(["jobs", "dashboard"].map((k) => queryClient.invalidateQueries({ queryKey: [persona.id, k] }))),
-  });
-  return (
-    <FormSheet
-      open={open}
-      onOpenChange={onOpenChange}
-      title="Book a job"
-      description="Put a cleaning on someone’s day. They’ll see it on their Today page straight away."
-      submitLabel="Book job"
-      pending={create.isPending}
-      onSubmit={form.handleSubmit((v) => create.mutate(v))}
-    >
-      <FieldGroup>
-        <Field data-invalid={Boolean(errors.customerName)}>
-          <FieldLabel htmlFor="job-customer">Customer</FieldLabel>
-          <Input id="job-customer" autoComplete="off" aria-invalid={Boolean(errors.customerName)} {...form.register("customerName")} />
-          <FieldError errors={[errors.customerName]} />
-        </Field>
-        <Field data-invalid={Boolean(errors.address)}>
-          <FieldLabel htmlFor="job-address">Address</FieldLabel>
-          <Input id="job-address" autoComplete="street-address" aria-invalid={Boolean(errors.address)} {...form.register("address")} />
-          <FieldError errors={[errors.address]} />
-        </Field>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <SelectField
-            control={form.control}
-            name="cityId"
-            label="City"
-            placeholder="Choose a city"
-            error={errors.cityId}
-            options={lk.cities.filter((c) => persona.cityId === null || c.id === persona.cityId).map((c) => ({ value: c.id, label: c.name }))}
-          />
-          <SelectField control={form.control} name="serviceId" label="Type of cleaning" placeholder="Choose a cleaning" error={errors.serviceId} options={lk.services.map((s) => ({ value: s.id, label: s.name }))} />
-        </div>
-        <SelectField
-          control={form.control}
-          name="assigneeId"
-          label="Cleaner"
-          placeholder={cityId ? "Choose who does it" : "Choose a city first"}
-          error={errors.assigneeId}
-          options={(staff.data ?? []).filter((p) => p.active && p.kind !== "CITY_MANAGER" && (!cityId || p.cityId === cityId)).map((p) => ({ value: p.id, label: p.name }))}
-        />
-        <div className="grid gap-4 sm:grid-cols-3">
-          <Field data-invalid={Boolean(errors.date)}>
-            <FieldLabel htmlFor="job-date">Date</FieldLabel>
-            <Input id="job-date" type="date" aria-invalid={Boolean(errors.date)} {...form.register("date")} />
-            <FieldError errors={[errors.date]} />
-          </Field>
-          <Field data-invalid={Boolean(errors.time)}>
-            <FieldLabel htmlFor="job-time">Start</FieldLabel>
-            <Input id="job-time" type="time" step={900} aria-invalid={Boolean(errors.time)} {...form.register("time")} />
-            <FieldError errors={[errors.time]} />
-          </Field>
-          <Field data-invalid={Boolean(errors.price)}>
-            <FieldLabel htmlFor="job-price">Price (₱)</FieldLabel>
-            <Input id="job-price" inputMode="decimal" placeholder="2450.00" aria-invalid={Boolean(errors.price)} {...form.register("price")} />
-            <FieldError errors={[errors.price]} />
-          </Field>
-        </div>
-      </FieldGroup>
-    </FormSheet>
-  );
-}
-
-function JobDetail({ job, lk, actions, onClose }: { job: Job | undefined; lk: Lookups; actions: Actions; onClose: () => void }) {
-  if (!job) return null;
-  const crew = lk.person(job.assigneeId);
-  return (
-    <DetailSheet
-      open
-      onOpenChange={(o) => !o && onClose()}
-      title={job.customerName}
-      subtitle={`${job.reference} · ${lk.service(job.serviceId)} in ${lk.city(job.cityId)}`}
-      avatarName={job.customerName}
-      status={<JobStatusLabel status={job.status} />}
-      quickActions={
-        <QuickAction href={`https://www.openstreetmap.org/search?query=${encodeURIComponent(job.address)}`} label="Directions">
-          <MapPin aria-hidden />
-        </QuickAction>
-      }
-      footer={
-        actions.canEdit && (job.status === "SCHEDULED" || job.status === "IN_PROGRESS") ? (
-          <>
-            {job.status === "SCHEDULED" ? (
-              <Button variant="outline" onClick={() => actions.setStatus(job, "CANCELLED")}>
-                Cancel job
-              </Button>
-            ) : null}
-            <Button onClick={() => actions.setStatus(job, job.status === "SCHEDULED" ? "IN_PROGRESS" : "DONE")}>{job.status === "SCHEDULED" ? "Start cleaning" : "Mark as finished"}</Button>
-          </>
-        ) : null
-      }
-    >
-      <DetailSection title="The visit">
-        <DetailList
-          items={[
-            { label: "Address", value: job.address },
-            { label: "Starts", value: formatDateTime(job.startsAt) },
-            { label: "Ends", value: formatTime(job.endsAt) },
-            ...(job.priceMinor === undefined ? [] : [{ label: "Price", value: formatMoney(job.priceMinor) }]),
-          ]}
-        />
-      </DetailSection>
-      <DetailSection title="Cleaner">
-        <div className="flex items-center gap-3">
-          {crew ? <PersonAvatar name={crew} size="lg" /> : null}
-          <span className="text-sm font-medium">{crew ?? "Unassigned"}</span>
-        </div>
-      </DetailSection>
-    </DetailSheet>
-  );
-}
-
 function JobsTable({ jobs }: { jobs: Job[] }) {
   const { persona, cityScope } = useSession();
   const lk = useLookups();
@@ -297,7 +153,7 @@ function JobsTable({ jobs }: { jobs: Job[] }) {
   const { status } = useJobMutations();
   const { setOpen } = url;
   const { mutate } = status;
-  const actions: Actions = useMemo(() => ({ open: (j) => setOpen(j.id), setStatus: (job, s: JobStatus) => mutate({ job, status: s }), canEdit: true }), [setOpen, mutate]);
+  const actions: Actions = useMemo(() => ({ open: (j) => setOpen(j.id), setStatus: (job, to) => mutate({ job, to }), canEdit: true }), [setOpen, mutate]);
   // Week filter from the dashboard chart: (from, to] on the start time.
   const from = url.filter("from");
   const to = url.filter("to");
@@ -389,7 +245,7 @@ function JobsTable({ jobs }: { jobs: Job[] }) {
           </div>
           <JobBoard jobs={windowed} lk={lk} canEdit showMoney={persona.role !== "SUBCONTRACTOR"} onOpen={(j) => url.setOpen(j.id)} />
         </div>
-        <JobDetail job={jobs.find((j) => j.id === url.open)} lk={lk} actions={actions} onClose={() => url.setOpen(null)} />
+        <JobDetailSheet job={jobs.find((j) => j.id === url.open)} lk={lk} onClose={() => url.setOpen(null)} />
       </>
     );
   }
@@ -442,7 +298,7 @@ function JobsTable({ jobs }: { jobs: Job[] }) {
           </div>
         )}
       />
-      <JobDetail job={jobs.find((j) => j.id === url.open)} lk={lk} actions={actions} onClose={() => url.setOpen(null)} />
+      <JobDetailSheet job={jobs.find((j) => j.id === url.open)} lk={lk} onClose={() => url.setOpen(null)} />
     </>
   );
 }
@@ -476,12 +332,17 @@ function JobsHeader({ onExport, viewToggle }: { onExport?: () => void; viewToggl
           </>
         }
       />
-      {canBook ? <NewJobSheet open={adding} onOpenChange={setAdding} /> : null}
+      {canBook ? <BookingSheet open={adding} onOpenChange={setAdding} /> : null}
     </>
   );
 }
 
 function JobsScreen() {
+  const { persona } = useSession();
+  return persona.role === "STAFF" || persona.role === "SUBCONTRACTOR" ? <CrewJobsScreen /> : <ManagerJobsScreen />;
+}
+
+function ManagerJobsScreen() {
   const scope = useScope();
   const { persona } = useSession();
   const query = useQuery(queries.jobs(scope));

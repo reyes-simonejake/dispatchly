@@ -39,7 +39,7 @@ const SCREENS: Screen[] = [
     persona: "staff",
     ready: async (page) => {
       await expect(page.getByRole("heading", { level: 1 })).toHaveText(/jobs? to go/);
-      await expect(page.getByRole("button", { name: "Hold to finish" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Start cleaning" }).first()).toBeVisible();
     },
   },
 ];

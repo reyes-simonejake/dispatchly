@@ -12,11 +12,14 @@ export class ApiError extends Error {
   readonly fields: Array<{ path: string; message: string }>;
   /** Seconds to wait, when the API said so (429). */
   readonly retryAfterSec?: number;
-  constructor(status: number, message: string, code?: string, fields: Array<{ path: string; message: string }> = [], retryAfterSec?: number) {
+  /** Extra members of the problem body, e.g. `conflicts` and `overrideAllowed` on a 409 `schedule_conflict`. */
+  readonly extra: Readonly<Record<string, unknown>>;
+  constructor(status: number, message: string, code?: string, fields: Array<{ path: string; message: string }> = [], retryAfterSec?: number, extra: Record<string, unknown> = {}) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.fields = fields;
+    this.extra = extra;
     if (code !== undefined) this.code = code;
     if (retryAfterSec !== undefined) this.retryAfterSec = retryAfterSec;
   }
@@ -81,6 +84,9 @@ const BASE_URL = API_URL ?? (__USE_MOCKS__ ? "" : "/api");
 /** Contract endpoints (packages/shared). The demo mock serves them under /api/v1 so they never collide with app pages. */
 export const contract = (path: string) => (__USE_MOCKS__ ? `/api/v1${path}` : path);
 
+/** Where the API lives, for absolute links the API hands back (a signed upload address, say). */
+export const apiUrl = (path: string) => (/^https?:\/\//.test(path) ? path : `${BASE_URL}${path}`);
+
 /** Plain-language messages for the API's stable codes. */
 const MESSAGES: Record<string, string> = {
   invalid_credentials: "That email and password don’t match.",
@@ -94,10 +100,30 @@ const MESSAGES: Record<string, string> = {
   unknown_city_or_service: "That city or type of cleaning isn’t available right now.",
   customer_not_live: "That record was already merged or removed. Refresh and try again.",
   same_customer: "Pick two different customers.",
+  schedule_conflict: "Someone is already busy, away or off shift at that time.",
+  outside_service_area: "That address is outside the area we cover for this kind of cleaning.",
+  quote_needs_manager: "Only a manager can add a custom price or a discount.",
+  quote_invalid_transition: "This quote can’t be changed any more.",
+  quote_expired: "This quote has expired.",
+  quote_already_answered: "This quote has already been answered.",
+  quote_not_accepted: "The customer has to accept the quote before it can be booked.",
+  booking_exists: "This quote is already booked.",
+  service_required: "Choose the type of cleaning for this booking.",
+  crew_not_eligible: "That person can’t take this job. They may be inactive, in another city or not offer this cleaning.",
+  job_invalid_transition: "Jobs move one step at a time: booked, cleaning now, finished.",
+  job_reopen_forbidden: "Only a manager can reopen a finished job.",
+  job_checklist_incomplete: "Tick every required step on the checklist before finishing.",
+  job_checklist_missing: "This job has no checklist yet. Ask your manager to check it.",
+  job_closed: "This job is finished or cancelled, so it can’t change.",
+  photo_type_not_allowed: "Use a JPEG, PNG, WebP or HEIC photo.",
+  photo_too_large: "That photo is too big. Photos can be up to 10 MB.",
+  photo_limit_reached: "This job already has 40 photos, the most it can hold.",
+  photo_not_uploaded: "The photo didn’t finish uploading. Try it again.",
+  storage_unavailable: "Photo storage isn’t reachable right now. Try again in a moment.",
 };
 
 async function toError(response: Response): Promise<ApiError> {
-  let body: { title?: unknown; detail?: unknown; code?: unknown; errors?: unknown } = {};
+  let body: { title?: unknown; detail?: unknown; code?: unknown; errors?: unknown; conflicts?: unknown; overrideAllowed?: unknown } = {};
   try {
     body = (await response.json()) as typeof body;
   } catch {
@@ -116,7 +142,8 @@ async function toError(response: Response): Promise<ApiError> {
   const waited = retry > 0 && code === "too_many_requests" ? `Too many tries. Please try again in ${formatWait(retry)}.` : undefined;
   const message = waited || (code && MESSAGES[code]) || (response.status < 500 && response.status !== 404 && said) || (__USE_MOCKS__ && said) || fallback;
   const fields = Array.isArray(body.errors) ? (body.errors as ApiError["fields"]) : [];
-  return new ApiError(response.status, message, code, fields, retry > 0 ? retry : undefined);
+  const extra = Array.isArray(body.conflicts) ? { conflicts: body.conflicts, overrideAllowed: body.overrideAllowed === true } : {};
+  return new ApiError(response.status, message, code, fields, retry > 0 ? retry : undefined, extra);
 }
 
 async function send<T>(path: string, init: RequestInit, accessToken: string | null): Promise<T> {

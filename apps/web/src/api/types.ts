@@ -104,6 +104,10 @@ export interface Job {
   endsAt: IsoDateTime;
   /** Omitted by the API for subcontractors (SPEC §6 rule 6). */
   priceMinor?: Money;
+  /** Everyone on the job; `assigneeId` is the lead (or the first person). Set by the contract endpoints. */
+  assignees?: Array<{ userId: string; name: string; kind: "STAFF" | "SUBCONTRACTOR"; isLead: boolean }>;
+  checklistDone?: number;
+  checklistTotal?: number;
 }
 
 export type InvoiceStatus = "DRAFT" | "SENT" | "PAID" | "OVERDUE";
@@ -203,7 +207,7 @@ export interface CompanySettings {
 export interface Reference {
   cities: City[];
   services: Service[];
-  people: Array<Pick<StaffMember, "id" | "name">>;
+  people: Array<Pick<StaffMember, "id" | "name"> & { role?: Role; cityIds?: string[] }>;
 }
 
 /** Mock-only: lets anyone preview each screen state. */
