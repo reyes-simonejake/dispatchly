@@ -34,7 +34,7 @@ export const NAV: readonly NavItem[] = [
   { id: "dashboard", path: "/dashboard", icon: LayoutDashboard, labels: { ADMIN: "Dashboard", CITY_MANAGER: "Dashboard" }, description: "How the business is doing today, and what needs you." },
   { id: "today", path: "/today", icon: Sun, labels: { STAFF: "Today", SUBCONTRACTOR: "Today" }, description: "Your cleanings for today, in order." },
   { id: "leads", path: "/leads", icon: Inbox, labels: { ADMIN: "Inquiries", CITY_MANAGER: "Inquiries" }, description: "People asking about a cleaning. Reply fast: quick replies book more jobs." },
-  { id: "calendar", path: "/calendar", icon: CalendarDays, labels: { ADMIN: "Calendar", CITY_MANAGER: "Calendar", STAFF: "My schedule" }, description: "Who is cleaning where, and when, for one day at a time." },
+  { id: "calendar", path: "/calendar", icon: CalendarDays, labels: { ADMIN: "Calendar", CITY_MANAGER: "Calendar" }, description: "Who is cleaning where, and when, for one day at a time." },
   { id: "jobs", path: "/jobs", icon: ClipboardList, labels: { ADMIN: "Jobs", CITY_MANAGER: "Jobs", STAFF: "My jobs", SUBCONTRACTOR: "My jobs" }, description: "Every cleaning job: booked, happening now, finished or paid." },
   { id: "customers", path: "/customers", icon: BookUser, labels: { ADMIN: "Customers", CITY_MANAGER: "Customers" }, description: "Everyone who has booked with you, and what they’ve spent." },
   { id: "invoices", path: "/invoices", icon: ReceiptText, labels: { ADMIN: "Invoices", CITY_MANAGER: "Invoices", SUBCONTRACTOR: "My invoices" }, description: "Bills you’ve sent, who has paid and who is late." },
@@ -43,7 +43,7 @@ export const NAV: readonly NavItem[] = [
 ];
 
 /** With a real API only these screens have endpoints so far; the demo mock has all of them. */
-export const isConnected = (id: RouteId) => __USE_MOCKS__ || id === "leads" || id === "customers";
+export const isConnected = (id: RouteId) => __USE_MOCKS__ || id === "leads" || id === "customers" || id === "calendar" || id === "jobs" || id === "today";
 /** The real API also lets a cleaner read their own inquiries and their customers. */
 const REAL_ONLY: Partial<Record<RouteId, Partial<Record<Role, string>>>> = { leads: { STAFF: "My inquiries" }, customers: { STAFF: "Customers" } };
 const labelsOf = (item: NavItem) => (__USE_MOCKS__ ? item.labels : { ...item.labels, ...REAL_ONLY[item.id] });

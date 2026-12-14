@@ -13,6 +13,8 @@ const screen = (load: () => Promise<{ default: ComponentType }>) => async () => 
 export const router = createBrowserRouter([
   // The public booking form: no sign-in, no app shell.
   { path: "book", lazy: screen(() => import("@/routes/book")), errorElement: <AppError /> },
+  // The customer's quote page: a secret link, no sign-in, no app shell.
+  { path: "quote/:token", lazy: screen(() => import("@/routes/quote")), errorElement: <AppError /> },
   {
     element: <SignedInApp />,
     errorElement: <AppError />,
@@ -23,6 +25,7 @@ export const router = createBrowserRouter([
           { index: true, element: <HomeRedirect /> },
           { path: "dashboard", lazy: screen(() => import("@/routes/dashboard")), handle: handle("dashboard") },
           { path: "today", lazy: screen(() => import("@/routes/today")), handle: handle("today") },
+          { path: "today/:jobId", lazy: screen(() => import("@/routes/crew-job")), handle: handle("today") },
           { path: "leads", lazy: screen(() => import("@/routes/leads")), handle: handle("leads") },
           { path: "calendar", lazy: screen(() => import("@/routes/calendar")), handle: handle("calendar") },
           { path: "jobs", lazy: screen(() => import("@/routes/jobs")), handle: handle("jobs") },

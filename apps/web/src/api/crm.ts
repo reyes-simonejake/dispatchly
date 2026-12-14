@@ -16,6 +16,7 @@ import type {
   MergeCustomersResult,
   Paged,
   PublicLeadReceipt,
+  ReferenceData,
   ReassignLeadInput,
   TimelineItem,
 } from "@dispatchly/shared";
@@ -72,16 +73,8 @@ export const crm = {
   },
 };
 
-/**
- * The real API has no endpoint for city, service or people names yet, so they are read off the
- * newest inquiries. Remove when GET /reference exists (requested from backend).
- */
-export async function referenceFromLeads({ signal }: Opts = {}): Promise<Reference> {
-  const { items } = await request<Paged<InboxLead>>(contract("/leads?pageSize=100"), { signal });
-  const unique = (rows: Array<[string, string]>) => [...new Map(rows)].map(([rowId, name]) => ({ id: rowId, name }));
-  return {
-    cities: unique(items.map((l) => [l.cityId, l.cityName])),
-    services: unique(items.map((l) => [l.serviceId, l.serviceName])),
-    people: unique(items.flatMap((l) => (l.assigneeId && l.assigneeName ? [[l.assigneeId, l.assigneeName] as [string, string]] : []))),
-  };
+/** Names behind the ids (cities, services, people) from `GET /reference`, in the caller's scope. */
+export async function referenceFromApi({ signal }: Opts = {}): Promise<Reference> {
+  const ref = await request<ReferenceData>(contract("/reference"), { signal });
+  return { cities: ref.cities, services: ref.services, people: ref.people.map(({ id: personId, name, role, cityIds }) => ({ id: personId, name, role, cityIds })) };
 }
