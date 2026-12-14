@@ -98,3 +98,26 @@ export type MessageChannel = z.infer<typeof MessageChannel>;
 /** Owner: backend. DB enum "MessageStatus". */
 export const MessageStatus = z.enum(["SENT", "DELIVERED", "FAILED", "SKIPPED"]);
 export type MessageStatus = z.infer<typeof MessageStatus>;
+
+/** Owner: backend. DB enum "TimeOffKind". */
+export const TimeOffKind = z.enum(["VACATION", "SICK", "PERSONAL", "OTHER"]);
+export type TimeOffKind = z.infer<typeof TimeOffKind>;
+
+/** Owner: backend. DB enum "TimeOffStatus". */
+export const TimeOffStatus = z.enum(["PENDING", "APPROVED", "REJECTED", "CANCELLED"]);
+export type TimeOffStatus = z.infer<typeof TimeOffStatus>;
+
+/** Owner: backend. DB enum "PhotoKind" (before or after the clean). */
+export const PhotoKind = z.enum(["BEFORE", "AFTER"]);
+export type PhotoKind = z.infer<typeof PhotoKind>;
+
+/** Owner: backend. DB enum "PhotoStatus": PENDING = upload URL issued, READY = the stored file was checked. */
+export const PhotoStatus = z.enum(["PENDING", "READY"]);
+export type PhotoStatus = z.infer<typeof PhotoStatus>;
+
+/**
+ * Owner: backend. What a schedule check can report (text in the database, not an enum).
+ * DOUBLE_BOOKED = another job (plus the city's travel buffer) overlaps; TIME_OFF = approved time off; OUTSIDE_HOURS = outside working hours.
+ */
+export const ScheduleCheckKind = z.enum(["DOUBLE_BOOKED", "TIME_OFF", "OUTSIDE_HOURS"]);
+export type ScheduleCheckKind = z.infer<typeof ScheduleCheckKind>;
