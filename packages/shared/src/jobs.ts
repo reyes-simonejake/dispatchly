@@ -208,6 +208,13 @@ export type JobTransitionInput = z.infer<typeof JobTransitionInput>;
  * Owner: backend. A job as its crew sees it. `.strict()`: a money field, a customer name, other crew members or an internal id
  * would make serialising FAIL instead of leaking (SPEC 6 rule 6). Site contact = the address contact, not the customer record.
  */
+/**
+ * Owner: backend. SEC-32: whether the crew may see the site of a job now. `opensAt` = 24 hours before the start; `closesAt` = 48 hours after the job
+ * is finished or cancelled, null while the job is open. The numbers come from the database rule; the client must not hardcode them.
+ */
+export const CrewJobSite = z.strictObject({ visible: z.boolean(), opensAt: IsoDateTime, closesAt: IsoDateTime.nullable() });
+export type CrewJobSite = z.infer<typeof CrewJobSite>;
+
 export const CrewJobView = z.strictObject({
   id: Uuid,
   reference: z.string(),
@@ -215,7 +222,9 @@ export const CrewJobView = z.strictObject({
   serviceName: z.string(),
   scheduledStart: IsoDateTime,
   scheduledEnd: IsoDateTime,
-  address: JobAddress.omit({ id: true }),
+  /** SEC-32: null (never a partial or blank address) while the site is hidden: before `site.opensAt` and after `site.closesAt`. Hidden is still a 200. */
+  address: JobAddress.omit({ id: true }).nullable(),
+  site: CrewJobSite,
   startedAt: IsoDateTime.nullable(),
   completedAt: IsoDateTime.nullable(),
   onSiteMinutes: z.number().int().min(0).nullable(),
@@ -246,7 +255,10 @@ export type TickChecklistInput = z.infer<typeof TickChecklistInput>;
 export const JobNotesInput = z.strictObject({ notes: z.string().trim().max(2000) });
 export type JobNotesInput = z.infer<typeof JobNotesInput>;
 
-/** Owner: backend. `GET /crew/jobs`: the signed-in person's own jobs starting in a window (default: today). */
+/**
+ * Owner: backend. `GET /crew/jobs`: the signed-in person's own jobs starting in a window (default: today). A `from` more than 7 days in the past is
+ * 422 `invalid_range` (SEC-32: the crew list is a recent window, not a history).
+ */
 export const CrewJobsQuery = z.object({ from: IsoDateTime.optional(), to: IsoDateTime.optional() });
 export type CrewJobsQuery = z.infer<typeof CrewJobsQuery>;
 
