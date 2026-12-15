@@ -105,11 +105,22 @@ export function detailOf(job: Job, viewerId: string): JobDetail {
   };
 }
 
+/** SEC-32, same rule as the database: open from 24 hours before the start until 48 hours after the job ends. Hidden jobs have no address at all. */
+function siteOf(job: Job, completedAt: string | null) {
+  const opensAt = iso(Date.parse(job.startsAt) - 24 * 3_600_000);
+  const ended = job.status === "CANCELLED" ? (getP3().events[job.id] ?? []).at(-1)?.at ?? job.endsAt : completedAt;
+  const closesAt = ended ? iso(Date.parse(ended) + 48 * 3_600_000) : null;
+  const now = Date.now();
+  return { visible: now >= Date.parse(opensAt) && (closesAt === null || now < Date.parse(closesAt)), opensAt, closesAt };
+}
+
 /** Crew screens are built field by field: a price, customer name or another crew member has nowhere to come from. */
 export function crewViewOf(job: Job): CrewJobView {
   const { checklistDone, checklistTotal } = summaryOf(job);
   const list = getP3().checklists[job.id] ?? [];
   const events = getP3().events[job.id] ?? [];
+  const completedAt = events.find((e) => e.to === "DONE")?.at ?? null;
+  const site = siteOf(job, completedAt);
   return {
     id: job.id,
     reference: job.reference,
@@ -117,9 +128,10 @@ export function crewViewOf(job: Job): CrewJobView {
     serviceName: serviceName(job.serviceId),
     scheduledStart: job.startsAt,
     scheduledEnd: job.endsAt,
-    address: addressOf(job),
+    address: site.visible ? addressOf(job) : null,
+    site,
     startedAt: events.find((e) => e.to === "IN_PROGRESS")?.at ?? null,
-    completedAt: events.find((e) => e.to === "DONE")?.at ?? null,
+    completedAt,
     onSiteMinutes: null,
     notes: getP3().notes[job.id] ?? null,
     cancelReason: null,
