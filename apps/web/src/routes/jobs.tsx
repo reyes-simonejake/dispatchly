@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { ClipboardList, Download, MapPin, Plus, SearchX, X } from "lucide-react";
-import { useMemo } from "react";
+import { createContext, use, useMemo } from "react";
 import { toast } from "sonner";
 import { queries } from "@/api/queries";
 import type { Job } from "@/api/types";
@@ -303,9 +303,15 @@ function JobsTable({ jobs }: { jobs: Job[] }) {
   );
 }
 
+/**
+ * The booking sheet lives ONCE above the screen. The header is drawn in several places (loading, table, board, empty), and a sheet mounted inside
+ * it was rebuilt, and its form wiped, when the list finished loading.
+ */
+const BookingControl = createContext<(open: boolean) => void>(() => {});
+
 function JobsHeader({ onExport, viewToggle }: { onExport?: () => void; viewToggle?: React.ReactNode }) {
   const { persona } = useSession();
-  const [adding, setAdding] = useNewParam();
+  const setAdding = use(BookingControl);
   const canBook = persona.role === "ADMIN" || persona.role === "CITY_MANAGER";
   return (
     <>
@@ -332,14 +338,20 @@ function JobsHeader({ onExport, viewToggle }: { onExport?: () => void; viewToggl
           </>
         }
       />
-      {canBook ? <BookingSheet open={adding} onOpenChange={setAdding} /> : null}
     </>
   );
 }
 
 function JobsScreen() {
   const { persona } = useSession();
-  return persona.role === "STAFF" || persona.role === "SUBCONTRACTOR" ? <CrewJobsScreen /> : <ManagerJobsScreen />;
+  const [adding, setAdding] = useNewParam();
+  if (persona.role === "STAFF" || persona.role === "SUBCONTRACTOR") return <CrewJobsScreen />;
+  return (
+    <BookingControl value={setAdding}>
+      <ManagerJobsScreen />
+      <BookingSheet open={adding} onOpenChange={setAdding} />
+    </BookingControl>
+  );
 }
 
 function ManagerJobsScreen() {
