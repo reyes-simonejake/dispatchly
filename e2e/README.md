@@ -22,6 +22,8 @@ fixtures/test.ts       `test` with `persona`, `scenario` and `theme` options: te
 tests/smoke.spec.ts    each persona lands on the right home screen with the right nav
 tests/access.spec.ts   permission-denied deep links, no pricing for partner teams, city scoping
 tests/flows.spec.ts    mock scenarios, command palette, Today checklist gate, jobs board, 375px, skip link
+tests/phase3.spec.ts   Phase 3 on the mock: public quote, board DONE gate, clash and override, crew phone view, photo limits, no pricing for crew
+                       (skips itself on a checkout without the Phase 3 web UI)
 tests/a11y.spec.ts     axe on Dashboard, Inquiries, Invoices and Today, light and dark
 ```
 
@@ -46,4 +48,5 @@ pnpm --filter @dispatchly/e2e e2e:real
 - Visitors, phone numbers and campaigns are random per run, and each browser context gets its own `X-Forwarded-For` (the API runs with
   `TRUST_PROXY=1`), so reruns on the same database do not hit the sign-in or public-form limits. Seed users share the documented demo password.
 - The specs run in order on one worker (the story is one flow). Expected-defect specs use `test.fail` and say which handoff they belong to. None open in the real project either (D1 and D2 were fixed in PR #56).
+- `phase3.spec.ts` is the Phase 3 story over HTTP on the real API (quote, accept, book, reschedule, double booking 409 and audited override, DONE gate, photos, who must not see pricing); one screen test skips until PR #62 is merged. It uses far-future working days, so reruns on one database do not clash.
 - `redis.spec.ts` starts its own Redis and two API replicas behind a small round-robin balancer (no Docker) to check the shared limit, the 503 while Redis is down and the recovery. It skips unless `REDIS_SERVER_BIN` points at a `redis-server` binary. It stops only what it started.
