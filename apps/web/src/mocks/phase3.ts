@@ -542,9 +542,13 @@ export const phase3Handlers = [
   ),
   http.post(
     "/api/v1/jobs/:id/reopen",
-    guarded(MANAGERS, (ctx, _r, params) => {
+    guarded(MANAGERS, async (ctx, _r, params) => {
       const job = managerJob(ctx, params.id);
       if (!job) return missing("job");
+      const input = await body<{ reason?: unknown }>(_r);
+      const reason = typeof input?.reason === "string" ? input.reason : "";
+      if (reason.includes("\u0000")) return issue(400, "validation_failed", "Text cannot contain a NUL character.");
+      if (reason.trim().length < 3 || reason.trim().length > 500) return issue(422, "validation_failed", "Say why in 3 to 500 characters.");
       if (job.status !== "DONE") return issue(409, "job_invalid_transition", "Only a finished job can be reopened.");
       move(job, "IN_PROGRESS", ctx.persona);
       return HttpResponse.json(detailOf(job, ctx.persona.id));

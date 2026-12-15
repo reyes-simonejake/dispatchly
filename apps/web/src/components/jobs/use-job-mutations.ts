@@ -10,7 +10,7 @@ import { formatTime } from "@/lib/format";
 import { invalidate, patchLists, replaceById, undoToast } from "@/lib/optimistic";
 import { useSession } from "@/lib/session";
 
-type StatusVars = { job: Pick<Job, "id" | "customerName" | "status">; to: "IN_PROGRESS" | "DONE"; reopen?: boolean };
+type StatusVars = { job: Pick<Job, "id" | "customerName" | "status">; to: "IN_PROGRESS" | "DONE"; reopen?: { reason: string } };
 type ScheduleVars = { job: Job; startsAt: string; endsAt: string; assigneeId: string; message: string; warning?: string; undo?: boolean };
 
 const quiet = (e: unknown) => !(e instanceof ConflictDeclined);
@@ -27,7 +27,7 @@ export function useJobMutations() {
   const settle = () => invalidate(queryClient, persona.id, "jobs", "dashboard", "invoices", "notifications");
 
   const status = useMutation({
-    mutationFn: ({ job, to, reopen }: StatusVars) => (reopen ? p3.jobs.reopen(job.id) : p3.jobs.transition(job.id, { to })),
+    mutationFn: ({ job, to, reopen }: StatusVars) => (reopen ? p3.jobs.reopen(job.id, reopen) : p3.jobs.transition(job.id, { to })),
     onMutate: async ({ job, to }) => ({ rollback: await patchLists<Job>(queryClient, key, replaceById<Job>(job.id, { status: to as JobStatus })) }),
     onError: (e, _v, ctx) => {
       ctx?.rollback();
