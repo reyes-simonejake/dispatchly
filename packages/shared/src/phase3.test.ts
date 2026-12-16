@@ -122,9 +122,15 @@ describe("crew view never carries money or other crews", () => {
   const job = {
     id: id(1), reference: "JOB-000001", status: "SCHEDULED", serviceName: "Deep clean", scheduledStart: T0, scheduledEnd: T1,
     address: { line1: "1 Mabini St", line2: null, postcode: "6000", contactName: "Rosa", accessNotes: null, latitude: null, longitude: null },
+    site: { visible: true, opensAt: T0, closesAt: null },
     startedAt: null, completedAt: null, onSiteMinutes: null, notes: null, cancelReason: null, checklistDone: 0, checklistTotal: 3, requiredRemaining: 3,
   };
   it("parses a clean job", () => expect(CrewJobView.safeParse(job).success).toBe(true));
+  it("a hidden site is address null with site.visible false (SEC-32)", () => {
+    expect(CrewJobView.safeParse({ ...job, address: null, site: { visible: false, opensAt: T0, closesAt: T1 } }).success).toBe(true);
+    expect(CrewJobView.safeParse({ ...job, address: undefined }).success).toBe(false); // the key is always present
+    expect(CrewJobView.safeParse({ ...job, site: { visible: true, opensAt: T0, closesAt: null, extra: 1 } }).success).toBe(false);
+  });
   it.each(["priceMinor", "payoutMinor", "customerName", "assignees", "totalMinor", "quoteId"])("refuses %s", (field) => {
     expect(CrewJobView.safeParse({ ...job, [field]: 1 }).success).toBe(false);
     expect(CrewJobDetail.safeParse({ ...job, [field]: 1, checklist: [], photos: [], events: [] }).success).toBe(false);
