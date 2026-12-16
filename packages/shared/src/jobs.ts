@@ -182,6 +182,17 @@ export type JobListQuery = z.infer<typeof JobListQuery>;
 export const AssignCrewInput = z.strictObject({ userId: Uuid, isLead: z.boolean().default(false), override: ScheduleOverrideInput.optional() });
 export type AssignCrewInput = z.infer<typeof AssignCrewInput>;
 
+/**
+ * Owner: backend. `POST /jobs/:id/reassign`: one call that moves a job from one person to another at the SAME time (the calendar drag
+ * between lanes). Only `toUserId` is checked (busy, leave, off shift, eligible); `fromUserId` leaves, and `toUserId` takes over the lead
+ * flag. `override` is sent on the second try after a 409 `schedule_conflict`, as on assign.
+ */
+export const ReassignJobInput = z.strictObject({ fromUserId: Uuid, toUserId: Uuid, override: ScheduleOverrideInput.optional() }).refine((v) => v.fromUserId !== v.toUserId, {
+  message: "Choose a different person.",
+  path: ["toUserId"],
+});
+export type ReassignJobInput = z.infer<typeof ReassignJobInput>;
+
 /** Owner: backend. `POST /jobs/:id/reschedule`. */
 export const RescheduleJobInput = z
   .strictObject({ startsAt: IsoDateTime, endsAt: IsoDateTime, override: ScheduleOverrideInput.optional() })

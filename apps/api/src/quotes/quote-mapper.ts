@@ -14,7 +14,7 @@ export function readLines(json: unknown): QuoteLine[] {
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
 
 /** Pure. A quote for staff. The customer link token is only included once the quote has left DRAFT. */
-export function toQuote(row: QuoteRow, customerName: string): Quote {
+export function toQuote(row: QuoteRow, customerName: string, service: { id: string; name: string } | null = null): Quote {
   const deposit = bpsOfMinor(row.totalMinor, QUOTE_DEPOSIT_BPS);
   return {
     id: row.id,
@@ -23,6 +23,7 @@ export function toQuote(row: QuoteRow, customerName: string): Quote {
     customerId: row.customerId,
     customerName,
     leadId: row.leadId,
+    service,
     currency: "PHP",
     lines: readLines(row.lines),
     subtotalMinor: row.subtotalMinor,

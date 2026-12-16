@@ -4,6 +4,7 @@ import {
   AddCustomerNoteInput,
   CreateCustomerInput,
   Customer,
+  CustomerAddress,
   CustomerDetail,
   CustomerListQuery,
   CustomerNote,
@@ -16,6 +17,7 @@ import {
   Uuid,
 } from "@dispatchly/shared";
 import type { Response } from "express";
+import { z } from "zod";
 import { CityScoped, CurrentPrincipal, Roles } from "../auth/decorators.js";
 import type { Principal } from "../auth/principal.js";
 import { Audited, AuditExempt } from "../common/audited.js";
@@ -74,6 +76,14 @@ export class CustomersController {
   @ApiResponse({ status: 404, ...problemResponse("No such customer in your scope.") })
   get(@Param("id", { schema: Uuid }) id: string, @CurrentPrincipal() principal: Principal) {
     return this.customers.get(id, principal);
+  }
+
+  /** The customer's saved addresses, newest first. Use an `id` as the booking `addressId`. STAFF reach only customers they work with (RLS). */
+  @Get(":id/addresses")
+  @ApiOkResponse({ description: "Saved addresses of the customer.", schema: zodToOpenApi(z.array(CustomerAddress)) })
+  @ApiResponse({ status: 404, ...problemResponse("No such customer in your scope.") })
+  addresses(@Param("id", { schema: Uuid }) id: string, @CurrentPrincipal() principal: Principal) {
+    return this.customers.addresses(id, principal);
   }
 
   @Get(":id/timeline")
