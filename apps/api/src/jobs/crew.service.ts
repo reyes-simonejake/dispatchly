@@ -4,10 +4,23 @@ import type { Principal } from "../auth/principal.js";
 import { AuditService } from "../db/audit.service.js";
 import { DbContextService, type Tx } from "../db/db-context.service.js";
 import { localParts, zonedToUtc } from "../routing/working-hours.js";
-import { CREW_JOB_SELECT, toCrewJob, toCrewJobDetail } from "./job-mapper.js";
+import { CREW_ADDRESS_SELECT, CREW_JOB_SELECT, toCrewJob, toCrewJobDetail, type CrewAddressById, type CrewJobRow } from "./job-mapper.js";
 import { jobNotFound, moveJob, problem } from "./jobs.service.js";
 
 const DEFAULT_TZ = "Asia/Manila";
+
+/** SEC-32: the crew list is a recent window, not a history. A `from` older than this is 422 `invalid_range`; also the default `from`. */
+export const CREW_LOOKBACK_DAYS = 7;
+/** A phone that computed "7 days ago" a moment earlier must not be refused. */
+const LOOKBACK_GRACE_MS = 3_600_000;
+
+/** One query for the sites of many jobs. Rows the database hides (outside the SEC-32 window) are simply absent from the map. */
+async function loadAddresses(t: Tx, rows: readonly Pick<CrewJobRow, "addressId">[]): Promise<CrewAddressById> {
+  const ids = [...new Set(rows.map((r) => r.addressId))];
+  if (ids.length === 0) return new Map();
+  const found = await t.address.findMany({ where: { id: { in: ids } }, select: CREW_ADDRESS_SELECT });
+  return new Map(found.map((a) => [a.id, a]));
+}
 
 /** Pure. The UTC window [start, end) of the local calendar day containing `now` in `timeZone`. */
 export function dayWindow(now: Date, timeZone: string): { from: Date; to: Date } {
@@ -34,22 +47,26 @@ export class CrewService {
     const tx = this.db.tx;
     const city = principal.cityIds[0] ? await tx.city.findFirst({ where: { id: principal.cityIds[0] }, select: { timezone: true } }) : null;
     const { from, to } = dayWindow(now, city?.timezone ?? DEFAULT_TZ);
-    return this.window(tx, from, to);
+    return this.window(tx, from, to, now);
   }
 
   async range(query: CrewJobsQuery, principal: Principal, now: Date = new Date()): Promise<CrewJobView[]> {
     if (!query.from && !query.to) return this.today(principal, now);
-    const from = query.from ? new Date(query.from) : new Date(now.getTime() - 24 * 3_600_000);
+    const from = query.from ? new Date(query.from) : new Date(now.getTime() - CREW_LOOKBACK_DAYS * 86_400_000);
+    if (from.getTime() < now.getTime() - CREW_LOOKBACK_DAYS * 86_400_000 - LOOKBACK_GRACE_MS) {
+      throw problem(422, "Unprocessable Content", "invalid_range", `Crew lists start at most ${CREW_LOOKBACK_DAYS} days back.`);
+    }
     const to = query.to ? new Date(query.to) : new Date(from.getTime() + 14 * 86_400_000);
     if (to.getTime() <= from.getTime() || to.getTime() - from.getTime() > 31 * 86_400_000) {
       throw problem(422, "Unprocessable Content", "invalid_range", "Ask for at most 31 days, with the end after the start.");
     }
-    return this.window(this.db.tx, from, to);
+    return this.window(this.db.tx, from, to, now);
   }
 
-  private async window(t: Tx, from: Date, to: Date): Promise<CrewJobView[]> {
+  private async window(t: Tx, from: Date, to: Date, now: Date = new Date()): Promise<CrewJobView[]> {
     const rows = await t.job.findMany({ where: { deletedAt: null, scheduledStart: { gte: from, lt: to } }, select: CREW_JOB_SELECT, orderBy: [{ scheduledStart: "asc" }, { id: "asc" }], take: 100 });
-    return rows.map(toCrewJob);
+    const addresses = await loadAddresses(t, rows);
+    return rows.map((r) => toCrewJob(r, addresses, now));
   }
 
   async get(jobId: string, principal: Principal): Promise<CrewJobDetail> {
@@ -59,7 +76,7 @@ export class CrewService {
   private async load(t: Tx, jobId: string, principal: Principal): Promise<CrewJobDetail> {
     const row = await t.job.findFirst({ where: { id: jobId, deletedAt: null }, select: CREW_JOB_SELECT });
     if (!row) throw jobNotFound();
-    return toCrewJobDetail(row, principal.userId);
+    return toCrewJobDetail(row, await loadAddresses(t, [row]), principal.userId);
   }
 
   async start(jobId: string, principal: Principal): Promise<CrewJobDetail> {

@@ -2,8 +2,8 @@
  * Regression tests for the Phase 3 security review (SEC-29 to SEC-37), plus the "who may see what" negatives it asked to keep.
  * Source: handoffs/2026-12-15-security-to-qa.md and roles/security/reports/2026-12-15-phase3-review.md.
  *
- * Fixed and merged (PRs #64, #65): SEC-29, 30, 33, 35, 36 are plain tests. SEC-32 is still open and is written as `it.fails`:
- * it passes while the bug exists and turns red the day the fix lands; then change `it.fails` to `it`.
+ * Fixed and merged (PRs #64, #65): SEC-29, 30, 33, 35, 36 are plain tests. SEC-32 (API side) is fixed too: plain tests. The
+ * tests assert address null plus site.visible false (200) outside the window and the 7-day bound on the list.
  * Run this file on a fresh database (PGlite keeps prepared statements across files: a second file fails with 42P05).
  */
 import { mkdtemp, rm } from "node:fs/promises";
@@ -114,7 +114,7 @@ describe("SEC-30: bad public input is a uniform 404 or 400, never a 500", () => 
 });
 
 describe("SEC-32: crew lose the customer's address details after the job", () => {
-  it.fails("SEC-32: a job finished more than 48 hours ago has no accessNotes or contact name", async () => {
+  it("SEC-32: a job finished more than 48 hours ago has no address at all (null, still 200)", async () => {
     const { jobId } = await bookedJob();
     await post("staff1", `/crew/jobs/${jobId}/start`).expect(200);
     const detail = await get("staff1", `/crew/jobs/${jobId}`).expect(200);
@@ -125,11 +125,31 @@ describe("SEC-32: crew lose the customer's address details after the job", () =>
       owner.$executeRaw`UPDATE "jobs" SET "scheduledStart" = "scheduledStart" - interval '60 days', "scheduledEnd" = "scheduledEnd" - interval '60 days', "startedAt" = "startedAt" - interval '60 days', "completedAt" = "completedAt" - interval '60 days' WHERE id = ${jobId}::uuid`,
     ]);
     const old = await get("staff1", `/crew/jobs/${jobId}`).expect(200);
-    expect(old.body.address.accessNotes ?? null).toBeNull();
-    expect(old.body.address.contactName ?? null).toBeNull();
+    expect(old.body.address).toBeNull();
+    expect(old.body.site.visible).toBe(false);
+    expect(old.body.site.closesAt).not.toBeNull();
     expect(JSON.stringify(old.body)).not.toContain("4821");
   });
-  it.fails("SEC-32: a crew list starting more than 7 days back is 422", async () => {
+  it("SEC-32: more than 24 hours before the start the address is null (200) in the detail and in the list; inside the window it shows", async () => {
+    const { jobId, startsAt } = await bookedJob();
+    const far = await get("staff1", `/crew/jobs/${jobId}`).expect(200);
+    expect(far.body.address).toBeNull();
+    expect(far.body.site).toEqual({ visible: false, opensAt: new Date(new Date(startsAt).getTime() - 24 * 3_600_000).toISOString(), closesAt: null });
+    expect(far.body.checklist.length).toBeGreaterThan(0); // the rest of the job is still readable
+    const from = new Date(Date.parse(startsAt) - 3_600_000).toISOString();
+    const list = await get("staff1", `/crew/jobs?from=${encodeURIComponent(from)}&to=${encodeURIComponent(new Date(Date.parse(startsAt) + 3_600_000).toISOString())}`).expect(200);
+    expect(list.body.find((j: { id: string }) => j.id === jobId)).toMatchObject({ address: null, site: { visible: false } });
+    await owner.$transaction([
+      owner.$executeRaw`SET LOCAL session_replication_role = replica`,
+      owner.$executeRaw`UPDATE "jobs" SET "scheduledStart" = now() + interval '2 hours', "scheduledEnd" = now() + interval '4 hours' WHERE id = ${jobId}::uuid`,
+    ]);
+    const near = await get("staff1", `/crew/jobs/${jobId}`).expect(200);
+    expect(near.body.site.visible).toBe(true);
+    expect(near.body.address).toMatchObject({ line1: expect.any(String) });
+    const sub = await get("sub", `/crew/jobs/${jobId}`);
+    expect(sub.status).toBe(404); // not assigned: still a 404, hidden address is not the same as a hidden job
+  });
+  it("SEC-32: a crew list starting more than 7 days back is 422", async () => {
     const from = new Date(Date.now() - 20 * 86_400_000).toISOString();
     const to = new Date(Date.now() - 19 * 86_400_000).toISOString();
     await get("staff1", `/crew/jobs?from=${from}&to=${to}`).expect(422);
