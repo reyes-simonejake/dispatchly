@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import { loadConfig, parseTrustProxy, weakSecretReason } from "../../src/config/env.js";
 
 const SECRET = "local-dev-secret-0123456789abcdefXYZ";
+/** SEC-37: what every production config now needs for photos. */
+const PROD_STORAGE = { STORAGE_SIGNING_SECRET: "storage-sign-0123456789abcdefLMNOP", STORAGE_ALLOW_LOCAL_IN_PRODUCTION: "true" };
 const base = {
   NODE_ENV: "development",
   DATABASE_URL: "postgresql://app:pw@localhost:5432/dispatchly",
@@ -85,8 +87,8 @@ describe("loadConfig fails closed (SEC-06)", () => {
     const strong = { ...base, JWT_ACCESS_SECRET: randomBytes(24).toString("hex"), JWT_REFRESH_SECRET: randomBytes(24).toString("hex"), REDIS_URL: "rediss://cache.example.test:6379" };
     expect(loadConfig({ ...strong, NODE_ENV: "development" }).OPENAPI_ENABLED).toBe(true);
     expect(loadConfig({ ...strong, NODE_ENV: "test" }).OPENAPI_ENABLED).toBe(false);
-    expect(loadConfig({ ...strong, NODE_ENV: "production", TRUST_PROXY: "1" }).OPENAPI_ENABLED).toBe(false);
-    expect(loadConfig({ ...strong, NODE_ENV: "production", TRUST_PROXY: "1", OPENAPI_ENABLED: "true" }).OPENAPI_ENABLED).toBe(true);
+    expect(loadConfig({ ...strong, ...PROD_STORAGE, NODE_ENV: "production", TRUST_PROXY: "1" }).OPENAPI_ENABLED).toBe(false);
+    expect(loadConfig({ ...strong, ...PROD_STORAGE, NODE_ENV: "production", TRUST_PROXY: "1", OPENAPI_ENABLED: "true" }).OPENAPI_ENABLED).toBe(true);
     expect(loadConfig({ ...strong, NODE_ENV: "development", OPENAPI_ENABLED: "false" }).OPENAPI_ENABLED).toBe(false);
     expect(() => loadConfig({ ...strong, OPENAPI_ENABLED: "yes" })).toThrow(/OPENAPI_ENABLED/);
   });
@@ -152,7 +154,7 @@ describe("JWT_REFRESH_SECRET, REDIS_URL and queue settings (Phase 2)", () => {
 
   it("requires TLS to Redis in production only", () => {
     expect(() => loadConfig({ ...base, NODE_ENV: "production", REDIS_URL: "redis://cache.example.test:6379" })).toThrow(/REDIS_URL: must use TLS/);
-    expect(loadConfig({ ...base, NODE_ENV: "production", TRUST_PROXY: "1", REDIS_URL: "rediss://cache.example.test:6379" }).NODE_ENV).toBe("production");
+    expect(loadConfig({ ...base, ...PROD_STORAGE, NODE_ENV: "production", TRUST_PROXY: "1", REDIS_URL: "rediss://cache.example.test:6379" }).NODE_ENV).toBe("production");
     expect(loadConfig({ ...base, NODE_ENV: "development" }).REDIS_URL).toBe("redis://localhost:6379");
   });
 
@@ -187,6 +189,7 @@ describe("SEC-26: TRUST_PROXY in production", () => {
     JWT_ACCESS_SECRET: randomBytes(32).toString("base64url"),
     JWT_REFRESH_SECRET: randomBytes(32).toString("base64url"),
     REDIS_URL: "rediss://cache.example.test:6379",
+    ...PROD_STORAGE,
   });
   it("must be stated", () => {
     expect(() => loadConfig(prod())).toThrow(/TRUST_PROXY: must be set in production/);
@@ -195,5 +198,29 @@ describe("SEC-26: TRUST_PROXY in production", () => {
   });
   it("defaults to 0 elsewhere", () => {
     expect(loadConfig({ ...prod(), NODE_ENV: "development" }).TRUST_PROXY).toBe(0);
+  });
+});
+
+describe("SEC-37: photo storage in production", () => {
+  const prod = (extra: Record<string, string> = {}) => ({
+    NODE_ENV: "production",
+    DATABASE_URL: "postgresql://unit@localhost:5432/none",
+    JWT_ACCESS_SECRET: randomBytes(32).toString("base64url"),
+    JWT_REFRESH_SECRET: randomBytes(32).toString("base64url"),
+    REDIS_URL: "rediss://cache.example.test:6379",
+    TRUST_PROXY: "1",
+    ...extra,
+  });
+  it("needs a signing secret", () => {
+    expect(() => loadConfig(prod({ STORAGE_ALLOW_LOCAL_IN_PRODUCTION: "true" }))).toThrow(/STORAGE_SIGNING_SECRET: must be set in production/);
+  });
+  it("refuses the local store unless explicitly allowed", () => {
+    const secret = { STORAGE_SIGNING_SECRET: randomBytes(32).toString("base64url") };
+    expect(() => loadConfig(prod(secret))).toThrow(/STORAGE_DRIVER: local photo storage is not for production/);
+    expect(() => loadConfig(prod({ ...secret, STORAGE_ALLOW_LOCAL_IN_PRODUCTION: "false" }))).toThrow(/STORAGE_DRIVER/);
+    expect(loadConfig(prod({ ...secret, STORAGE_ALLOW_LOCAL_IN_PRODUCTION: "true" })).STORAGE_ALLOW_LOCAL_IN_PRODUCTION).toBe(true);
+  });
+  it("changes nothing outside production", () => {
+    expect(loadConfig({ ...prod(), NODE_ENV: "development" }).STORAGE_SIGNING_SECRET).toBeUndefined();
   });
 });

@@ -104,3 +104,21 @@ export const TimelineItem = z.object({
   ref: z.object({ type: z.enum(["lead", "quote", "booking", "job", "invoice", "customer"]), id: Uuid }).nullable(),
 });
 export type TimelineItem = z.infer<typeof TimelineItem>;
+
+/**
+ * Owner: backend. `GET /customers/:id/addresses`: the customer's saved addresses (newest first), for quotes and bookings. Use `id` as the
+ * booking `addressId`. Same fields crew see on a job; nothing else about the customer.
+ */
+export const CustomerAddress = z.object({
+  id: Uuid,
+  cityId: Uuid,
+  label: z.string().nullable(),
+  line1: z.string(),
+  line2: z.string().nullable(),
+  postcode: z.string(),
+  contactName: z.string().nullable(),
+  accessNotes: z.string().nullable(),
+  latitude: z.number().nullable(),
+  longitude: z.number().nullable(),
+});
+export type CustomerAddress = z.infer<typeof CustomerAddress>;

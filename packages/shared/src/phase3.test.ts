@@ -122,9 +122,15 @@ describe("crew view never carries money or other crews", () => {
   const job = {
     id: id(1), reference: "JOB-000001", status: "SCHEDULED", serviceName: "Deep clean", scheduledStart: T0, scheduledEnd: T1,
     address: { line1: "1 Mabini St", line2: null, postcode: "6000", contactName: "Rosa", accessNotes: null, latitude: null, longitude: null },
+    site: { visible: true, opensAt: T0, closesAt: null },
     startedAt: null, completedAt: null, onSiteMinutes: null, notes: null, cancelReason: null, checklistDone: 0, checklistTotal: 3, requiredRemaining: 3,
   };
   it("parses a clean job", () => expect(CrewJobView.safeParse(job).success).toBe(true));
+  it("a hidden site is address null with site.visible false (SEC-32)", () => {
+    expect(CrewJobView.safeParse({ ...job, address: null, site: { visible: false, opensAt: T0, closesAt: T1 } }).success).toBe(true);
+    expect(CrewJobView.safeParse({ ...job, address: undefined }).success).toBe(false); // the key is always present
+    expect(CrewJobView.safeParse({ ...job, site: { visible: true, opensAt: T0, closesAt: null, extra: 1 } }).success).toBe(false);
+  });
   it.each(["priceMinor", "payoutMinor", "customerName", "assignees", "totalMinor", "quoteId"])("refuses %s", (field) => {
     expect(CrewJobView.safeParse({ ...job, [field]: 1 }).success).toBe(false);
     expect(CrewJobDetail.safeParse({ ...job, [field]: 1, checklist: [], photos: [], events: [] }).success).toBe(false);
@@ -140,5 +146,17 @@ describe("photo input", () => {
   });
   it("never accepts a client storage key", () => {
     expect(CreatePhotoInput.safeParse({ kind: "AFTER", mimeType: "image/png", sizeBytes: 5, storageKey: "jobs/x" }).success).toBe(false);
+  });
+});
+
+describe("NUL in free text (SEC-30)", () => {
+  it("is refused in the typed name, decline reason, cancel and reopen reasons", async () => {
+    const { DeclineQuoteInput, CancelJobInput, ReopenJobInput } = await import("./index.js");
+    expect(AcceptQuoteInput.safeParse({ name: "Eve\u0000Mallory" }).success).toBe(false);
+    expect(DeclineQuoteInput.safeParse({ reason: "no\u0000" }).success).toBe(false);
+    expect(CancelJobInput.safeParse({ reason: "bad\u0000" }).success).toBe(false);
+    expect(ReopenJobInput.safeParse({ reason: "missed\u0000room" }).success).toBe(false);
+    expect(ReopenJobInput.safeParse({ reason: "Missed a room" }).success).toBe(true);
+    expect(ReopenJobInput.safeParse({}).success).toBe(false);
   });
 });

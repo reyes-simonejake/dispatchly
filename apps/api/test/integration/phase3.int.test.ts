@@ -9,6 +9,7 @@ import type { INestApplication } from "@nestjs/common";
 import { PrismaClient } from "@prisma/client";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { QuotesService } from "../../src/quotes/quotes.service.js";
 import { QUEUE_PORT } from "../../src/queue/queue.port.js";
 import { bootApp } from "./app.js";
 import { FakeQueue } from "./fake-queue.js";
@@ -31,8 +32,11 @@ async function signIn(who: string, name: string) {
 
 const P = { customer: id("c9", 1), address: id("ad", 1), lead: id("1e", 1), price: id("b1", 1), customerB: id("c9", 2) };
 // Mon 2026-12-21 10:00-12:00 Manila (all-day working hours on the fixtures)
-const START = "2026-12-21T02:00:00.000Z";
-const END = "2026-12-21T04:00:00.000Z";
+const D1 = "2026-12-21";
+const D2 = "2026-12-22";
+const D3 = "2026-12-23";
+const START = `${D1}T02:00:00.000Z`;
+const END = `${D1}T04:00:00.000Z`;
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32)]);
 
 async function acceptedQuote(customerId = P.customer, leadId: string | undefined = P.lead): Promise<string> {
@@ -102,6 +106,13 @@ describe("quotes", () => {
     for (const secret of [quoteId, P.customer, F.company, F.cityA, token, "Villanueva", "0917 222"]) expect(text, secret).not.toContain(secret);
     await http().get(`/public/quotes/${"x".repeat(40)}`).expect(404);
     await http().get("/public/quotes/short").expect(404);
+    await http().get(`/public/quotes/${"x".repeat(300)}`).expect(404); // SEC-30: too long is the same 404, not a 400
+    await http().get(`/public/quotes/${token}%00`).expect(404); // SEC-30: a NUL is just an unknown token, not a 500
+    await http().post(`/public/quotes/${"a".repeat(30)}%00/accept`).send({ name: "Teresa Villanueva" }).expect(404);
+  });
+  it("a NUL in the typed name or the reason is a 400, not a 500 (SEC-30)", async () => {
+    expect((await http().post(`/public/quotes/${token}/accept`).send({ name: "Teresa\u0000Villanueva" }).expect(400)).body.code).toBe("validation_failed");
+    await http().post(`/public/quotes/${token}/decline`).send({ reason: "too\u0000much" }).expect(400);
   });
   it("accepting needs a name; then it is final", async () => {
     await http().post(`/public/quotes/${token}/accept`).send({ name: "T" }).expect(400);
@@ -116,6 +127,23 @@ describe("quotes", () => {
     await http().post(`/public/quotes/${sent.body.publicToken}/accept`).send({ name: "Too Late" }).expect(409);
     const page = await http().get(`/public/quotes/${sent.body.publicToken}`).expect(200);
     expect(page.body).toMatchObject({ status: "EXPIRED", canRespond: false });
+  });
+  it("the sweep expires due quotes and audits exactly the ones it changed (SEC-36)", async () => {
+    const ids: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      const q = await post("mgrA", "/quotes", { cityId: F.cityA, customerId: P.customer, lines: [{ priceItemId: P.price, qty: 1 }] }).expect(201);
+      await post("mgrA", `/quotes/${q.body.id}/send`, { validDays: 1 }).expect(200);
+      ids.push(q.body.id);
+    }
+    await owner.$executeRaw`UPDATE "quotes" SET "sentAt" = now() - interval '2 hours', "validUntil" = now() - interval '1 hour' WHERE id = ANY(${ids}::uuid[])`;
+    const sweep = app.get(QuotesService);
+    const n = await sweep.expireDue(F.company);
+    expect(n).toBeGreaterThanOrEqual(2);
+    const states = await owner.quote.findMany({ where: { id: { in: ids } }, select: { status: true } });
+    expect(states.every((q) => q.status === "EXPIRED")).toBe(true);
+    const audited = await owner.auditLog.findMany({ where: { entity: "quote", entityId: { in: ids }, after: { path: ["status"], equals: "EXPIRED" } } });
+    expect(audited).toHaveLength(2);
+    expect(await sweep.expireDue(F.company)).toBe(0); // idempotent
   });
 });
 
@@ -142,7 +170,7 @@ describe("booking and the schedule guard", () => {
   });
   it("double-booking is a 409 schedule_conflict with the reason and the clash", async () => {
     const q2 = await acceptedQuote(P.customer, undefined);
-    const r = await post("mgrA", "/bookings", { quoteId: q2, addressId: P.address, serviceId: F.svcRegular, startsAt: "2026-12-21T03:00:00.000Z", crewUserIds: [F.staffA1] }).expect(409);
+    const r = await post("mgrA", "/bookings", { quoteId: q2, addressId: P.address, serviceId: F.svcRegular, startsAt: `${D1}T03:00:00.000Z`, crewUserIds: [F.staffA1] }).expect(409);
     expect(r.body).toMatchObject({ code: "schedule_conflict", overrideAllowed: true });
     expect(r.body.conflicts[0]).toMatchObject({ userId: F.staffA1, kind: "DOUBLE_BOOKED", refId: jobId });
     expect(await owner.booking.count({ where: { quoteId: q2 } })).toBe(0); // all or nothing
@@ -150,11 +178,11 @@ describe("booking and the schedule guard", () => {
   it("the travel buffer counts: starting right at the end is refused, after the buffer is fine", async () => {
     const q = await acceptedQuote(P.customer, undefined);
     await post("mgrA", "/bookings", { quoteId: q, addressId: P.address, serviceId: F.svcRegular, startsAt: END, crewUserIds: [F.staffA1] }).expect(409);
-    await post("mgrA", "/bookings", { quoteId: q, addressId: P.address, serviceId: F.svcRegular, startsAt: "2026-12-21T06:00:00.000Z", crewUserIds: [F.staffA1] }).expect(201);
+    await post("mgrA", "/bookings", { quoteId: q, addressId: P.address, serviceId: F.svcRegular, startsAt: `${D1}T06:00:00.000Z`, crewUserIds: [F.staffA1] }).expect(201);
   });
   it("override needs a reason (min 5), then books the same request and is audited", async () => {
     const q = await acceptedQuote(P.customer, undefined);
-    const body = { quoteId: q, addressId: P.address, serviceId: F.svcRegular, startsAt: "2026-12-21T03:00:00.000Z", crewUserIds: [F.staffA1] };
+    const body = { quoteId: q, addressId: P.address, serviceId: F.svcRegular, startsAt: `${D1}T03:00:00.000Z`, crewUserIds: [F.staffA1] };
     await post("mgrA", "/bookings", { ...body, override: { reason: "no" } }).expect(400);
     const ok = await post("mgrA", "/bookings", { ...body, override: { reason: "Customer is a VIP, overlap is fine" } }).expect(201);
     expect(ok.body.job.assignees).toHaveLength(1);
@@ -166,19 +194,19 @@ describe("booking and the schedule guard", () => {
     await owner.serviceArea.create({ data: { companyId: F.company, cityId: F.cityA, code: "6000", label: "Fixture zone", active: true } });
     const q = await acceptedQuote(P.customer, undefined);
     const far = { line1: "1 Far Rd", postcode: "9999" };
-    const r = await post("mgrA", "/bookings", { quoteId: q, address: far, serviceId: F.svcRegular, startsAt: "2026-12-22T02:00:00.000Z" }).expect(422);
+    const r = await post("mgrA", "/bookings", { quoteId: q, address: far, serviceId: F.svcRegular, startsAt: `${D2}T02:00:00.000Z` }).expect(422);
     expect(r.body.code).toBe("outside_service_area");
-    const ok = await post("mgrA", "/bookings", { quoteId: q, address: far, serviceId: F.svcRegular, startsAt: "2026-12-22T02:00:00.000Z", allowOutsideArea: true }).expect(201);
+    const ok = await post("mgrA", "/bookings", { quoteId: q, address: far, serviceId: F.svcRegular, startsAt: `${D2}T02:00:00.000Z`, allowOutsideArea: true }).expect(201);
     expect(ok.body.warnings.length).toBe(1);
   });
   it("GET /schedule/check agrees with the guard and is manager-only", async () => {
-    const r = await get("mgrA", `/schedule/check?cityId=${F.cityA}&userIds=${F.staffA1},${F.staffA2}&startsAt=${encodeURIComponent("2026-12-21T03:00:00.000Z")}&endsAt=${encodeURIComponent("2026-12-21T05:00:00.000Z")}`).expect(200);
+    const r = await get("mgrA", `/schedule/check?cityId=${F.cityA}&userIds=${F.staffA1},${F.staffA2}&startsAt=${encodeURIComponent(`${D1}T03:00:00.000Z`)}&endsAt=${encodeURIComponent(`${D1}T05:00:00.000Z`)}`).expect(200);
     expect(r.body.free).toEqual([F.staffA2]);
     expect(new Set(r.body.conflicts.map((c: { userId: string; kind: string }) => `${c.userId}:${c.kind}`))).toEqual(new Set([`${F.staffA1}:DOUBLE_BOOKED`]));
     await get("staff1", `/schedule/check?cityId=${F.cityA}&userIds=${F.staffA1}&startsAt=${START}&endsAt=${END}`).expect(403);
   });
   it("crew suggestions rank the free person first, with an explanation", async () => {
-    const r = await get("mgrA", `/schedule/crew-suggestions?cityId=${F.cityA}&serviceId=${F.svcRegular}&startsAt=${encodeURIComponent("2026-12-21T03:00:00.000Z")}&endsAt=${encodeURIComponent("2026-12-21T05:00:00.000Z")}`).expect(200);
+    const r = await get("mgrA", `/schedule/crew-suggestions?cityId=${F.cityA}&serviceId=${F.svcRegular}&startsAt=${encodeURIComponent(`${D1}T03:00:00.000Z`)}&endsAt=${encodeURIComponent(`${D1}T05:00:00.000Z`)}`).expect(200);
     const list = r.body;
     expect(list[0].isFree).toBe(true);
     expect(typeof list[0].explanation).toBe("string");
@@ -191,9 +219,9 @@ describe("job state machine and crew", () => {
   it("is visible to its crew only: other staff 404, subcontractor sees none, manager B 404", async () => {
     await get("staff2", `/crew/jobs/${jobId}`).expect(404);
     await get("mgrB", `/jobs/${jobId}`).expect(404);
-    const mine = await get("staff1", "/crew/jobs?from=2026-12-21T00:00:00.000Z&to=2026-12-22T00:00:00.000Z").expect(200);
+    const mine = await get("staff1", `/crew/jobs?from=${D1}T00:00:00.000Z&to=${D2}T00:00:00.000Z`).expect(200);
     expect(mine.body.map((j: { id: string }) => j.id)).toContain(jobId);
-    const none = await get("sub", "/crew/jobs?from=2026-12-21T00:00:00.000Z&to=2026-12-22T00:00:00.000Z").expect(200);
+    const none = await get("sub", `/crew/jobs?from=${D1}T00:00:00.000Z&to=${D2}T00:00:00.000Z`).expect(200);
     expect(none.body).toEqual([]);
   });
   it("crew view carries no pricing, customer or other crew", async () => {
@@ -218,16 +246,20 @@ describe("job state machine and crew", () => {
     expect(row?.onSiteMinutes).not.toBeNull();
   });
   it("crew cannot reopen or cancel; a manager reopens; history is kept", async () => {
-    await post("staff1", `/jobs/${jobId}/reopen`).expect(403);
+    const before = await owner.job.findUnique({ where: { id: jobId } });
+    await post("staff1", `/jobs/${jobId}/reopen`, { reason: "Missed a room" }).expect(403);
     await post("staff1", `/jobs/${jobId}/cancel`, { reason: "nope" }).expect(403);
-    await post("mgrA", `/jobs/${jobId}/reopen`).expect(200);
+    expect((await post("mgrA", `/jobs/${jobId}/reopen`).expect(400)).body.code).toBe("validation_failed"); // SEC-35: a reason is required
+    await post("mgrA", `/jobs/${jobId}/reopen`, { reason: "Customer reported a missed room" }).expect(200);
+    const row = await owner.auditLog.findFirst({ where: { entity: "job", entityId: jobId, reason: "Customer reported a missed room" } });
+    expect(row?.before).toMatchObject({ status: "DONE", completedAt: before?.completedAt?.toISOString(), onSiteMinutes: before?.onSiteMinutes });
     const detail = await get("mgrA", `/jobs/${jobId}`).expect(200);
     expect(detail.body.status).toBe("IN_PROGRESS");
     expect(detail.body.events.map((h: { to: string }) => h.to)).toEqual(expect.arrayContaining(["IN_PROGRESS", "DONE"]));
   });
   it("manager transition skipping a step is refused; cancel works and is final", async () => {
     const q = await acceptedQuote(P.customer, undefined);
-    const b = await post("mgrA", "/bookings", { quoteId: q, addressId: P.address, serviceId: F.svcRegular, startsAt: "2026-12-23T02:00:00.000Z" }).expect(201);
+    const b = await post("mgrA", "/bookings", { quoteId: q, addressId: P.address, serviceId: F.svcRegular, startsAt: `${D3}T02:00:00.000Z` }).expect(201);
     const jid = b.body.job.id;
     expect((await post("mgrA", `/jobs/${jid}/transition`, { to: "DONE" }).expect(409)).body.code).toBe("job_invalid_transition");
     await post("mgrA", `/jobs/${jid}/cancel`, { reason: "Customer moved house" }).expect(200);
@@ -263,9 +295,17 @@ describe("photos", () => {
     await http().put(path).set("content-type", "image/png").send(PNG).expect(204);
     const ok = await post("staff1", `/jobs/${jobId}/photos/${photoId}/confirm`).expect(200);
     expect(ok.body.status).toBe("READY");
+    // SEC-29: the same ticket cannot replace the checked bytes.
+    const again = await http().put(path).set("content-type", "image/png").send(Buffer.from("<html><script>alert(1)</script></html>")).expect(409);
+    expect(again.body.code).toBe("photo_already_uploaded");
     const u = await get("mgrA", `/jobs/${jobId}/photos/${photoId}/url`).expect(200);
-    const dl = await http().get(new URL(u.body.url, "http://x").pathname).expect(200);
+    const dl = await http().get(new URL(u.body.url, "http://x").pathname).buffer(true).parse((res, cb) => {
+      const chunks: Buffer[] = [];
+      res.on("data", (c: Buffer) => chunks.push(c));
+      res.on("end", () => cb(null, Buffer.concat(chunks)));
+    }).expect(200);
     expect(dl.headers["content-type"]).toBe("image/png");
+    expect(Buffer.compare(dl.body as Buffer, PNG)).toBe(0);
     await get("staff2", `/jobs/${jobId}/photos/${photoId}/url`).expect(404);
     await get("mgrB", `/jobs/${jobId}/photos/${photoId}/url`).expect(404);
   });

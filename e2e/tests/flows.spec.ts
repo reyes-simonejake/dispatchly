@@ -138,9 +138,13 @@ test.describe("Today view for a cleaner", () => {
       await needed.first().locator("label").click();
       await expect(needed).toHaveCount(before - 1);
     }
-    await page.getByRole("button", { name: "I’m finished" }).click();
-    await expect(page.getByText(/Job finished/).first()).toBeVisible();
-    await expect(page.getByRole("button", { name: "I’m finished" })).toHaveCount(0);
+    // The button opens as soon as the last tick shows, before it is saved; tap again if a very quick tap was answered "tick the steps left".
+    await expect(async () => {
+      const finish = page.getByRole("button", { name: "I’m finished" });
+      if (await finish.isEnabled()) await finish.click();
+      await expect(page.getByTestId("crew-action-bar")).toHaveCount(0, { timeout: 2_000 }); // finished: the bar goes away
+    }).toPass({ timeout: 15_000 });
+    await expect(page.getByText(/^Finished /)).toBeVisible();
 
     await page.goto("/today");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("2 jobs to go");

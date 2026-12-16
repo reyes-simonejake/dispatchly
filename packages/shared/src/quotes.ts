@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { IsoDateTime, MAX_PAGE, Uuid } from "./common.js";
-import { QuoteStatus } from "./enums.js";
+import { IsoDateTime, MAX_PAGE, safeText, Uuid } from "./common.js";
+import { PriceItemKind, QuoteStatus } from "./enums.js";
 import { bpsOfMinor, computeTotals, CurrencyCode, NonNegativeMoney, VAT_RATE_BPS } from "./money.js";
 import { QuoteLine } from "./entities.js";
 
@@ -29,6 +29,12 @@ export const CreateQuoteInput = z.strictObject({
   cityId: Uuid,
   customerId: Uuid,
   leadId: Uuid.optional(),
+  /**
+   * Optional. The service this quote is for. Every price-list line must belong to it (422 `price_item_other_service`), and at least one
+   * price-list line must exist to carry it (422 `quote_service_needs_price_item`). Without it the service is derived from the first
+   * price-list line. The quote answers with `service` either way.
+   */
+  serviceId: Uuid.optional(),
   lines: z.array(QuoteLineInput).min(1, "Add at least one line.").max(QUOTE_MAX_LINES),
   /** Whole-quote discount in minor units (managers only). */
   discountMinor: NonNegativeMoney.default(0),
@@ -64,6 +70,11 @@ export const Quote = z.object({
   customerId: Uuid,
   customerName: z.string(),
   leadId: Uuid.nullable(),
+  /**
+   * Additive. The service of the quote, from its price-list lines; null for an all-custom quote. Use its id as the booking `serviceId`.
+   * The API always sends it; it is typed optional only so older mock data keeps compiling.
+   */
+  service: z.object({ id: Uuid, name: z.string() }).nullable().optional(),
   currency: CurrencyCode,
   lines: z.array(QuoteLine).max(QUOTE_MAX_LINES),
   subtotalMinor: NonNegativeMoney,
@@ -85,13 +96,13 @@ export type Quote = z.infer<typeof Quote>;
 
 /** Owner: backend. `POST /public/quotes/:token/accept`. The typed name is the customer's acceptance (2 to 120 characters). */
 export const AcceptQuoteInput = z.strictObject({
-  name: z.string().trim().min(2, "Type your full name to accept.").max(120, "Keep the name under 120 characters."),
+  name: safeText().pipe(z.string().trim().min(2, "Type your full name to accept.").max(120, "Keep the name under 120 characters.")),
 });
 export type AcceptQuoteInput = z.infer<typeof AcceptQuoteInput>;
 
 /** Owner: backend. `POST /public/quotes/:token/decline`. */
 export const DeclineQuoteInput = z.strictObject({
-  reason: z.string().trim().max(500, "Keep it under 500 characters.").optional(),
+  reason: safeText().pipe(z.string().trim().max(500, "Keep it under 500 characters.")).optional(),
 });
 export type DeclineQuoteInput = z.infer<typeof DeclineQuoteInput>;
 
@@ -157,3 +168,21 @@ export function computeQuoteMoney(input: {
   const depositMinor = bpsOfMinor(t.totalMinor, depositBps);
   return { ...t, depositMinor, balanceMinor: t.totalMinor - depositMinor };
 }
+
+/** Owner: backend. `GET /price-items`. Active items only; `cityId` limits to items sold in that city (items for every city always show). */
+export const PriceListQuery = z.object({ cityId: Uuid.optional(), serviceId: Uuid.optional() });
+export type PriceListQuery = z.infer<typeof PriceListQuery>;
+
+/** Owner: backend. One price-list entry (VAT-exclusive price in minor units). `cityId` null = sold in every city. */
+export const PriceListItem = z.object({
+  id: Uuid,
+  serviceId: Uuid,
+  serviceName: z.string(),
+  cityId: Uuid.nullable(),
+  kind: PriceItemKind,
+  name: z.string(),
+  sizeLabel: z.string().nullable(),
+  unitPriceMinor: NonNegativeMoney,
+  currency: CurrencyCode,
+});
+export type PriceListItem = z.infer<typeof PriceListItem>;

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Check, ClipboardList, MapPin, Play } from "lucide-react";
-import { useState } from "react";
+import { ArrowLeft, Check, ClipboardList, Lock, MapPin, Play } from "lucide-react";
+import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
 import { toast } from "sonner";
 import type { CrewJobDetail } from "@dispatchly/shared";
@@ -16,7 +16,7 @@ import { formatDateTime, formatDuration, formatTime } from "@/lib/format";
 import { finishBlockedMessage } from "@/lib/job-rules";
 import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
-import { addressText } from "./crew-job-card";
+import { addressText, hiddenSiteNote } from "./crew-job-card";
 import { PhotoSection } from "./photo-section";
 
 function Checklist({ job }: { job: CrewJobDetail }) {
@@ -126,7 +126,16 @@ function Loaded({ job }: { job: CrewJobDetail }) {
       void queryClient.invalidateQueries({ queryKey: key });
     },
   });
-  const address = addressText(job.address);
+  const address = job.address ? addressText(job.address) : null;
+  const hidden = address === null ? hiddenSiteNote(job) : null;
+  // The window opens and closes by the clock: ask the server again at the next edge so the note never lingers.
+  const jobKey = queries.crewJob(persona.id, job.id).queryKey;
+  useEffect(() => {
+    const edges = [job.site.opensAt, job.site.closesAt].flatMap((t) => (t ? [Date.parse(t) - Date.now()] : [])).filter((ms) => ms > 0 && ms < 2 ** 31 - 1);
+    if (edges.length === 0) return;
+    const t = setTimeout(() => void queryClient.invalidateQueries({ queryKey: jobKey }), Math.min(...edges) + 500);
+    return () => clearTimeout(t);
+  }, [job.site.opensAt, job.site.closesAt, queryClient, jobKey]);
   const closed = job.status === "DONE" || job.status === "PAID" || job.status === "CANCELLED";
   const blocked = job.status === "IN_PROGRESS" ? finishBlockedMessage(job.requiredRemaining) : null;
   return (
@@ -152,16 +161,28 @@ function Loaded({ job }: { job: CrewJobDetail }) {
           <h2 id="where-title" className="text-base font-medium">
             Where
           </h2>
-          <p className="text-sm break-words">{address}</p>
-          {job.address.contactName ? <p className="text-sm text-muted-foreground">Meet: {job.address.contactName}</p> : null}
-          {job.address.accessNotes ? <p className="rounded-xl bg-muted p-3 text-sm break-words">{job.address.accessNotes}</p> : null}
-          <Button asChild variant="secondary" className="h-12 rounded-full">
-            <a href={`https://www.openstreetmap.org/search?query=${encodeURIComponent(address)}`} target="_blank" rel="noreferrer">
-              <MapPin aria-hidden />
-              Directions
-              <span className="sr-only"> (opens in a new tab)</span>
-            </a>
-          </Button>
+          {job.address && address ? (
+            <>
+              <p className="text-sm break-words">{address}</p>
+              {job.address.contactName ? <p className="text-sm text-muted-foreground">Meet: {job.address.contactName}</p> : null}
+              {job.address.accessNotes ? <p className="rounded-xl bg-muted p-3 text-sm break-words">{job.address.accessNotes}</p> : null}
+              <Button asChild variant="secondary" className="h-12 rounded-full">
+                <a href={`https://www.openstreetmap.org/search?query=${encodeURIComponent(address)}`} target="_blank" rel="noreferrer">
+                  <MapPin aria-hidden />
+                  Directions
+                  <span className="sr-only"> (opens in a new tab)</span>
+                </a>
+              </Button>
+            </>
+          ) : hidden ? (
+            <div className="flex items-start gap-2 rounded-xl bg-muted p-3 text-sm" data-testid="crew-address-hidden">
+              <Lock aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+              <p className="min-w-0 break-words">
+                <span className="font-medium">{hidden.title}</span>
+                <span className="block text-muted-foreground">{hidden.detail}</span>
+              </p>
+            </div>
+          ) : null}
         </section>
 
         {job.status === "CANCELLED" ? (
