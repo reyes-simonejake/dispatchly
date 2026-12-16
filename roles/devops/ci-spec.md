@@ -63,7 +63,9 @@ The integration tests connect as the Postgres owner because they seed and clean 
 
 ## Security constraints
 
-- Workflow-level `permissions: contents: read`; no job raises it.
+- Workflow-level `permissions: contents: read`. Only `secret-scan` and `dependency-review` raise it, to add `pull-requests: read` (gitleaks lists PR commits; without it the job 403s). No write scopes anywhere.
+- Scanner jobs fail closed: no `continue-on-error`, a scanner that cannot run stays RED.
+- `dependency-review` needs the dependency-graph compare API. On a private repo that requires GitHub Code Security; if it is off the job 403s for every token (seen 2026-12-16 11:20 UTC onward). Repo setting, owner only. See `roles/devops/reports/2026-12-16-security-workflow-403.md`.
 - Every third-party action is pinned to a full commit SHA (tag in a comment); Dependabot updates them weekly.
 - `persist-credentials: false` on every checkout; no `pull_request_target`; no `${{ }}` of user-controlled input inside `run:`.
 - No repository secrets used by CI.
