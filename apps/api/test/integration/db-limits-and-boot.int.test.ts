@@ -65,6 +65,8 @@ describe("SEC-08: production boot refuses a superuser or BYPASSRLS login", () =>
       JWT_REFRESH_SECRET: randomBytes(24).toString("hex"),
       REDIS_URL: "rediss://localhost:6379",
       TRUST_PROXY: "1",
+      STORAGE_SIGNING_SECRET: randomBytes(24).toString("hex"), // SEC-37: production needs a signing secret and an opt-in for the local store
+      STORAGE_ALLOW_LOCAL_IN_PRODUCTION: "true",
       QUEUE_WORKER_ENABLED: "false",
     };
     const saved = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));

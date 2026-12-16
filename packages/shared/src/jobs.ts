@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { IsoDateTime, MAX_PAGE, Uuid } from "./common.js";
+import { IsoDateTime, MAX_PAGE, safeText, Uuid } from "./common.js";
 import { BookingStatus, JobStatus, PhotoKind, PhotoStatus } from "./enums.js";
 import { NonNegativeMoney } from "./money.js";
 import { MAX_JOB_MINUTES, ScheduleOverrideInput } from "./scheduling.js";
@@ -182,6 +182,17 @@ export type JobListQuery = z.infer<typeof JobListQuery>;
 export const AssignCrewInput = z.strictObject({ userId: Uuid, isLead: z.boolean().default(false), override: ScheduleOverrideInput.optional() });
 export type AssignCrewInput = z.infer<typeof AssignCrewInput>;
 
+/**
+ * Owner: backend. `POST /jobs/:id/reassign`: one call that moves a job from one person to another at the SAME time (the calendar drag
+ * between lanes). Only `toUserId` is checked (busy, leave, off shift, eligible); `fromUserId` leaves, and `toUserId` takes over the lead
+ * flag. `override` is sent on the second try after a 409 `schedule_conflict`, as on assign.
+ */
+export const ReassignJobInput = z.strictObject({ fromUserId: Uuid, toUserId: Uuid, override: ScheduleOverrideInput.optional() }).refine((v) => v.fromUserId !== v.toUserId, {
+  message: "Choose a different person.",
+  path: ["toUserId"],
+});
+export type ReassignJobInput = z.infer<typeof ReassignJobInput>;
+
 /** Owner: backend. `POST /jobs/:id/reschedule`. */
 export const RescheduleJobInput = z
   .strictObject({ startsAt: IsoDateTime, endsAt: IsoDateTime, override: ScheduleOverrideInput.optional() })
@@ -190,8 +201,13 @@ export const RescheduleJobInput = z
 export type RescheduleJobInput = z.infer<typeof RescheduleJobInput>;
 
 /** Owner: backend. `POST /jobs/:id/cancel`. */
-export const CancelJobInput = z.strictObject({ reason: z.string().trim().min(3, "Say why in at least 3 characters.").max(500) });
+export const CancelJobInput = z.strictObject({ reason: safeText().pipe(z.string().trim().min(3, "Say why in at least 3 characters.").max(500)) });
 export type CancelJobInput = z.infer<typeof CancelJobInput>;
+
+/** Owner: backend. `POST /jobs/:id/reopen` (managers). Reopening clears the finish time and on-site minutes (the pay basis), so it needs a
+ * reason for the audit trail, like cancel (SEC-35). */
+export const ReopenJobInput = z.strictObject({ reason: safeText().pipe(z.string().trim().min(3, "Say why in at least 3 characters.").max(500)) });
+export type ReopenJobInput = z.infer<typeof ReopenJobInput>;
 
 /** Owner: backend. `POST /jobs/:id/transition` (managers): one step forward. Reopen and cancel have their own routes. */
 export const JobTransitionInput = z.strictObject({ to: z.enum(["IN_PROGRESS", "DONE"]) });
@@ -203,6 +219,13 @@ export type JobTransitionInput = z.infer<typeof JobTransitionInput>;
  * Owner: backend. A job as its crew sees it. `.strict()`: a money field, a customer name, other crew members or an internal id
  * would make serialising FAIL instead of leaking (SPEC 6 rule 6). Site contact = the address contact, not the customer record.
  */
+/**
+ * Owner: backend. SEC-32: whether the crew may see the site of a job now. `opensAt` = 24 hours before the start; `closesAt` = 48 hours after the job
+ * is finished or cancelled, null while the job is open. The numbers come from the database rule; the client must not hardcode them.
+ */
+export const CrewJobSite = z.strictObject({ visible: z.boolean(), opensAt: IsoDateTime, closesAt: IsoDateTime.nullable() });
+export type CrewJobSite = z.infer<typeof CrewJobSite>;
+
 export const CrewJobView = z.strictObject({
   id: Uuid,
   reference: z.string(),
@@ -210,7 +233,9 @@ export const CrewJobView = z.strictObject({
   serviceName: z.string(),
   scheduledStart: IsoDateTime,
   scheduledEnd: IsoDateTime,
-  address: JobAddress.omit({ id: true }),
+  /** SEC-32: null (never a partial or blank address) while the site is hidden: before `site.opensAt` and after `site.closesAt`. Hidden is still a 200. */
+  address: JobAddress.omit({ id: true }).nullable(),
+  site: CrewJobSite,
   startedAt: IsoDateTime.nullable(),
   completedAt: IsoDateTime.nullable(),
   onSiteMinutes: z.number().int().min(0).nullable(),
@@ -241,7 +266,10 @@ export type TickChecklistInput = z.infer<typeof TickChecklistInput>;
 export const JobNotesInput = z.strictObject({ notes: z.string().trim().max(2000) });
 export type JobNotesInput = z.infer<typeof JobNotesInput>;
 
-/** Owner: backend. `GET /crew/jobs`: the signed-in person's own jobs starting in a window (default: today). */
+/**
+ * Owner: backend. `GET /crew/jobs`: the signed-in person's own jobs starting in a window (default: today). A `from` more than 7 days in the past is
+ * 422 `invalid_range` (SEC-32: the crew list is a recent window, not a history).
+ */
 export const CrewJobsQuery = z.object({ from: IsoDateTime.optional(), to: IsoDateTime.optional() });
 export type CrewJobsQuery = z.infer<typeof CrewJobsQuery>;
 

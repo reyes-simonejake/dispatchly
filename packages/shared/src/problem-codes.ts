@@ -23,6 +23,12 @@ export const Phase3ProblemCode = z.enum([
   "booking_exists",
   /** 422. The booking has no service (the quote has no lead): send `serviceId`. */
   "service_required",
+  /** 422. A price-list line belongs to a different service than the quote's `serviceId`. */
+  "price_item_other_service",
+  /** 422. `serviceId` was sent but the quote has no price-list line to carry it (a service is stored through its price items). */
+  "quote_service_needs_price_item",
+  /** 422. The person to move the job to is already on it, or the person to move it from is not. */
+  "reassign_invalid",
   /** 422. A person cannot take this job (not active, wrong city or service, not crew). */
   "crew_not_eligible",
   /** 409. The move is not allowed from the job's current state (one step at a time). */
@@ -39,6 +45,8 @@ export const Phase3ProblemCode = z.enum([
   "photo_type_not_allowed",
   /** 422. File is empty or larger than 10 MiB. */
   "photo_too_large",
+  /** 409. The upload ticket was already used; a stored photo file can never be replaced. */
+  "photo_already_uploaded",
   /** 409. A job holds at most 40 photos. */
   "photo_limit_reached",
   /** 409. No file was found for this photo, or it is not the declared type or size. */

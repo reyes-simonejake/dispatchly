@@ -109,7 +109,8 @@ process at boot with the variable names (never the values). Empty values (`FOO=`
 | `SESSION_MAX_DAYS` | no | `30` | 1-90. A login ends this long after it started, however often it rotates |
 | `STORAGE_DRIVER` | no | `local` | Photo store. Only `local` ships (see Photo storage) |
 | `STORAGE_LOCAL_DIR` | no | `.data/photos` | Directory of the local photo store. Keep it outside any web-served folder |
-| `STORAGE_SIGNING_SECRET` | no | random per process | HMAC key of the signed local URLs. Set it when more than one API instance runs. Must differ from the JWT secrets |
+| `STORAGE_SIGNING_SECRET` | in production | random per process | HMAC key of the signed local URLs. Required in production. Must differ from the JWT secrets |
+| `STORAGE_ALLOW_LOCAL_IN_PRODUCTION` | no | `false` | In production the local store is refused (photos on the container disk, unencrypted, no backup, one instance only) unless this is `true`. Only for a single-instance demo with fictional photos (SEC-37) |
 | `PORT` | no | `3000` | |
 | `OPENAPI_ENABLED` | no | `true` only in development | Set `true` to serve `/docs` elsewhere |
 

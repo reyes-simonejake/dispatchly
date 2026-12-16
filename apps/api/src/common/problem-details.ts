@@ -85,6 +85,23 @@ export function describeForLog(exception: unknown): Record<string, unknown> {
   };
 }
 
+const UUID_SEGMENT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * The path to log and to echo as `instance` (SEC-31): the ROUTE PATTERN when one matched (`/quotes/public/:token`), so a public quote token
+ * or a signed photo link never lands in logs or responses. Without a matched route, any long segment that is not a plain id is masked.
+ */
+export function safeRequestPath(req: Pick<Request, "path" | "baseUrl"> & { route?: { path?: unknown } } | undefined): string | undefined {
+  if (!req) return undefined;
+  const pattern = req.route?.path;
+  if (typeof pattern === "string") return `${req.baseUrl ?? ""}${pattern}` || "/";
+  if (typeof req.path !== "string") return undefined;
+  return req.path
+    .split("/")
+    .map((seg) => (seg.length >= 20 && !UUID_SEGMENT.test(seg) ? ":redacted" : seg))
+    .join("/");
+}
+
 /** Global filter: EVERY error leaves the API as `application/problem+json` (RFC 9457). */
 @Catch()
 export class ProblemDetailsFilter implements ExceptionFilter {
@@ -94,10 +111,11 @@ export class ProblemDetailsFilter implements ExceptionFilter {
     const http = host.switchToHttp();
     const res = http.getResponse<Response>();
     const req = http.getRequest<Request>();
-    // Path only: query strings can carry personal data.
-    const { problem, logAsError } = toProblem(exception, req?.path);
+    // Route pattern only: query strings can carry personal data and paths can carry tokens (SEC-31).
+    const path = safeRequestPath(req);
+    const { problem, logAsError } = toProblem(exception, path);
     if (logAsError) {
-      this.logger.error({ msg: "request failed", method: req?.method, path: req?.path, status: problem.status, ...describeForLog(exception) });
+      this.logger.error({ msg: "request failed", method: req?.method, path, status: problem.status, ...describeForLog(exception) });
     }
     if (res.headersSent) return;
     if (exception instanceof ProblemException && exception.retryAfterSec) res.setHeader("Retry-After", String(exception.retryAfterSec));

@@ -19,10 +19,14 @@ import { DbContextService, type Tx } from "../db/db-context.service.js";
 import { insertLeadEvent } from "../routing/lead-writes.js";
 import { RateLimitService, type SharedLimiter } from "../ratelimit/rate-limit.service.js";
 import { toPublicQuote, toQuote } from "./quote-mapper.js";
-import { isPastValidity, quoteNeedsManager, resolveQuoteLines, type PriceItemRow, validUntilFrom } from "./quote-policy.js";
+import { isPastValidity, quoteNeedsManager, resolveQuoteLines, type PriceItemRow, serviceIdOfLines, validUntilFrom } from "./quote-policy.js";
+import { readLines } from "./quote-mapper.js";
 
 const problem = (status: number, title: string, code: string, detail: string) => new ProblemException({ type: "about:blank", title, status, detail, code });
 const notFound = () => problem(404, "Not Found", "not_found", "The quote does not exist or you cannot access it.");
+/** What a public quote token can look like (it is a random UUID today). Anything else is unknown without asking the database. */
+export const PUBLIC_TOKEN_SHAPE = /^[A-Za-z0-9_-]{20,100}$/;
+
 /** The ONE answer for a public token that does not work: unknown, draft, mistyped. It must not say which. */
 const publicNotFound = () => problem(404, "Not Found", "not_found", "This quote link is not valid.");
 
@@ -59,13 +63,30 @@ export class QuotesService {
       tx.quote.findMany({ where, orderBy: [{ createdAt: "desc" }, { id: "desc" }], skip: (query.page - 1) * query.pageSize, take: query.pageSize, include: { customer: { select: { name: true } } } }),
       tx.quote.count({ where }),
     ]);
-    return { items: rows.map((r) => toQuote(r, r.customer?.name ?? "Customer")), total };
+    const services = await this.servicesOf(tx, rows);
+    return { items: rows.map((r) => toQuote(r, r.customer?.name ?? "Customer", services.get(r.id) ?? null)), total };
+  }
+
+  /** The service of each quote, from the price items on its lines (one query for the whole page). */
+  private async servicesOf(tx: Tx, rows: Array<{ id: string; lines: unknown }>): Promise<Map<string, { id: string; name: string }>> {
+    const lineSets = rows.map((r) => ({ id: r.id, lines: readLines(r.lines) }));
+    const priceItemIds = [...new Set(lineSets.flatMap((q) => q.lines.flatMap((l) => (l.priceItemId ? [l.priceItemId] : []))))];
+    if (priceItemIds.length === 0) return new Map();
+    const items = await tx.priceItem.findMany({ where: { id: { in: priceItemIds } }, select: { id: true, serviceId: true, kind: true, service: { select: { name: true } } } });
+    const byId = new Map(items.map((i) => [i.id, i]));
+    const out = new Map<string, { id: string; name: string }>();
+    for (const q of lineSets) {
+      const serviceId = serviceIdOfLines(q.lines, byId);
+      const name = items.find((i) => i.serviceId === serviceId)?.service.name;
+      if (serviceId && name) out.set(q.id, { id: serviceId, name });
+    }
+    return out;
   }
 
   async get(id: string): Promise<Quote> {
     const row = await this.db.tx.quote.findFirst({ where: { id, deletedAt: null }, include: { customer: { select: { name: true } } } });
     if (!row) throw notFound();
-    return toQuote(row, row.customer?.name ?? "Customer");
+    return toQuote(row, row.customer?.name ?? "Customer", (await this.servicesOf(this.db.tx, [row])).get(row.id) ?? null);
   }
 
   async create(input: CreateQuoteInput, principal: Principal): Promise<Quote> {
@@ -87,10 +108,14 @@ export class QuotesService {
     }
 
     const ids = [...new Set(input.lines.flatMap((l) => ("priceItemId" in l ? [l.priceItemId] : [])))];
-    const items = ids.length ? await tx.priceItem.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, sizeLabel: true, unitPriceMinor: true, active: true, cityId: true } }) : [];
+    const items = ids.length ? await tx.priceItem.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, sizeLabel: true, unitPriceMinor: true, active: true, cityId: true, serviceId: true, kind: true } }) : [];
     const resolved = resolveQuoteLines(input.lines, new Map<string, PriceItemRow>(items.map((i) => [i.id, i])), input.cityId);
     if (!resolved.ok) {
       throw problem(422, "Unprocessable Content", resolved.reason, resolved.reason === "unknown_price_item" ? "A price-list item is missing or no longer sold." : "A price-list item belongs to another city.");
+    }
+    if (input.serviceId) {
+      if (items.length === 0) throw problem(422, "Unprocessable Content", "quote_service_needs_price_item", "Add at least one price-list line to say which service the quote is for.");
+      if (items.some((i) => i.serviceId !== input.serviceId)) throw problem(422, "Unprocessable Content", "price_item_other_service", "A price-list line belongs to a different service than the one chosen.");
     }
     let money;
     try {
@@ -115,7 +140,7 @@ export class QuotesService {
       },
     });
     await this.audit.record({ action: "CREATE", entity: "quote", entityId: row.id, cityId: row.cityId, after: { status: "DRAFT", totalMinor: row.totalMinor, lines: resolved.lines.length } });
-    return toQuote(row, customer.name);
+    return toQuote(row, customer.name, (await this.servicesOf(tx, [row])).get(row.id) ?? null);
   }
 
   /** DRAFT to SENT: stamps the dates, moves an early-stage lead to QUOTED and returns the quote with the customer link token. */
@@ -139,6 +164,7 @@ export class QuotesService {
 
   /** Which company a public token belongs to. The one call allowed before a session exists. Null for anything that does not match. */
   private async companyOfToken(token: string): Promise<string | null> {
+    if (!PUBLIC_TOKEN_SHAPE.test(token)) return null; // SEC-30: a NUL or any odd text is the same 404 as an unknown token, never a 500
     const rows = await this.db.runPreSession((tx) => tx.$queryRaw<Array<{ id: string | null }>>`SELECT app_company_by_quote_token(${token}) AS id`);
     return rows[0]?.id ?? null;
   }
@@ -211,21 +237,30 @@ export class QuotesService {
   // ───────────── sweep ─────────────
 
   /**
-   * Marks every SENT quote of a company past its date as EXPIRED (database function app_quotes_expire_due) and audits each one.
-   * Idempotent: a repeated run finds nothing. Runs as SYSTEM for one company; called by the queue worker.
+   * Marks every SENT quote of a company past its date as EXPIRED and audits EXACTLY the rows it changed (SEC-36): each batch is one
+   * `UPDATE ... RETURNING` (the same rule as app_quotes_expire_due), so a backlog after a worker outage is expired and audited in full,
+   * EXPIRY_BATCH at a time. Idempotent: a repeated run finds nothing. Runs as SYSTEM for one company (RLS still applies); called by the queue worker.
    */
   async expireDue(companyId: string, now: Date = new Date()): Promise<number> {
     return this.db.runAsSystem(companyId, async (tx) => {
-      const due = await tx.quote.findMany({ where: { status: "SENT", validUntil: { lte: now }, deletedAt: null }, select: { id: true, cityId: true }, take: EXPIRY_BATCH, orderBy: { validUntil: "asc" } });
-      if (due.length === 0) return 0;
-      const rows = await tx.$queryRaw<Array<{ n: number }>>`SELECT app_quotes_expire_due() AS n`;
-      const expired = await tx.quote.findMany({ where: { id: { in: due.map((d) => d.id) }, status: "EXPIRED" }, select: { id: true, cityId: true } });
-      for (const q of expired) {
-        await this.audit.record({ action: "UPDATE", entity: "quote", entityId: q.id, cityId: q.cityId, before: { status: "SENT" }, after: { status: "EXPIRED", by: "system" } });
+      let total = 0;
+      for (;;) {
+        const changed = await tx.$queryRaw<Array<{ id: string; cityId: string }>>`
+          UPDATE "quotes" SET "status" = 'EXPIRED', "updatedAt" = now()
+           WHERE "id" IN (
+             SELECT "id" FROM "quotes"
+              WHERE "companyId" = app_company_id() AND "status" = 'SENT' AND "deletedAt" IS NULL
+                AND "validUntil" IS NOT NULL AND "validUntil" <= ${now}
+              ORDER BY "validUntil" LIMIT ${EXPIRY_BATCH} FOR UPDATE SKIP LOCKED)
+          RETURNING "id", "cityId"`;
+        for (const q of changed) {
+          await this.audit.record({ action: "UPDATE", entity: "quote", entityId: q.id, cityId: q.cityId, before: { status: "SENT" }, after: { status: "EXPIRED", by: "system" } });
+        }
+        total += changed.length;
+        if (changed.length < EXPIRY_BATCH) break;
       }
-      const n = Number(rows[0]?.n ?? 0);
-      if (n > 0) this.log.log(`expired ${n} quotes for company ${companyId}`);
-      return n;
+      if (total > 0) this.log.log(`expired ${total} quotes for company ${companyId}`);
+      return total;
     });
   }
 }

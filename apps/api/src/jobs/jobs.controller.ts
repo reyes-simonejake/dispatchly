@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Post, Query } from "@nestjs/common";
 import { ApiBearerAuth, ApiOkResponse, ApiResponse, ApiTags } from "@nestjs/swagger";
-import { AssignCrewInput, CancelJobInput, JobDetail, JobListQuery, JobSummary, JobTransitionInput, paged, RescheduleJobInput, ScheduleConflictProblem, Uuid } from "@dispatchly/shared";
+import { AssignCrewInput, CancelJobInput, JobDetail, JobListQuery, JobSummary, JobTransitionInput, paged, ReassignJobInput, ReopenJobInput, RescheduleJobInput, ScheduleConflictProblem, Uuid } from "@dispatchly/shared";
 import { CurrentPrincipal, Roles } from "../auth/decorators.js";
 import type { Principal } from "../auth/principal.js";
 import { Audited } from "../common/audited.js";
@@ -47,6 +47,18 @@ export class JobsController {
     return this.jobs.assign(id, body, principal);
   }
 
+  /** Drag between lanes: swap one person for another at the same time. Only the new person is checked. */
+  @Audited({ entity: "job_assignment", action: "UPDATE" })
+  @Post(":id/reassign")
+  @HttpCode(200)
+  @ApiOkResponse({ description: "The job with the new person in place of the old one (lead flag carried over).", schema: zodToOpenApi(JobDetail) })
+  @ApiResponse({ status: 404, ...problemResponse("No such job in your scope.") })
+  @ApiResponse({ status: 409, ...conflict })
+  @ApiResponse({ status: 422, ...problemResponse("`crew_not_eligible`, or `reassign_invalid` (the old person is not on the job, or the new one already is).") })
+  reassign(@Param("id", { schema: Uuid }) id: string, @Body({ schema: ReassignJobInput }) body: ReassignJobInput, @CurrentPrincipal() principal: Principal) {
+    return this.jobs.reassign(id, body, principal);
+  }
+
   @Audited({ entity: "job_assignment", action: "DELETE" })
   @Delete(":id/assignments/:userId")
   @ApiOkResponse({ description: "The job without that person.", schema: zodToOpenApi(JobDetail) })
@@ -85,13 +97,13 @@ export class JobsController {
     return this.jobs.cancel(id, body, principal);
   }
 
-  /** Managers only: a finished job goes back to in progress. */
+  /** Managers only: a finished job goes back to in progress, with a reason (kept in the audit row with the old finish time). */
   @Audited({ entity: "job", action: "UPDATE" })
   @Post(":id/reopen")
   @HttpCode(200)
   @ApiOkResponse({ description: "The reopened job.", schema: zodToOpenApi(JobDetail) })
   @ApiResponse({ status: 409, ...problemResponse("`job_invalid_transition`: only a DONE job can be reopened.") })
-  reopen(@Param("id", { schema: Uuid }) id: string, @CurrentPrincipal() principal: Principal) {
-    return this.jobs.reopen(id, principal);
+  reopen(@Param("id", { schema: Uuid }) id: string, @Body({ schema: ReopenJobInput }) body: ReopenJobInput, @CurrentPrincipal() principal: Principal) {
+    return this.jobs.reopen(id, body, principal);
   }
 }

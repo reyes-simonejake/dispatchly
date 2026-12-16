@@ -1,5 +1,5 @@
 import { Injectable } from "@nestjs/common";
-import { ReferenceData, WidgetCatalogue } from "@dispatchly/shared";
+import { REFERENCE_AVAILABILITY_DAYS, ReferenceData, WidgetCatalogue } from "@dispatchly/shared";
 import type { Principal } from "../auth/principal.js";
 import { ProblemException } from "../common/problem-details.js";
 import { DbContextService, type Tx } from "../db/db-context.service.js";
@@ -15,7 +15,7 @@ export class ReferenceService {
   constructor(private readonly db: DbContextService) {}
 
   /** Inside the request transaction: RLS limits cities to the caller's; people are filtered here to match. */
-  async forPrincipal(principal: Principal): Promise<ReferenceData> {
+  async forPrincipal(principal: Principal, now: Date = new Date()): Promise<ReferenceData> {
     const tx = this.db.tx;
     const { companyId, userId, role } = principal;
     const cityIds = [...principal.cityIds];
@@ -30,11 +30,31 @@ export class ReferenceService {
         select: { ...NAMED, role: true, cities: { select: { cityId: true } }, services: { select: { serviceId: true } } },
       }),
     ]);
+    const windows = await this.workingWindows(tx, people.map((p) => p.id), now);
     return ReferenceData.parse({
       cities,
       services,
-      people: people.map((p) => ({ id: p.id, name: p.name, role: p.role, cityIds: p.cities.map((c) => c.cityId), serviceIds: p.services.map((s) => s.serviceId) })),
+      people: people.map((p) => ({ id: p.id, name: p.name, role: p.role, cityIds: p.cities.map((c) => c.cityId), serviceIds: p.services.map((s) => s.serviceId), workingWindows: windows.get(p.id) ?? [] })),
     });
+  }
+
+  /** One query: each person's availability windows overlapping the next REFERENCE_AVAILABILITY_DAYS days, soonest first, at most 60 each. */
+  private async workingWindows(tx: Tx, userIds: string[], now: Date): Promise<Map<string, Array<{ startsAt: string; endsAt: string }>>> {
+    const out = new Map<string, Array<{ startsAt: string; endsAt: string }>>();
+    if (userIds.length === 0) return out;
+    const until = new Date(now.getTime() + REFERENCE_AVAILABILITY_DAYS * 86_400_000);
+    const rows = await tx.availabilityWindow.findMany({
+      where: { userId: { in: userIds }, endsAt: { gt: now }, startsAt: { lt: until } },
+      orderBy: [{ startsAt: "asc" }, { id: "asc" }],
+      take: 20_000,
+      select: { userId: true, startsAt: true, endsAt: true },
+    });
+    for (const r of rows) {
+      const list = out.get(r.userId) ?? [];
+      if (list.length < 60) list.push({ startsAt: r.startsAt.toISOString(), endsAt: r.endsAt.toISOString() });
+      out.set(r.userId, list);
+    }
+    return out;
   }
 
   /** No session: the company comes only from the widget key, through the SECURITY DEFINER lookup. */

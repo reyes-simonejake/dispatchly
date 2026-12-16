@@ -3,9 +3,11 @@ import type { BookingResult, CreateBookingInput } from "@dispatchly/shared";
 import type { Principal } from "../auth/principal.js";
 import { extractSqlState } from "../common/db-errors.js";
 import { AuditService } from "../db/audit.service.js";
-import { DbContextService } from "../db/db-context.service.js";
+import { DbContextService, type Tx } from "../db/db-context.service.js";
 import { loadManagerJob } from "../jobs/job-loader.js";
 import { eligibleCrew, problem } from "../jobs/jobs.service.js";
+import { readLines } from "../quotes/quote-mapper.js";
+import { serviceIdOfLines } from "../quotes/quote-policy.js";
 import { insertLeadEvent } from "../routing/lead-writes.js";
 import { ScheduleGuard } from "../scheduling/schedule-guard.js";
 import { endFromDuration, slotProblem } from "../scheduling/slots.js";
@@ -24,18 +26,27 @@ export class BookingsService {
     private readonly guard: ScheduleGuard,
   ) {}
 
+  private async serviceOfQuoteLines(tx: Tx, lines: unknown): Promise<string | null> {
+    const parsed = readLines(lines);
+    const ids = [...new Set(parsed.flatMap((l) => (l.priceItemId ? [l.priceItemId] : [])))];
+    if (ids.length === 0) return null;
+    const items = await tx.priceItem.findMany({ where: { id: { in: ids } }, select: { id: true, serviceId: true, kind: true } });
+    return serviceIdOfLines(parsed, new Map(items.map((i) => [i.id, i])));
+  }
+
   async create(input: CreateBookingInput, principal: Principal, now: Date = new Date()): Promise<BookingResult> {
     const tx = this.db.tx;
     const quote = await tx.quote.findFirst({
       where: { id: input.quoteId, deletedAt: null },
-      select: { id: true, status: true, customerId: true, cityId: true, companyId: true, leadId: true, lead: { select: { serviceId: true, status: true } } },
+      select: { id: true, status: true, customerId: true, cityId: true, companyId: true, leadId: true, lines: true, lead: { select: { serviceId: true, status: true } } },
     });
     if (!quote) throw problem(404, "Not Found", "not_found", "The quote does not exist or you cannot access it.");
     if (quote.status !== "ACCEPTED") throw problem(409, "Conflict", "quote_not_accepted", "Only an accepted quote can be booked.");
     if (await tx.booking.findFirst({ where: { quoteId: quote.id }, select: { id: true } })) throw problem(409, "Conflict", "booking_exists", "This quote is already booked.");
 
-    const serviceId = input.serviceId ?? quote.lead?.serviceId;
-    if (!serviceId) throw problem(422, "Unprocessable Content", "service_required", "Choose the service to book: this quote has no lead to take it from.");
+    // The service: what the caller chose, else the lead's, else the one the quote's price-list lines belong to.
+    const serviceId = input.serviceId ?? quote.lead?.serviceId ?? (await this.serviceOfQuoteLines(tx, quote.lines));
+    if (!serviceId) throw problem(422, "Unprocessable Content", "service_required", "Choose the service to book: this quote has no lead and no price-list line to take it from.");
     const service = await tx.service.findFirst({ where: { id: serviceId, active: true }, select: { id: true, name: true, defaultDurationMin: true } });
     if (!service) throw problem(422, "Unprocessable Content", "service_not_found", "That service does not exist or is no longer offered.");
 

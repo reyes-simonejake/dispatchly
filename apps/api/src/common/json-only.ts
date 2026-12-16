@@ -1,6 +1,6 @@
 import type { ProblemDetails } from "@dispatchly/shared";
 import type { NextFunction, Request, Response } from "express";
-import { PROBLEM_CONTENT_TYPE } from "./problem-details.js";
+import { PROBLEM_CONTENT_TYPE, safeRequestPath } from "./problem-details.js";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 /** Path prefix of the local photo store's signed upload route. */
@@ -24,6 +24,6 @@ export function jsonOnly(req: Request, res: Response, next: NextFunction): void 
   const length = Number(req.headers["content-length"] ?? 0);
   const hasBody = length > 0 || req.headers["transfer-encoding"] !== undefined;
   if (bodyTypeAllowed(req.method, req.headers["content-type"], hasBody)) return next();
-  const problem: ProblemDetails = { type: "about:blank", title: "Unsupported Media Type", status: 415, detail: "Send the request as application/json.", code: "unsupported_media_type", instance: req.path };
+  const problem: ProblemDetails = { type: "about:blank", title: "Unsupported Media Type", status: 415, detail: "Send the request as application/json.", code: "unsupported_media_type", instance: safeRequestPath(req) };
   res.status(415).type(PROBLEM_CONTENT_TYPE).send(JSON.stringify(problem));
 }

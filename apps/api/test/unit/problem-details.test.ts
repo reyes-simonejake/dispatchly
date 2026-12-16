@@ -1,6 +1,6 @@
 import { BadRequestException, ForbiddenException, type ArgumentsHost, NotFoundException } from "@nestjs/common";
 import { describe, expect, it, vi } from "vitest";
-import { describeForLog, PROBLEM_CONTENT_TYPE, ProblemDetailsFilter, ProblemException, toProblem } from "../../src/common/problem-details.js";
+import { describeForLog, PROBLEM_CONTENT_TYPE, ProblemDetailsFilter, ProblemException, safeRequestPath, toProblem } from "../../src/common/problem-details.js";
 import { issuesToErrors } from "../../src/common/validation.js";
 
 describe("toProblem", () => {
@@ -59,5 +59,18 @@ describe("issuesToErrors", () => {
       { path: "", message: "Bad" },
     ]);
     expect(issuesToErrors(Array.from({ length: 500 }, () => ({ message: "x" })))).toHaveLength(50);
+  });
+});
+
+describe("safeRequestPath (SEC-31)", () => {
+  const token = ["quote", "link", "a".repeat(24)].join("-"); // a made-up link secret, built so it does not look like a key
+  it("uses the matched route pattern, never the raw token", () => {
+    expect(safeRequestPath({ path: `/quotes/public/${token}`, baseUrl: "", route: { path: "/quotes/public/:token" } })).toBe("/quotes/public/:token");
+  });
+  it("masks long non-id segments when no route matched, and keeps ids and short words", () => {
+    const id = "0d000000-0000-4000-8000-000000000004";
+    expect(safeRequestPath({ path: `/storage/local/${token}`, baseUrl: "" })).toBe("/storage/local/:redacted");
+    expect(safeRequestPath({ path: `/jobs/${id}/photos`, baseUrl: "" })).toBe(`/jobs/${id}/photos`);
+    expect(safeRequestPath(undefined)).toBeUndefined();
   });
 });

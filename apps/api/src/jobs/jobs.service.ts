@@ -1,5 +1,5 @@
 import { Injectable } from "@nestjs/common";
-import type { AssignCrewInput, CancelJobInput, JobDetail, JobListQuery, JobStatus, JobSummary, JobTransitionInput, Paged, RescheduleJobInput } from "@dispatchly/shared";
+import type { AssignCrewInput, CancelJobInput, JobDetail, JobListQuery, JobStatus, JobSummary, JobTransitionInput, Paged, ReassignJobInput, ReopenJobInput, RescheduleJobInput } from "@dispatchly/shared";
 import type { Prisma } from "@prisma/client";
 import type { Principal } from "../auth/principal.js";
 import { ProblemException } from "../common/problem-details.js";
@@ -27,9 +27,12 @@ export async function moveJob(
   jobId: string,
   to: JobStatus,
   principal: Principal,
-  extra: { cancelReason?: string } = {},
+  extra: { cancelReason?: string; reopenReason?: string } = {},
 ): Promise<{ from: JobStatus }> {
-  const job = await tx.job.findFirst({ where: { id: jobId, deletedAt: null }, select: { id: true, status: true, cityId: true, checklist: { select: { required: true, done: true } } } });
+  const job = await tx.job.findFirst({
+    where: { id: jobId, deletedAt: null },
+    select: { id: true, status: true, cityId: true, completedAt: true, onSiteMinutes: true, checklist: { select: { required: true, done: true } } },
+  });
   if (!job) throw jobNotFound();
   const verdict = judgeTransition(job.status, to, principal.role);
   if (!verdict.ok) throw problem(verdict.status, verdict.status === 403 ? "Forbidden" : "Conflict", verdict.code, verdict.detail);
@@ -37,6 +40,9 @@ export async function moveJob(
     const open = requiredRemaining(job.checklist);
     if (open > 0) throw problem(409, "Conflict", "job_checklist_incomplete", `${open} required checklist ${open === 1 ? "item is" : "items are"} still open.`);
   }
+  const reopening = job.status === "DONE" && to === "IN_PROGRESS";
+  if (reopening && !extra.reopenReason) throw problem(400, "Bad Request", "validation_failed", "Say why the job is reopened.");
+  const reason = reopening ? extra.reopenReason : extra.cancelReason;
   const data: Prisma.JobUpdateManyMutationInput = { status: to, ...(to === "CANCELLED" ? { cancelReason: extra.cancelReason ?? null } : {}) };
   const moved = await tx.job.updateMany({ where: { id: jobId, status: job.status }, data });
   if (moved.count === 0) throw problem(409, "Conflict", "job_invalid_transition", "The job changed while you were working. Reload it.");
@@ -45,9 +51,10 @@ export async function moveJob(
     entity: "job",
     entityId: jobId,
     cityId: job.cityId,
-    before: { status: job.status },
+    // A reopen clears completedAt and onSiteMinutes in the database: keep the old values here so the pay basis has a history (SEC-35).
+    before: reopening ? { status: job.status, completedAt: job.completedAt?.toISOString() ?? null, onSiteMinutes: job.onSiteMinutes } : { status: job.status },
     after: { status: to },
-    ...(extra.cancelReason ? { reason: extra.cancelReason } : {}),
+    ...(reason ? { reason } : {}),
   });
   return { from: job.status };
 }
@@ -135,6 +142,50 @@ export class JobsService {
     return this.load(tx, jobId, principal);
   }
 
+  /**
+   * One call for the calendar drag between lanes: `fromUserId` leaves, `toUserId` joins at the SAME time (and takes the lead flag). Only the
+   * new person is checked and needs an override; the others on the job are untouched. Everything runs in the request transaction, so a
+   * refusal leaves the job exactly as it was.
+   */
+  async reassign(jobId: string, input: ReassignJobInput, principal: Principal): Promise<JobDetail> {
+    const tx = this.db.tx;
+    const job = await tx.job.findFirst({
+      where: { id: jobId, deletedAt: null },
+      select: { id: true, companyId: true, cityId: true, serviceId: true, status: true, scheduledStart: true, scheduledEnd: true, assignments: { select: { id: true, userId: true, isLead: true } } },
+    });
+    if (!job) throw jobNotFound();
+    if (CLOSED.includes(job.status)) throw problem(409, "Conflict", "job_closed", "This job is finished or cancelled. Nobody can be moved.");
+    const leaving = job.assignments.find((a) => a.userId === input.fromUserId);
+    if (!leaving) throw problem(422, "Unprocessable Content", "reassign_invalid", "That person is not on this job.");
+    if (job.assignments.some((a) => a.userId === input.toUserId)) throw problem(422, "Unprocessable Content", "reassign_invalid", "That person is already on this job.");
+    const person = await eligibleCrew(tx, input.toUserId, job.cityId, job.serviceId);
+    if (!person) throw problem(422, "Unprocessable Content", "crew_not_eligible", "That person is not active crew for this city and service.");
+    const { value, overrideIds } = await this.guard.run({
+      tx,
+      role: principal.role,
+      jobId,
+      cityId: job.cityId,
+      start: job.scheduledStart,
+      end: job.scheduledEnd,
+      people: [{ userId: person.id, name: person.name }],
+      override: input.override,
+      statement: async () => {
+        await tx.jobAssignment.deleteMany({ where: { id: leaving.id } });
+        return tx.jobAssignment.create({ data: { companyId: job.companyId, cityId: job.cityId, jobId, userId: person.id, isLead: leaving.isLead }, select: { id: true } });
+      },
+    });
+    await this.audit.record({
+      action: overrideIds.length ? "OVERRIDE" : "UPDATE",
+      entity: "job_assignment",
+      entityId: value.id,
+      cityId: job.cityId,
+      before: { jobId, userId: input.fromUserId, isLead: leaving.isLead },
+      after: { jobId, userId: person.id, isLead: leaving.isLead, overridden: overrideIds.length > 0 },
+      ...(input.override ? { reason: input.override.reason } : {}),
+    });
+    return this.load(tx, jobId, principal);
+  }
+
   async unassign(jobId: string, userId: string, principal: Principal): Promise<JobDetail> {
     const tx = this.db.tx;
     const job = await tx.job.findFirst({ where: { id: jobId, deletedAt: null }, select: { id: true, cityId: true, status: true } });
@@ -194,9 +245,9 @@ export class JobsService {
     return this.load(this.db.tx, jobId, principal);
   }
 
-  /** Managers only: DONE back to IN_PROGRESS. The database clears the finish time and on-site minutes. */
-  async reopen(jobId: string, principal: Principal): Promise<JobDetail> {
-    await moveJob(this.db.tx, this.audit, jobId, "IN_PROGRESS", principal);
+  /** Managers only: DONE back to IN_PROGRESS, with a reason. The database clears the finish time and on-site minutes; the audit row keeps them. */
+  async reopen(jobId: string, input: ReopenJobInput, principal: Principal): Promise<JobDetail> {
+    await moveJob(this.db.tx, this.audit, jobId, "IN_PROGRESS", principal, { reopenReason: input.reason });
     return this.load(this.db.tx, jobId, principal);
   }
 }
