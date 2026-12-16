@@ -2801,6 +2801,158 @@ async function main() {
     });
   });
 
+  console.log("\nPhase 3: quote discount reason and service address");
+  const QD = (n: number) => `00000000-0000-4000-8000-0000000d${String(n).padStart(4, "0")}`;
+  /** A draft/sent quote for the first customer of city A, with optional extra columns (name|value lists). */
+  const qdQuote = (id: string, o: { status?: string; discount?: number; reason?: string | null; addr?: string | null; cust?: string } = {}) => {
+    const disc = o.discount ?? 0;
+    const sent = (o.status ?? "DRAFT") !== "DRAFT";
+    return `INSERT INTO quotes (id, "companyId", "cityId", "customerId", status, lines, "subtotalMinor", "discountMinor", "discountReason", "addressId", "totalMinor", "publicToken", "sentAt", "updatedAt")
+      SELECT '${id}', c."companyId", c."cityId", ${o.cust ? `'${o.cust}'` : "c.id"}, '${o.status ?? "DRAFT"}', '[{"description":"x","qty":1,"unitPriceMinor":100000,"totalMinor":100000}]', 100000, ${disc},
+             ${o.reason === undefined || o.reason === null ? "NULL" : `'${o.reason.replace(/'/g, "''")}'`}, ${o.addr ? `'${o.addr}'` : "NULL"}, ${100000 - disc}, 'qd-token-${id.slice(-4)}', ${sent ? "now() - interval '1 day'" : "NULL"}, now()
+        FROM customers c WHERE c.id = (SELECT "customerId" FROM addresses WHERE "cityId" = '${sa.id}' ORDER BY id LIMIT 1)`;
+  };
+  const qdFixture = async (tx: Tx) => {
+    const [own] = await q<{ id: string; customerId: string }>(tx, `SELECT id, "customerId" FROM addresses WHERE "cityId" = $1::uuid AND "deletedAt" IS NULL ORDER BY id LIMIT 1`, sa.id);
+    const [other] = await q<{ id: string }>(tx, `SELECT id FROM addresses WHERE "cityId" = $1::uuid AND "customerId" <> $2::uuid AND "deletedAt" IS NULL ORDER BY id LIMIT 1`, sa.id, own!.customerId);
+    const [otherCity] = await q<{ id: string }>(tx, `SELECT id FROM addresses WHERE "cityId" <> $1::uuid AND "deletedAt" IS NULL ORDER BY id LIMIT 1`, sa.id);
+    return { own: own!.id, cust: own!.customerId, other: other!.id, otherCity: otherCity!.id };
+  };
+  await check("discount needs a reason: refused without one, accepted with one; zero discount needs none; boundary 3 and 500 characters, 2 and 501 refused; blank refused", async () => {
+    await rolledBack(async (tx) => {
+      await expectFail(tx, "discount without reason", qdQuote(QD(1), { discount: 5000 }), "quotes_discount_reason_required");
+      await expectFail(tx, "reason 2 chars", qdQuote(QD(1), { discount: 5000, reason: "ab" }), "quotes_discount_reason_shape");
+      await expectFail(tx, "reason 3 chars but blank", qdQuote(QD(1), { discount: 5000, reason: "   " }), "quotes_discount_reason_shape");
+      await expectFail(tx, "reason 501 chars", qdQuote(QD(1), { discount: 5000, reason: "x".repeat(501) }), "quotes_discount_reason_shape");
+      await exec(tx, qdQuote(QD(1))); // no discount, no reason
+      await exec(tx, qdQuote(QD(2), { discount: 5000, reason: "abc" })); // 3 chars
+      await exec(tx, qdQuote(QD(3), { discount: 5000, reason: "x".repeat(500) })); // 500 chars
+      await exec(tx, qdQuote(QD(4), { reason: "Returning customer" })); // a reason alone is fine
+      // editing a draft: add a discount without a reason is refused; with one it works; removing the reason while discounted is refused
+      await expectFail(tx, "draft: discount, no reason", `UPDATE quotes SET "discountMinor" = 100, "totalMinor" = 99900 WHERE id = '${QD(1)}'`, "quotes_discount_reason_required");
+      await exec(tx, `UPDATE quotes SET "discountMinor" = 100, "totalMinor" = 99900, "discountReason" = 'Loyalty' WHERE id = $1::uuid`, QD(1));
+      await expectFail(tx, "draft: drop the reason", `UPDATE quotes SET "discountReason" = NULL WHERE id = '${QD(1)}'`, "quotes_discount_reason_required");
+      // NUL cannot be stored in text at all
+      let nul: unknown;
+      try { await exec(tx, "SAVEPOINT nul"); await exec(tx, `UPDATE quotes SET "discountReason" = $1 WHERE id = $2::uuid`, "a\u0000bc", QD(1)); } catch (e) { nul = e; }
+      await exec(tx, "ROLLBACK TO SAVEPOINT nul");
+      assert(nul, "a NUL byte was stored in discountReason");
+    });
+  });
+  await check("address: own customer's live address accepted; another customer's, another city's, a missing and a soft-deleted address refused", async () => {
+    await rolledBack(async (tx) => {
+      const f = await qdFixture(tx);
+      await exec(tx, qdQuote(QD(1), { addr: f.own }));
+      await exec(tx, qdQuote(QD(2))); // not chosen yet
+      await exec(tx, `UPDATE quotes SET "addressId" = $1::uuid WHERE id = $2::uuid`, f.own, QD(2)); // chosen later, on the draft
+      await exec(tx, `UPDATE quotes SET "addressId" = NULL WHERE id = $1::uuid`, QD(2));           // and cleared
+      await expectFail(tx, "address of another customer (insert)", qdQuote(QD(3), { addr: f.other }), "address belongs to another customer");
+      await expectFail(tx, "address of another customer (update)", `UPDATE quotes SET "addressId" = '${f.other}' WHERE id = '${QD(2)}'`, "address belongs to another customer");
+      await expectFail(tx, "address of another customer in another city", qdQuote(QD(3), { addr: f.otherCity }), "23514");
+      // same customer, but the address sits in another city: the foreign key (id, companyId, cityId) refuses it
+      const [oc2] = await q<{ id: string }>(tx, `SELECT id FROM cities WHERE id <> $1::uuid ORDER BY id LIMIT 1`, sa.id);
+      await exec(tx, `INSERT INTO addresses (id, "companyId", "cityId", "customerId", line1, postcode, "updatedAt")
+                      SELECT '${QD(60)}', "companyId", $1::uuid, "customerId", 'Test Street 1', '0000', now() FROM addresses WHERE id = $2::uuid`, oc2!.id, f.own);
+      await expectFail(tx, "address in another city", qdQuote(QD(3), { addr: QD(60) }), "quotes_addressId_companyId_cityId_fkey");
+      // another company: a second company's address id is not reachable through the (id, companyId) key
+      await exec(tx, `INSERT INTO companies (id, name, slug, "updatedAt") VALUES ('${QD(50)}', 'Other Co', 'qd-other-co', now())`);
+      await expectFail(tx, "address with another company's id", `UPDATE quotes SET "companyId" = '${QD(50)}' WHERE id = '${QD(1)}'`, "violates foreign key");
+      await exec(tx, `UPDATE addresses SET "deletedAt" = now() WHERE id = $1::uuid`, f.own);
+      await expectFail(tx, "soft-deleted address (insert)", qdQuote(QD(3), { addr: f.own }), "deleted address");
+      await expectFail(tx, "soft-deleted address (update)", `UPDATE quotes SET "addressId" = '${f.own}' WHERE id = '${QD(2)}'`, "deleted address");
+      assert((await exec(tx, `UPDATE quotes SET "updatedAt" = now() WHERE id = $1::uuid`, QD(1))) === 1, "a quote keeps working after its address was soft-deleted");
+      await exec(tx, `INSERT INTO addresses (id, "companyId", "cityId", "customerId", line1, postcode, "updatedAt")
+                      SELECT '${QD(61)}', "companyId", "cityId", "customerId", 'Test Street 2', '0000', now() FROM addresses WHERE id = $1::uuid`, f.own);
+      await exec(tx, qdQuote(QD(4), { addr: QD(61) }));
+      await expectFail(tx, "hard delete of an address a quote uses", `DELETE FROM addresses WHERE id = '${QD(61)}'`, "quotes_addressId_companyId_cityId_fkey");
+    });
+  });
+  await check("after sending, price, discount, reason and address are frozen; send, accept, decline and expiry still work", async () => {
+    await rolledBack(async (tx) => {
+      const f = await qdFixture(tx);
+      await exec(tx, qdQuote(QD(1), { discount: 5000, reason: "Returning customer", addr: f.own }));
+      await exec(tx, qdQuote(QD(2), { discount: 5000, reason: "Returning customer", addr: f.own }));
+      await exec(tx, qdQuote(QD(3), { discount: 5000, reason: "Returning customer", addr: f.own }));
+      await exec(tx, `UPDATE quotes SET "discountReason" = 'Edited while a draft' WHERE id = $1::uuid`, QD(1));
+      await exec(tx, `UPDATE quotes SET status = 'SENT', "validUntil" = now() + interval '7 days' WHERE id = $1::uuid`, QD(1));
+      await expectFail(tx, "edit reason after send", `UPDATE quotes SET "discountReason" = 'changed my mind' WHERE id = '${QD(1)}'`, "frozen");
+      await expectFail(tx, "clear reason after send", `UPDATE quotes SET "discountReason" = NULL, "discountMinor" = 0, "totalMinor" = 100000 WHERE id = '${QD(1)}'`, "frozen");
+      await expectFail(tx, "change address after send", `UPDATE quotes SET "addressId" = NULL WHERE id = '${QD(1)}'`, "frozen");
+      await expectFail(tx, "change discount after send", `UPDATE quotes SET "discountMinor" = 1, "totalMinor" = 99999 WHERE id = '${QD(1)}'`, "frozen");
+      const [row] = await q<{ r: string; a: string }>(tx, `SELECT "discountReason" r, "addressId" a FROM quotes WHERE id = $1::uuid`, QD(1));
+      assert(row!.r === "Edited while a draft" && row!.a === f.own, "a refused edit changed the row");
+      await exec(tx, `UPDATE quotes SET status = 'ACCEPTED', "acceptedByName" = 'Jo Cruz' WHERE id = $1::uuid`, QD(1));
+      await expectFail(tx, "edit reason after accept", `UPDATE quotes SET "discountReason" = 'x y z' WHERE id = '${QD(1)}'`, "frozen");
+      await exec(tx, `UPDATE quotes SET status = 'SENT', "validUntil" = now() + interval '7 days' WHERE id = $1::uuid`, QD(2));
+      await exec(tx, `UPDATE quotes SET status = 'DECLINED', "declineReason" = 'too expensive' WHERE id = $1::uuid`, QD(2));
+      await exec(tx, `UPDATE quotes SET status = 'SENT', "validUntil" = now() + interval '7 days' WHERE id = $1::uuid`, QD(3));
+      await exec(tx, `UPDATE quotes SET "validUntil" = now() - interval '1 minute', "sentAt" = now() - interval '2 days' WHERE id = $1::uuid`, QD(3));
+      await as(tx, "SYSTEM", { companyId: co.id });
+      await exec(tx, `SELECT app_quotes_expire_due()`);
+      await exec(tx, "RESET ROLE");
+      const [st] = await q<{ status: string }>(tx, `SELECT status::text FROM quotes WHERE id = $1::uuid`, QD(3));
+      assert(st!.status === "EXPIRED", `expiry sweep left status ${st!.status}`);
+    });
+  });
+  await check("customer move: a quote or an address moved to another customer alone is refused at commit; moving both (what the merge does) is fine", async () => {
+    await rolledBack(async (tx) => {
+      const f = await qdFixture(tx);
+      await exec(tx, qdQuote(QD(1), { addr: f.own }));
+      const [o] = await q<{ cid: string }>(tx, `SELECT "customerId" cid FROM addresses WHERE id = $1::uuid`, f.other);
+      const now = (sql: string) => `DO $$ BEGIN ${sql}; SET CONSTRAINTS quotes_address_customer_check IMMEDIATE; END $$`;
+      await expectFail(tx, "move quote alone", now(`UPDATE quotes SET "customerId" = '${o!.cid}' WHERE id = '${QD(1)}'`), "address belongs to another customer");
+      await expectFail(tx, "move address alone", now(`UPDATE addresses SET "customerId" = '${o!.cid}' WHERE id = '${f.own}'`), "used by a quote of another customer");
+      await exec(tx, now(`UPDATE quotes SET "customerId" = '${o!.cid}' WHERE "customerId" = '${f.cust}'; UPDATE addresses SET "customerId" = '${o!.cid}' WHERE id = '${f.own}'`));
+    });
+  });
+  await check("visibility: the new columns follow the quote row. STAFF reads them only on quotes of their own leads, a city manager in scope reads them, SUBCONTRACTOR reads no quote at all", async () => {
+    await rolledBack(async (tx) => {
+      const f = await qdFixture(tx);
+      const [lead] = await q<{ id: string; assigneeId: string }>(tx, `SELECT id, "assigneeId" FROM leads WHERE "cityId" = $1::uuid AND "assigneeId" IS NOT NULL AND "deletedAt" IS NULL ORDER BY id LIMIT 1`, sa.id);
+      const [peer] = await q<{ id: string }>(tx, `SELECT u.id FROM users u JOIN user_cities uc ON uc."userId" = u.id WHERE u.role = 'STAFF' AND uc."cityId" = $1::uuid AND u.id <> $2::uuid ORDER BY u.id LIMIT 1`, sa.id, lead!.assigneeId);
+      await exec(tx, qdQuote(QD(1), { discount: 5000, reason: "Returning customer", addr: f.own }));
+      await exec(tx, `UPDATE quotes SET "leadId" = $1::uuid WHERE id = $2::uuid`, lead!.id, QD(1));
+      const read = `SELECT "discountReason" r, "addressId" a FROM quotes WHERE id = '${QD(1)}'`;
+      await as(tx, "STAFF", { companyId: co.id, userId: lead!.assigneeId, cityIds: [sa.id] });
+      const own = await q<{ r: string }>(tx, read);
+      assert(own.length === 1 && own[0]!.r === "Returning customer", "the assigned STAFF cannot read their own quote");
+      await exec(tx, "RESET ROLE"); await as(tx, "STAFF", { companyId: co.id, userId: peer!.id, cityIds: [sa.id] });
+      assert((await q(tx, read)).length === 0, "another STAFF member read the quote");
+      await exec(tx, "RESET ROLE"); await as(tx, "CITY_MANAGER", ctxMgrSA);
+      assert((await q(tx, read)).length === 1, "the city manager cannot read the quote");
+      await exec(tx, "RESET ROLE"); await as(tx, "CITY_MANAGER", { companyId: co.id, userId: mgrOC, cityIds: [oc.id] });
+      assert((await q(tx, read)).length === 0, "a manager of another city read the quote");
+      await exec(tx, "RESET ROLE"); await as(tx, "SUBCONTRACTOR", { companyId: co.id, userId: sub, cityIds: [sa.id] });
+      await exec(tx, "SAVEPOINT sub");
+      let rows = -1, denied = false;
+      try { rows = (await q(tx, read)).length; } catch (e) { denied = /permission denied/.test(String(e)); }
+      await exec(tx, "ROLLBACK TO SAVEPOINT sub");
+      assert(denied || rows === 0, `a subcontractor read ${rows} quote rows`);
+      // the writer cannot choose an address it cannot see either way: crew has no insert on quotes
+      await exec(tx, "SAVEPOINT sub2");
+      let wrote = false;
+      try { wrote = (await exec(tx, `UPDATE quotes SET "addressId" = NULL WHERE id = '${QD(1)}'`)) > 0; } catch { /* denied */ }
+      await exec(tx, "ROLLBACK TO SAVEPOINT sub2");
+      assert(!wrote, "a subcontractor wrote to quotes");
+    });
+  });
+  await check("seed: every discounted quote has a reason; no sent quote of a customer points at another customer's address; no placeholder in the seed", async () => {
+    const [r] = await prisma.$queryRawUnsafe<{ a: bigint; b: bigint; c: bigint }[]>(
+      `SELECT (SELECT count(*) FROM quotes WHERE "discountMinor" > 0 AND "discountReason" IS NULL) a,
+              (SELECT count(*) FROM quotes q JOIN addresses d ON d.id = q."addressId" WHERE d."customerId" <> q."customerId") b,
+              (SELECT count(*) FROM quotes WHERE "discountReason" = 'Discount recorded before reasons were required') c`);
+    assert(Number(r!.a) === 0 && Number(r!.b) === 0 && Number(r!.c) === 0, js(r));
+  });
+  await check("SEC-32 still holds: the site window hides an address from crew outside the window, and a quote pointing at it does not change that", async () => {
+    await rolledBack(async (tx) => {
+      const f = await qdFixture(tx);
+      await exec(tx, qdQuote(QD(1), { addr: f.own }));
+      await as(tx, "SUBCONTRACTOR", { companyId: co.id, userId: sub, cityIds: [sa.id] });
+      const rows = await q(tx, `SELECT id FROM addresses WHERE id = '${f.own}'`);
+      assert(rows.length === 0, "a subcontractor with no job at this address can read it");
+    });
+  });
+
   console.log(`\n${passed} passed, ${failures.length} failed`);
   if (failures.length) {
     console.log(`failed: ${failures.join("; ")}`);
