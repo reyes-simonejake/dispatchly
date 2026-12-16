@@ -250,7 +250,9 @@ describe("job state machine and crew", () => {
     await post("staff1", `/jobs/${jobId}/reopen`, { reason: "Missed a room" }).expect(403);
     await post("staff1", `/jobs/${jobId}/cancel`, { reason: "nope" }).expect(403);
     expect((await post("mgrA", `/jobs/${jobId}/reopen`).expect(400)).body.code).toBe("validation_failed"); // SEC-35: a reason is required
-    await post("mgrA", `/jobs/${jobId}/reopen`, { reason: "Customer reported a missed room" }).expect(200);
+    // The crew has an overlapping, overridden booking on this day (booked above), so the reopen clashes: 409 until a manager gives a reason.
+    expect((await post("mgrA", `/jobs/${jobId}/reopen`, { reason: "Customer reported a missed room" }).expect(409)).body.code).toBe("schedule_conflict");
+    await post("mgrA", `/jobs/${jobId}/reopen`, { reason: "Customer reported a missed room", override: { reason: "Crew is on site anyway" } }).expect(200);
     const row = await owner.auditLog.findFirst({ where: { entity: "job", entityId: jobId, reason: "Customer reported a missed room" } });
     expect(row?.before).toMatchObject({ status: "DONE", completedAt: before?.completedAt?.toISOString(), onSiteMinutes: before?.onSiteMinutes });
     const detail = await get("mgrA", `/jobs/${jobId}`).expect(200);
