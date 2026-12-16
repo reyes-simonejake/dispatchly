@@ -4,8 +4,10 @@
 --   quotes."addressId"       the service location chosen at quote time. NULL = not chosen yet.
 --
 -- RULES
---   * A discount needs a reason: discountMinor > 0 requires discountReason (CHECK quotes_discount_reason_required).
---     A reason without a discount is allowed (a draft being edited). NUL cannot be stored in a PostgreSQL text value at all
+--   * The reason, when present, is 3..500 characters (CHECK quotes_discount_reason_shape). A discount WITHOUT a reason is still accepted
+--     here (EXPAND step): the API does not send a reason yet. The rule "discount > 0 needs a reason" plus the backfill of legacy rows is the
+--     CONTRACT step, a later migration opened after the backend change that sends discountReason is merged
+--     (see handoffs/2026-12-16-db-to-backend-quote-discount-reason-address.md). NUL cannot be stored in a PostgreSQL text value at all
 --     (the server answers 22021), so the API must refuse it first (safeText); there is no CHECK for it because none is possible.
 --   * The address must be a LIVE address of the quote's OWN customer, company and city:
 --       - FK ("addressId","companyId","cityId") -> addresses("id","companyId","cityId") (unique key already exists): another
@@ -19,10 +21,7 @@
 --   * Once the quote leaves DRAFT, discountReason and addressId freeze with the price (quotes_guard extended; same 23514 error as
 --     the price freeze). Sending, accepting, declining and expiry do not touch them and still work.
 --
--- EXISTING ROWS. Rows with discountMinor > 0 and no reason exist (seed, dev data). NOT VALID would not help: PostgreSQL still checks a
--- NOT VALID CHECK on every UPDATE of such a row, so a legacy quote could not even be accepted. So they are BACKFILLED with the placeholder
--- 'Discount recorded before reasons were required' (46 chars, plain, recognisable) and the CHECKs are added fully validated. The backfill
--- runs BEFORE the freeze is extended (a sent quote could not be updated afterwards). It does not change price, status or updatedAt.
+-- EXISTING ROWS: nothing to backfill in this step (both columns are new and nullable, the only CHECK allows NULL).
 --
 -- RLS: unchanged. The policies are per row, not per column: quotes stay closed to SUBCONTRACTOR (no policy) and STAFF sees only quotes of
 -- their own leads (SEC-17); the new columns inherit that. The SEC-32 address window (20261215000300) is untouched; the guard function
@@ -32,12 +31,8 @@
 ALTER TABLE "quotes" ADD COLUMN "discountReason" TEXT;
 ALTER TABLE "quotes" ADD COLUMN "addressId" UUID;
 
-UPDATE "quotes" SET "discountReason" = 'Discount recorded before reasons were required'
- WHERE "discountMinor" > 0 AND "discountReason" IS NULL;
-
 ALTER TABLE "quotes" ADD CONSTRAINT quotes_discount_reason_shape CHECK (
   "discountReason" IS NULL OR (char_length(btrim("discountReason")) >= 3 AND char_length("discountReason") <= 500));
-ALTER TABLE "quotes" ADD CONSTRAINT quotes_discount_reason_required CHECK ("discountMinor" = 0 OR "discountReason" IS NOT NULL);
 
 ALTER TABLE "quotes" ADD CONSTRAINT "quotes_addressId_companyId_cityId_fkey"
   FOREIGN KEY ("addressId", "companyId", "cityId") REFERENCES "addresses"("id", "companyId", "cityId") ON DELETE RESTRICT ON UPDATE RESTRICT;
@@ -118,6 +113,6 @@ DROP TRIGGER quotes_address_customer_check ON "addresses"; DROP TRIGGER quotes_a
 DROP FUNCTION quotes_address_customer_check();
 DROP TRIGGER quotes_address_guard ON "quotes"; DROP FUNCTION quotes_address_guard();
 ALTER TABLE "quotes" DROP CONSTRAINT "quotes_addressId_companyId_cityId_fkey";
-ALTER TABLE "quotes" DROP CONSTRAINT quotes_discount_reason_required, DROP CONSTRAINT quotes_discount_reason_shape;
+ALTER TABLE "quotes" DROP CONSTRAINT quotes_discount_reason_shape;
 ALTER TABLE "quotes" DROP COLUMN "addressId", DROP COLUMN "discountReason";
-(the placeholder backfill is not undone: the column it filled is dropped.) */
+*/

@@ -2818,9 +2818,9 @@ async function main() {
     const [otherCity] = await q<{ id: string }>(tx, `SELECT id FROM addresses WHERE "cityId" <> $1::uuid AND "deletedAt" IS NULL ORDER BY id LIMIT 1`, sa.id);
     return { own: own!.id, cust: own!.customerId, other: other!.id, otherCity: otherCity!.id };
   };
-  await check("discount needs a reason: refused without one, accepted with one; zero discount needs none; boundary 3 and 500 characters, 2 and 501 refused; blank refused", async () => {
+  await check("discount reason: when present 3 to 500 characters (2, blank and 501 refused, 3 and 500 accepted); a discount without a reason is still accepted until the contract migration", async () => {
     await rolledBack(async (tx) => {
-      await expectFail(tx, "discount without reason", qdQuote(QD(1), { discount: 5000 }), "quotes_discount_reason_required");
+      await exec(tx, qdQuote(QD(9), { discount: 5000 })); // EXPAND step: the API does not send a reason yet
       await expectFail(tx, "reason 2 chars", qdQuote(QD(1), { discount: 5000, reason: "ab" }), "quotes_discount_reason_shape");
       await expectFail(tx, "reason 3 chars but blank", qdQuote(QD(1), { discount: 5000, reason: "   " }), "quotes_discount_reason_shape");
       await expectFail(tx, "reason 501 chars", qdQuote(QD(1), { discount: 5000, reason: "x".repeat(501) }), "quotes_discount_reason_shape");
@@ -2828,10 +2828,10 @@ async function main() {
       await exec(tx, qdQuote(QD(2), { discount: 5000, reason: "abc" })); // 3 chars
       await exec(tx, qdQuote(QD(3), { discount: 5000, reason: "x".repeat(500) })); // 500 chars
       await exec(tx, qdQuote(QD(4), { reason: "Returning customer" })); // a reason alone is fine
-      // editing a draft: add a discount without a reason is refused; with one it works; removing the reason while discounted is refused
-      await expectFail(tx, "draft: discount, no reason", `UPDATE quotes SET "discountMinor" = 100, "totalMinor" = 99900 WHERE id = '${QD(1)}'`, "quotes_discount_reason_required");
+      await exec(tx, `UPDATE quotes SET "discountMinor" = 100, "totalMinor" = 99900 WHERE id = $1::uuid`, QD(1)); // discount, no reason: allowed for now
       await exec(tx, `UPDATE quotes SET "discountMinor" = 100, "totalMinor" = 99900, "discountReason" = 'Loyalty' WHERE id = $1::uuid`, QD(1));
-      await expectFail(tx, "draft: drop the reason", `UPDATE quotes SET "discountReason" = NULL WHERE id = '${QD(1)}'`, "quotes_discount_reason_required");
+      await exec(tx, `UPDATE quotes SET "discountReason" = NULL WHERE id = $1::uuid`, QD(1));
+      await exec(tx, `UPDATE quotes SET "discountReason" = 'Loyalty' WHERE id = $1::uuid`, QD(1));
       // NUL cannot be stored in text at all
       let nul: unknown;
       try { await exec(tx, "SAVEPOINT nul"); await exec(tx, `UPDATE quotes SET "discountReason" = $1 WHERE id = $2::uuid`, "a\u0000bc", QD(1)); } catch (e) { nul = e; }
@@ -2936,7 +2936,7 @@ async function main() {
       assert(!wrote, "a subcontractor wrote to quotes");
     });
   });
-  await check("seed: every discounted quote has a reason; no sent quote of a customer points at another customer's address; no placeholder in the seed", async () => {
+  await check("seed: every discounted quote carries a reason; no sent quote of a customer points at another customer's address; no placeholder in the seed", async () => {
     const [r] = await prisma.$queryRawUnsafe<{ a: bigint; b: bigint; c: bigint }[]>(
       `SELECT (SELECT count(*) FROM quotes WHERE "discountMinor" > 0 AND "discountReason" IS NULL) a,
               (SELECT count(*) FROM quotes q JOIN addresses d ON d.id = q."addressId" WHERE d."customerId" <> q."customerId") b,
