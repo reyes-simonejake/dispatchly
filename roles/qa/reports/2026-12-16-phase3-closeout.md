@@ -21,6 +21,10 @@ Branch `qa/phase3-closeout`, based on main `c6b8141` (#62, #64, #65, #66, #70, #
 - SEC-34: `prisma/race-check.ts` still runs on current main and prints `OK: the second booking was refused; only C and the overridden B remain, A was not booked`, on PGlite only (no Docker or Postgres here). Handoff to devops with the exact CI step: `handoffs/2026-12-16-qa-to-devops-race-check.md`.
 - gitleaks is not installed here; I added no secrets, only obviously fake constants ("Gate code is 0000 (qa fixture)", "Mila Qa-Contact") and reused the existing seed-password constant. `.gitleaksignore` untouched.
 
+## Fixed after the first CI run on this PR
+- `e2e-real` caught two things my local runs did not: (1) `real/story.spec.ts` "another city's manager can open neither the inquiry nor the customer": the customer search box writes the address bar 200 ms after typing (replace), which on a slow runner wiped the next step's `pushState` (`?open=`). The test now waits for `?q=` first (pre-existing flake, unrelated to the new specs). (2) The reopen-from-the-sheet test got a 409 on CI: the seed's subcontractor has active jobs near today and a reopen may not overlap another active job (database exclusion). The UI tests now pick a free slot found with an owner read (`freeRecentStart`).
+- `dependency-review` and `secret-scan` fail with a 403 "Resource not accessible by integration" (the workflow token cannot read PR commits or the dependency diff). Not caused by this PR (no dependency changed); devops has `devops/security-workflow-403` open for it.
+
 ## Defect found (backend)
 `POST /jobs/:id/reopen` on a SCHEDULED job answers 200 and starts the job (it only calls the normal transition to IN_PROGRESS), although the route is documented "only a DONE job can be reopened" (409). Test is `test.fail` (passes while the bug exists): `e2e/real/reopen.spec.ts`, handoff `handoffs/2026-12-16-qa-to-backend-reopen-scheduled.md`. IN_PROGRESS and CANCELLED correctly answer 409.
 

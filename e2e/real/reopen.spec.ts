@@ -6,7 +6,7 @@
 import { randomInt } from "node:crypto";
 import { expect, request as playwrightRequest, test, type APIRequestContext } from "@playwright/test";
 import { newContext, signIn, USERS } from "../fixtures/real";
-import { body, bookJob, type Caller, closeOwner, finishJob, firstCustomerId, inHours, ownerRows, ownerUpdateJob, signInAs } from "../fixtures/jobs";
+import { body, bookJob, type Caller, closeOwner, finishJob, firstCustomerId, freeRecentStart, inHours, ownerRows, ownerUpdateJob, signInAs } from "../fixtures/jobs";
 
 test.describe.configure({ mode: "serial" });
 
@@ -119,12 +119,12 @@ test.describe("the API", () => {
 });
 
 test.describe("on screen (manager, real API)", () => {
-  /** The board only shows jobs from the last 7 days to the next 15, so a finished test job is moved a few days back, to a random hour. */
+  /** The board only shows jobs from the last 7 days to the next 15, so a finished test job is moved to a free slot a few days back (a reopen must not overlap the person's other active jobs). */
   async function recentFinishedJob() {
     const job = await finishedJob();
-    const days = randomInt(1, 6);
-    const hour = randomInt(0, 20);
-    await ownerUpdateJob(job.jobId, `"scheduledStart" = date_trunc('day', now()) - interval '${days} days' + interval '${hour} hours', "scheduledEnd" = date_trunc('day', now()) - interval '${days} days' + interval '${hour + 2} hours', "startedAt" = date_trunc('day', now()) - interval '${days} days' + interval '${hour} hours', "completedAt" = date_trunc('day', now()) - interval '${days} days' + interval '${hour + 2} hours'`);
+    const start = await freeRecentStart(sub.userId);
+    const at = (plusHours: number) => `'${new Date(start.getTime() + plusHours * 3_600_000).toISOString()}'::timestamptz`;
+    await ownerUpdateJob(job.jobId, `"scheduledStart" = ${at(0)}, "scheduledEnd" = ${at(2)}, "startedAt" = ${at(0)}, "completedAt" = ${at(2)}`);
     return job;
   }
 

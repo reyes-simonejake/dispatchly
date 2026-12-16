@@ -135,3 +135,22 @@ export async function closeOwner() {
   await owner?.$disconnect();
   owner = undefined;
 }
+
+/**
+ * A start time within the last 6 days (the jobs board shows the last 7) at which `userId` has no active job within 3 hours either side, found
+ * with a read as the owner. A reopen puts a finished job back among the person's active jobs, and the database refuses an overlap (409).
+ */
+export async function freeRecentStart(userId: string): Promise<Date> {
+  const busy = (
+    await ownerRows<{ s: Date; e: Date }>(
+      `SELECT j."scheduledStart" AS s, j."scheduledEnd" AS e FROM jobs j JOIN job_assignments a ON a."jobId" = j.id WHERE a."userId" = $1::uuid AND j."deletedAt" IS NULL AND j.status NOT IN ('DONE', 'PAID', 'CANCELLED')`,
+      userId,
+    )
+  ).map((r) => [new Date(r.s).getTime() - 3 * 3_600_000, new Date(r.e).getTime() + 3 * 3_600_000] as const);
+  const midnight = Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate());
+  for (let i = 0; i < 500; i++) {
+    const start = midnight - randomInt(1, 7) * 86_400_000 + randomInt(0, 21) * 3_600_000 + randomInt(0, 4) * 900_000;
+    if (!busy.some(([from, to]) => start < to && start + 2 * 3_600_000 > from)) return new Date(start);
+  }
+  throw new Error(`no free slot in the last 6 days for ${userId}`);
+}
