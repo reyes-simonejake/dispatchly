@@ -30,3 +30,6 @@ OSV-Scanner has no severity threshold (it fails on any advisory, medium/low incl
 
 ## Roll back
 Revert the PR. To restore the old check you would need Code Security enabled on the repo.
+
+## Extra fix found by this PR's own run
+`secret-scan` (gitleaks) failed on every pull_request with 403 on `GET /pulls/N/commits`: the workflow-level `contents: read` is not enough. Added job-level `permissions: contents: read, pull-requests: read` to `secret-scan` only (read-only, no write, no comments). Push and schedule runs were unaffected, which is why it was not seen on main.
