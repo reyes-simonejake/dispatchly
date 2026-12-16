@@ -140,7 +140,9 @@ async function toError(response: Response): Promise<ApiError> {
   const said = __USE_MOCKS__ && typeof body.title === "string" ? body.title : typeof body.detail === "string" ? body.detail : undefined;
   const retry = Number(response.headers.get("retry-after"));
   const waited = retry > 0 && code === "too_many_requests" ? `Too many tries. Please try again in ${formatWait(retry)}.` : undefined;
-  const message = waited || (code && MESSAGES[code]) || (response.status < 500 && response.status !== 404 && said) || (__USE_MOCKS__ && said) || fallback;
+  // SEC-30: the API refuses a NUL character (U+0000) in any text with a 400. Say it in plain words instead of showing the raw message.
+  const nul = response.status === 400 && /\bnul\b|\\u0000|null character/i.test(`${typeof body.detail === "string" ? body.detail : ""} ${typeof body.title === "string" ? body.title : ""}`);
+  const message = (nul && "Some text has an unusual hidden character that can’t be saved. Remove it, or retype that text, and try again.") || waited || (code && MESSAGES[code]) || (response.status < 500 && response.status !== 404 && said) || (__USE_MOCKS__ && said) || fallback;
   const fields = Array.isArray(body.errors) ? (body.errors as ApiError["fields"]) : [];
   const extra = Array.isArray(body.conflicts) ? { conflicts: body.conflicts, overrideAllowed: body.overrideAllowed === true } : {};
   return new ApiError(response.status, message, code, fields, retry > 0 ? retry : undefined, extra);
