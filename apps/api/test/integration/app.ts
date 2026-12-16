@@ -3,9 +3,14 @@ import { Test, type TestingModuleBuilder } from "@nestjs/testing";
 import { AppModule } from "../../src/app.module.js";
 import { configureApp } from "../../src/setup-app.js";
 import { APP_CONFIG, type AppConfig } from "../../src/config/config.module.js";
+import { QUOTE_MESSAGE_PORT } from "../../src/quotes/quote-message.js";
+import { FakeQuoteMessages } from "./fake-queue.js";
 import { DB_URL, F, randomSecret } from "./support.js";
 
 /** Boots the real AppModule against the real (test) database, the way main.ts does. No Redis unless a test asks for a worker. */
+/** The recording stand-in for the quote-message queue (no Redis). Tests read `quoteMessages.jobs` and run the job by hand with `QuotesService.writeSentMessage`. */
+export const quoteMessages = new FakeQuoteMessages();
+
 export async function bootApp(
   customise: (b: TestingModuleBuilder) => TestingModuleBuilder = (b) => b,
   env: Record<string, string> = {},
@@ -23,7 +28,7 @@ export async function bootApp(
     LOGIN_DEFAULT_COMPANY_SLUG: F.slug,
     ...env,
   });
-  const moduleRef = await customise(Test.createTestingModule({ imports: [AppModule] })).compile();
+  const moduleRef = await customise(Test.createTestingModule({ imports: [AppModule] }).overrideProvider(QUOTE_MESSAGE_PORT).useValue(quoteMessages)).compile();
   const app = moduleRef.createNestApplication({ logger: false });
   const config = app.get<AppConfig>(APP_CONFIG);
   configureApp(app, config);
