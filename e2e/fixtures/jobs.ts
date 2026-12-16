@@ -5,9 +5,8 @@
 import { randomInt } from "node:crypto";
 import { createRequire } from "node:module";
 import { type APIRequestContext, type APIResponse, expect } from "@playwright/test";
-import { API_URL, bearer, CITY, SERVICE } from "./real";
+import { API_URL, bearer, CITY, PASSWORD, SERVICE } from "./real";
 
-const PASSWORD = process.env.SEED_PASSWORD ?? "demo-password";
 const COMPANY = "lumbayan-demo";
 
 export interface Caller {
