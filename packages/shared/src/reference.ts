@@ -1,13 +1,22 @@
 import { z } from "zod";
-import { Uuid } from "./common.js";
+import { IsoDateTime, Uuid } from "./common.js";
 import { Role } from "./enums.js";
 
 /** Owner: backend. An id and the name to show for it. */
 export const NamedRef = z.object({ id: Uuid, name: z.string() });
 export type NamedRef = z.infer<typeof NamedRef>;
 
+/** Owner: backend. How many days ahead `AssignablePerson.workingWindows` look. */
+export const REFERENCE_AVAILABILITY_DAYS = 14;
+
 /** Owner: backend. Someone a lead can be assigned to. No contact details, pay or capacity. */
-export const AssignablePerson = NamedRef.extend({ role: Role, cityIds: z.array(Uuid).max(50), serviceIds: z.array(Uuid).max(100) });
+export const AssignablePerson = NamedRef.extend({
+  role: Role,
+  cityIds: z.array(Uuid).max(50),
+  serviceIds: z.array(Uuid).max(100),
+  /** Additive. The person's working windows (UTC) that overlap the next REFERENCE_AVAILABILITY_DAYS days, soonest first, for suggestions. Not time off or booked jobs: use `/schedule/check`. */
+  workingWindows: z.array(z.object({ startsAt: IsoDateTime, endsAt: IsoDateTime })).max(60),
+});
 export type AssignablePerson = z.infer<typeof AssignablePerson>;
 
 /**

@@ -66,3 +66,18 @@ export function visibleStatus(q: { status: QuoteStatus; validUntil: Date | null 
 export function firstNameOf(name: string): string {
   return name.trim().split(/\s+/)[0] ?? "";
 }
+
+export interface PriceItemService {
+  id: string;
+  serviceId: string;
+  kind: string;
+}
+
+/**
+ * Pure. The service a quote is for: the service of its first BASE price-list line, else of its first price-list line. Null when every line is
+ * custom. A service is stored through the price items on the lines (the quote has no service column).
+ */
+export function serviceIdOfLines(lines: ReadonlyArray<{ priceItemId: string | null }>, items: ReadonlyMap<string, PriceItemService>): string | null {
+  const found = lines.flatMap((l) => (l.priceItemId && items.has(l.priceItemId) ? [items.get(l.priceItemId)!] : []));
+  return (found.find((i) => i.kind === "BASE") ?? found[0])?.serviceId ?? null;
+}

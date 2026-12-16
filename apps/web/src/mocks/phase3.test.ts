@@ -43,6 +43,15 @@ describe("phase 3 mock follows the contract", () => {
     }
   });
 
+  it("hides the address outside the SEC-32 window and never leaks a part of it", () => {
+    const views = dbMod.getDb().jobs.slice(0, 80).map((j) => mod.crewViewOf(j));
+    const hidden = views.filter((v) => !v.site.visible);
+    expect(hidden.length).toBeGreaterThan(0);
+    expect(views.some((v) => v.site.visible)).toBe(true);
+    for (const v of hidden) expect(v.address).toBeNull();
+    for (const v of views.filter((x) => x.site.visible)) expect(v.address).not.toBeNull();
+  });
+
   it("every seeded quote shows to customers in the public shape, and totals add up", () => {
     const quotes = data.getP3().quotes;
     expect(quotes.length).toBeGreaterThan(4);
