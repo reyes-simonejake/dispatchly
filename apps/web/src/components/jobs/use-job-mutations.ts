@@ -54,7 +54,13 @@ export function useJobMutations() {
           if (timeChanged) await p3.jobs.reschedule(job.id, { startsAt, endsAt, ...ov });
           return;
         }
-        // Handing the job to someone else: the old lead steps off first, so only the new person is checked at the new time.
+        // Same time, new person (the lane drag): one call. The old person leaves and the new one takes the lead in the same step,
+        // and only the new person is checked, so there is nothing to put back if it is refused.
+        if (!timeChanged && job.assigneeId) {
+          await p3.jobs.reassign(job.id, { fromUserId: job.assigneeId, toUserId: assigneeId, ...ov });
+          return;
+        }
+        // A new person and a new time: the old lead steps off first, so only the new person is checked at the new time.
         // If a step is refused, everything is put back, so the job is never left without a cleaner.
         let moved = false;
         if (job.assigneeId) {
