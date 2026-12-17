@@ -10,7 +10,7 @@ import { formatTime } from "@/lib/format";
 import { invalidate, patchLists, replaceById, undoToast } from "@/lib/optimistic";
 import { useSession } from "@/lib/session";
 
-type StatusVars = { job: Pick<Job, "id" | "customerName" | "status">; to: "IN_PROGRESS" | "DONE"; reopen?: { reason: string } };
+type StatusVars = { job: Pick<Job, "id" | "customerName" | "status">; to: "IN_PROGRESS" | "DONE" };
 type ScheduleVars = { job: Job; startsAt: string; endsAt: string; assigneeId: string; message: string; warning?: string; undo?: boolean };
 
 const quiet = (e: unknown) => !(e instanceof ConflictDeclined);
@@ -27,13 +27,26 @@ export function useJobMutations() {
   const settle = () => invalidate(queryClient, persona.id, "jobs", "dashboard", "invoices", "notifications");
 
   const status = useMutation({
-    mutationFn: ({ job, to, reopen }: StatusVars) => (reopen ? p3.jobs.reopen(job.id, reopen) : p3.jobs.transition(job.id, { to })),
+    mutationFn: ({ job, to }: StatusVars) => p3.jobs.transition(job.id, { to }),
     onMutate: async ({ job, to }) => ({ rollback: await patchLists<Job>(queryClient, key, replaceById<Job>(job.id, { status: to as JobStatus })) }),
     onError: (e, _v, ctx) => {
       ctx?.rollback();
       toast.error(e.message);
     },
-    onSuccess: (_j, { job, to, reopen }) => toast.success(reopen ? `${job.customerName} is open again` : `${job.customerName}: ${JOB_STATUS[to].label}`),
+    onSuccess: (_j, { job, to }) => toast.success(`${job.customerName}: ${JOB_STATUS[to].label}`),
+    onSettled: settle,
+  });
+
+  /**
+   * Reopen a finished job. Not optimistic: the API may answer 409 `schedule_conflict`, which the reopen dialog shows and a manager may
+   * override, so nothing moves on screen until the job really is open again. Errors are left to the dialog.
+   */
+  const reopen = useMutation({
+    mutationFn: ({ job, reason, override }: { job: Pick<Job, "id" | "customerName">; reason: string; override?: { reason: string } }) => p3.jobs.reopen(job.id, { reason, ...(override ? { override } : {}) }),
+    onSuccess: async (_j, { job }) => {
+      await patchLists<Job>(queryClient, key, replaceById<Job>(job.id, { status: "IN_PROGRESS" as JobStatus }));
+      toast.success(`${job.customerName} is open again`);
+    },
     onSettled: settle,
   });
 
@@ -102,5 +115,5 @@ export function useJobMutations() {
     onSettled: settle,
   });
 
-  return { status, schedule, cancel };
+  return { status, schedule, cancel, reopen };
 }
