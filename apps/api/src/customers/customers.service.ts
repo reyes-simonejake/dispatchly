@@ -35,6 +35,7 @@ import {
 import { AUTOMATIC_DECISIONS } from "../leads/lead-mapper.js";
 import { isIntakeEcho } from "../leads/intake-echo.js";
 import { staffMaySeeEvent } from "../leads/staff-events.js";
+import { siteVisibleJobWhere } from "../jobs/site-window.js";
 
 const notFound = () => new ProblemException({ type: "about:blank", title: "Not Found", status: 404, detail: "The customer does not exist or you cannot access it.", code: "not_found" });
 
@@ -86,15 +87,16 @@ export function customerSearchWhere(q: string): Prisma.CustomerWhereInput {
 }
 
 /**
- * Pure (SEC-17). STAFF reach a customer only through a lead assigned to them or a job they are on. Others are
- * narrowed by city through RLS alone. RLS repeats the staff rule.
+ * Pure (SEC-17, SEC-40). STAFF reach a customer only through a lead assigned to them (any status, any age, as in the database) or a job
+ * they are on whose SEC-32 site window is open at `now` (`siteVisibleJobWhere`, the same rule and constants as the crew routes). Others
+ * are narrowed by city through RLS alone. RLS repeats the staff rule (`app_staff_customer_ids()`); the API never relies on it alone.
  */
-export function customerScopeWhere(principal: Pick<Principal, "role" | "userId">): Prisma.CustomerWhereInput {
+export function customerScopeWhere(principal: Pick<Principal, "role" | "userId">, now: Date = new Date()): Prisma.CustomerWhereInput {
   if (principal.role !== "STAFF") return {};
   return {
     OR: [
       { leads: { some: { assigneeId: principal.userId, deletedAt: null } } },
-      { jobs: { some: { deletedAt: null, assignments: { some: { userId: principal.userId } } } } },
+      { jobs: { some: { deletedAt: null, assignments: { some: { userId: principal.userId } }, ...siteVisibleJobWhere(now) } } },
     ],
   };
 }
@@ -163,7 +165,7 @@ export class CustomersService {
     });
   }
 
-  /** The customer's saved addresses, newest first (same customer scope as `get`; address rows are also RLS-limited). */
+  /** The customer's saved addresses, newest first. Managers and admins only (SEC-39, role guard on the route); same customer scope as `get`. */
   async addresses(id: string, principal: Principal): Promise<CustomerAddress[]> {
     const tx = this.db.tx;
     const exists = await tx.customer.findFirst({ where: { id, deletedAt: null, mergedIntoId: null, AND: customerScopeWhere(principal) }, select: { id: true } });
