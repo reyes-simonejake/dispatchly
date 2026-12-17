@@ -88,10 +88,10 @@ describe("GET /customers/:id/addresses", () => {
     expect(r.body.find((a: { id: string }) => a.id === P.addr1)).toMatchObject({ label: "Home", line1: "12 Mabini St", postcode: "6000", contactName: "Teresa", accessNotes: "Gate code 1234", cityId: F.cityA });
     expect(Object.keys(r.body[0]).sort()).toEqual(["accessNotes", "cityId", "contactName", "id", "label", "latitude", "line1", "line2", "longitude", "postcode"]);
   });
-  it("is 404 for another city, for STAFF without a link to the customer, and 403 for a subcontractor", async () => {
+  it("is 404 for another city, and 403 for STAFF (even with an open lead) and a subcontractor (SEC-39: managers only)", async () => {
     await get("mgrB", `/customers/${P.customer}/addresses`).expect(404);
-    await get("staff2", `/customers/${P.customer}/addresses`).expect(404);
-    expect((await get("staff1", `/customers/${P.customer}/addresses`).expect(200)).body).toHaveLength(2); // staff1 owns the lead
+    await get("staff2", `/customers/${P.customer}/addresses`).expect(403);
+    await get("staff1", `/customers/${P.customer}/addresses`).expect(403); // staff1 owns the lead, still no gate codes
     await get("sub", `/customers/${P.customer}/addresses`).expect(403);
   });
 });

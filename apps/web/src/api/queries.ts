@@ -75,6 +75,17 @@ export const queries = {
   /** Accepted quotes that have no booking yet: what a manager can book. */
   acceptedQuotes: (s: QueryScope) =>
     queryOptions({ queryKey: [s.personaId, "quotes", "accepted", scopeKey(s)], queryFn: ({ signal }) => p3.quotes.list({ status: "ACCEPTED", cityId: s.cityId }, { signal }) }),
+  /** Every quote in scope, any status: the Quotes screen. */
+  quotes: (s: QueryScope) => queryOptions({ queryKey: [s.personaId, "quotes", "all", scopeKey(s)], queryFn: ({ signal }) => p3.quotes.list({ cityId: s.cityId }, { signal }), refetchInterval: LIVE_MS }),
+  /** One customer's quotes, newest first. */
+  customerQuotes: (personaId: string, customerId: string) =>
+    queryOptions({ queryKey: [personaId, "quotes", "customer", customerId], queryFn: ({ signal }) => p3.quotes.list({ customerId }, { signal }) }),
+  /** The price list for one service in one city. Never requested for a partner team. */
+  priceItems: (personaId: string, q: { cityId: string; serviceId: string }) =>
+    queryOptions({ queryKey: [personaId, "price-items", q], queryFn: ({ signal }) => p3.priceItems.list(q, { signal }), staleTime: 5 * 60_000 }),
+  /** A customer's saved addresses, newest first. */
+  addresses: (personaId: string, customerId: string) =>
+    queryOptions({ queryKey: [personaId, "customers", "addresses", customerId], queryFn: ({ signal }) => p3.addresses.list(customerId, { signal }) }),
   /** Who could take a slot, best first, each with a plain-language reason. */
   crewSuggestions: (personaId: string, q: { cityId: string; serviceId: string; startsAt: string; endsAt: string }) =>
     queryOptions({ queryKey: [personaId, "schedule", "suggestions", q], queryFn: ({ signal }) => p3.schedule.suggestions(q, { signal }), staleTime: 15_000 }),

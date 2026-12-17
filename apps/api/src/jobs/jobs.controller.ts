@@ -102,7 +102,7 @@ export class JobsController {
   @Post(":id/reopen")
   @HttpCode(200)
   @ApiOkResponse({ description: "The reopened job.", schema: zodToOpenApi(JobDetail) })
-  @ApiResponse({ status: 409, ...problemResponse("`job_invalid_transition`: only a DONE job can be reopened.") })
+  @ApiResponse({ status: 409, ...problemResponse("`job_invalid_transition` (only a DONE job can be reopened), `job_closed`, or `schedule_conflict` (the crew is now busy, on leave or off shift; managers repeat the SAME request with `override: { reason }` to reopen anyway).") })
   reopen(@Param("id", { schema: Uuid }) id: string, @Body({ schema: ReopenJobInput }) body: ReopenJobInput, @CurrentPrincipal() principal: Principal) {
     return this.jobs.reopen(id, body, principal);
   }

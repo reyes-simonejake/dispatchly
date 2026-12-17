@@ -144,6 +144,10 @@ test("another city's manager can open neither the inquiry nor the customer, on s
   await expect(page).toHaveURL(/[?&]q=/);
   await expect(page.getByRole("cell", { name: /^No customers match/ })).toBeVisible();
   await expect(page.getByRole("cell", { name: lead.name, exact: true })).toHaveCount(0);
+  // The search box writes ?q= to the address after a 200 ms pause. That count is already 0 before the write
+  // happens, so wait for the write itself: if it lands after the link below, it rewrites the address from a
+  // stale copy, drops ?open= and closes the drawer. Slow runners (CI) hit exactly that.
+  await expect(page).toHaveURL(/[?&]q=/);
   // A shared link, followed inside the running app (a reload would only show the sign-in screen).
   await page.evaluate((id) => {
     history.pushState({}, "", `/customers?open=${id}`);

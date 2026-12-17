@@ -6,6 +6,8 @@ import { EmptyState, ErrorState } from "@/components/states/states";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useLookups } from "@/lib/lookups";
+import { insideWindows } from "@/lib/quote-rules";
 import { conflictKindLabel } from "@/lib/schedule-conflict";
 import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
@@ -26,6 +28,7 @@ interface Props {
 export function CrewSuggestions({ cityId, serviceId, startsAt, endsAt, selected, onChange }: Props) {
   const { persona } = useSession();
   const query = useQuery(queries.crewSuggestions(persona.id, { cityId, serviceId, startsAt, endsAt }));
+  const lk = useLookups();
   const toggle = (id: string) => onChange(selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id]);
 
   if (query.isPending) {
@@ -69,6 +72,9 @@ export function CrewSuggestions({ cityId, serviceId, startsAt, endsAt, selected,
                     <span className={cn("inline-flex h-5 items-center rounded-full px-2 text-[11px] font-medium", s.isFree ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground ring-1 ring-border")}>
                       {s.isFree ? "Free" : s.conflicts.map(conflictKindLabel).join(", ") || "Not free"}
                     </span>
+                    {insideWindows(lk.people.find((p) => p.id === s.userId)?.workingWindows, Date.parse(startsAt), Date.parse(endsAt)) === false ? (
+                      <span className="text-[11px] text-muted-foreground" data-testid="outside-hours">Outside their usual hours</span>
+                    ) : null}
                     {s.kind === "SUBCONTRACTOR" ? <span className="text-[11px] text-muted-foreground">Partner team</span> : null}
                     {lead ? <span className="text-[11px] font-medium">Leads the job</span> : null}
                   </span>

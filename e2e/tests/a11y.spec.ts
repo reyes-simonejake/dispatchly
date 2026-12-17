@@ -42,6 +42,16 @@ const SCREENS: Screen[] = [
       await loaded(page.getByRole("main").getByRole("button", { name: /Send reminder|Remind all overdue/ }).first()).toBeVisible();
     } },
   {
+    name: "Quotes",
+    path: "/quotes",
+    persona: "admin",
+    ready: async (page) => {
+      await expect(page.getByRole("heading", { level: 1, name: "Quotes" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "New quote" })).toBeVisible();
+      await rowsLoaded(page);
+    },
+  },
+  {
     name: "Today",
     path: "/today",
     persona: "staff",

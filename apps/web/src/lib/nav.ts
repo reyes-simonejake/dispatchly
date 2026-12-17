@@ -3,6 +3,7 @@ import {
   BookUser,
   CalendarDays,
   ClipboardList,
+  FileText,
   Inbox,
   LayoutDashboard,
   type LucideIcon,
@@ -12,7 +13,7 @@ import {
   Sun,
 } from "lucide-react";
 
-export type RouteId = "dashboard" | "today" | "leads" | "calendar" | "jobs" | "customers" | "invoices" | "staff" | "settings";
+export type RouteId = "dashboard" | "today" | "leads" | "quotes" | "calendar" | "jobs" | "customers" | "invoices" | "staff" | "settings";
 
 export interface NavItem {
   id: RouteId;
@@ -34,6 +35,7 @@ export const NAV: readonly NavItem[] = [
   { id: "dashboard", path: "/dashboard", icon: LayoutDashboard, labels: { ADMIN: "Dashboard", CITY_MANAGER: "Dashboard" }, description: "How the business is doing today, and what needs you." },
   { id: "today", path: "/today", icon: Sun, labels: { STAFF: "Today", SUBCONTRACTOR: "Today" }, description: "Your cleanings for today, in order." },
   { id: "leads", path: "/leads", icon: Inbox, labels: { ADMIN: "Inquiries", CITY_MANAGER: "Inquiries" }, description: "People asking about a cleaning. Reply fast: quick replies book more jobs." },
+  { id: "quotes", path: "/quotes", icon: FileText, labels: { ADMIN: "Quotes", CITY_MANAGER: "Quotes" }, description: "Prices you have worked out for customers: drafts, sent, and answered." },
   { id: "calendar", path: "/calendar", icon: CalendarDays, labels: { ADMIN: "Calendar", CITY_MANAGER: "Calendar" }, description: "Who is cleaning where, and when, for one day at a time." },
   { id: "jobs", path: "/jobs", icon: ClipboardList, labels: { ADMIN: "Jobs", CITY_MANAGER: "Jobs", STAFF: "My jobs", SUBCONTRACTOR: "My jobs" }, description: "Every cleaning job: booked, happening now, finished or paid." },
   { id: "customers", path: "/customers", icon: BookUser, labels: { ADMIN: "Customers", CITY_MANAGER: "Customers" }, description: "Everyone who has booked with you, and what they’ve spent." },
@@ -43,9 +45,9 @@ export const NAV: readonly NavItem[] = [
 ];
 
 /** With a real API only these screens have endpoints so far; the demo mock has all of them. */
-export const isConnected = (id: RouteId) => __USE_MOCKS__ || id === "leads" || id === "customers" || id === "calendar" || id === "jobs" || id === "today";
+export const isConnected = (id: RouteId) => __USE_MOCKS__ || id === "leads" || id === "quotes" || id === "customers" || id === "calendar" || id === "jobs" || id === "today";
 /** The real API also lets a cleaner read their own inquiries and their customers. */
-const REAL_ONLY: Partial<Record<RouteId, Partial<Record<Role, string>>>> = { leads: { STAFF: "My inquiries" }, customers: { STAFF: "Customers" } };
+const REAL_ONLY: Partial<Record<RouteId, Partial<Record<Role, string>>>> = { leads: { STAFF: "My inquiries" }, customers: { STAFF: "Customers" }, quotes: { STAFF: "Quotes" } };
 const labelsOf = (item: NavItem) => (__USE_MOCKS__ ? item.labels : { ...item.labels, ...REAL_ONLY[item.id] });
 
 export const canAccess = (role: Role, id: RouteId) => {

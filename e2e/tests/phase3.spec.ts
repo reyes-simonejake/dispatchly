@@ -146,16 +146,39 @@ test.describe("crew phone view (360 px)", () => {
     while ((await needed.count()) > 0) {
       const before = await needed.count();
       await needed.first().locator("label").click();
-      await expect(needed).toHaveCount(before - 1);
+      // Fewer than before, not exactly one fewer: the list re-renders as the tick is saved and a count read mid-render flaked (2 of 4, then 4).
+      await expect.poll(() => needed.count()).toBeLessThan(before);
     }
     await expect(finish).toBeEnabled();
-    // The button opens as soon as the last tick shows, before that tick is saved; a very quick tap can be answered "tick the steps left".
-    // Tap again until the job is finished (observation F3 in the report).
-    await expect(async () => {
-      if (await finish.isEnabled()) await finish.click();
-      await expect(page.getByTestId("crew-action-bar")).toHaveCount(0, { timeout: 2_000 });
-    }).toPass({ timeout: 15_000 });
+    // Since PR #72 the button opens only once the last tick is saved, so one tap is enough (no retry loop).
+    await finish.click();
+    await expect(page.getByTestId("crew-action-bar")).toHaveCount(0);
     await expect(page.getByText(/^Finished /)).toBeVisible();
+  });
+
+  test.describe("slow server", () => {
+    test.use({ scenario: "slow" });
+    test("REGRESSION (#72): 'I’m finished' stays shut while the last tick is being saved, then opens", async ({ page }) => {
+      await page.goto("/today");
+      await page.getByRole("button", { name: "Start cleaning" }).first().click();
+      await expect(page).toHaveURL(/\/today\/[^/]+$/);
+      const finish = page.getByRole("button", { name: "I’m finished" });
+      const needed = page.getByRole("listitem").filter({ hasText: "Needed before you can finish" });
+      await expect(needed.first()).toBeVisible();
+      // Every save takes 2.5 s in this scenario, so the screen is ahead of the server for a long moment.
+      while ((await needed.count()) > 1) {
+        const before = await needed.count();
+        await needed.first().locator("label").click();
+        await expect(needed).toHaveCount(before - 1);
+        await expect(page.locator("#finish-saving")).toHaveCount(0, { timeout: 10_000 }); // wait for that save before the next tick
+      }
+      await needed.first().locator("label").click();
+      await expect(needed).toHaveCount(0); // the last tick shows at once
+      await expect(page.locator("#finish-saving")).toHaveText("Saving your last tick…");
+      await expect(finish).toBeDisabled();
+      await expect(finish).toBeEnabled({ timeout: 10_000 }); // and opens only after the save
+      await expect(page.locator("#finish-saving")).toHaveCount(0);
+    });
   });
 
   test.describe("photo limits", () => {
@@ -269,6 +292,16 @@ test.describe("calendar: a double booking is refused, then overridden with a rea
 });
 
 test.describe("booking a job", () => {
+  test("typed values survive the job list loading behind a deep-linked sheet (PR #72; the deterministic version, with the list held back, is in real/manager-screens.spec.ts)", async ({ page }) => {
+    await page.goto("/jobs?new=1");
+    const sheet = page.getByRole("dialog");
+    await expect(sheet.getByRole("combobox", { name: "Accepted quote" })).toBeVisible();
+    await sheet.getByLabel("Street address").fill("14 Typed-Early Street");
+    await expect(page.getByRole("main").getByRole("row").nth(2)).toBeVisible(); // the list has loaded behind the sheet
+    await expect(sheet.getByLabel("Street address")).toHaveValue("14 Typed-Early Street");
+    await expect(sheet.getByRole("combobox", { name: "Accepted quote" })).toBeVisible();
+  });
+
   test("an address outside the covered area is flagged and can be booked on purpose", async ({ page }) => {
     const sheet = await openBookingSheet(page);
     const outside = sheet.getByTestId("outside-area");
@@ -290,6 +323,7 @@ test.describe("booking a job", () => {
 
 test.describe("the demo story, mock mode: quote accepted, then booked", () => {
   test("a quote the customer accepts shows up in the booking list and can be booked", async ({ page }) => {
+    test.setTimeout(60_000); // two sheets, a public page and a retried form: over 30 s when every worker is busy
     let sheet = await openBookingSheet(page);
     await sheet.getByRole("combobox", { name: "Accepted quote" }).click();
     await expect(page.getByRole("option").first()).toBeVisible();
@@ -311,14 +345,128 @@ test.describe("the demo story, mock mode: quote accepted, then booked", () => {
     await expect(sheet.getByTestId("quote-money")).toBeVisible();
     const outside = sheet.getByTestId("outside-area");
     await expect(async () => {
-      await choose(page, sheet.getByRole("combobox", { name: "Type of cleaning" }), 0);
+      await choose(page, sheet.getByRole("combobox", { name: "Accepted quote" }), added!);
+      // A quote that has a service fixes the type of cleaning (read-only); a quote without one still asks for it.
+      if (await sheet.getByRole("combobox", { name: "Type of cleaning" }).count()) await choose(page, sheet.getByRole("combobox", { name: "Type of cleaning" }), 0);
+      // The street and postcode fields stay hidden while one of the customer's saved addresses is selected: ask for a new address on purpose.
+      const where = sheet.getByRole("combobox", { name: "Where" });
+      if (await where.count()) await choose(page, where, "A new address");
       await sheet.getByLabel("Street address").fill("12 Mabini Street");
       await sheet.getByLabel("Postcode").fill("9000");
-      await choose(page, sheet.getByRole("combobox", { name: "Accepted quote" }), added!);
       await sheet.getByRole("button", { name: "Book job" }).click();
       await expect(outside).toBeVisible({ timeout: 3_000 });
-    }).toPass({ timeout: 25_000 });
+    }).toPass({ timeout: 40_000 });
     await outside.getByRole("button", { name: "Book it anyway" }).click();
     await expect(page.getByText(/booked for/)).toBeVisible();
+  });
+});
+
+test.describe("reopening a finished job needs a reason (SEC-35, PR #72)", () => {
+  /** Picks the first card in "Finished" up with the keyboard and drops it one column to the left, into "Cleaning now". */
+  async function dragFinishedLeft(page: Page) {
+    await page.goto("/jobs?view=board");
+    const card = page.getByRole("main").getByRole("button", { name: /Finished\.$/ }).first();
+    await expect(card).toBeVisible();
+    const name = (await card.getAttribute("aria-label")) ?? (await card.innerText());
+    await card.focus();
+    await page.keyboard.press("Space");
+    await expect(page.getByRole("status").filter({ hasText: / is over Finished\.$/ })).toBeAttached();
+    await expect(async () => {
+      await page.keyboard.press("ArrowLeft");
+      await expect(page.getByText(/ is over Cleaning now\.$/)).toBeAttached({ timeout: 1_000 });
+    }).toPass({ timeout: 10_000 });
+    await page.keyboard.press("Space");
+    return name;
+  }
+
+  test("dropping a finished job back into Cleaning now asks why, with no one-click 'Yes, reopen it' any more", async ({ page }) => {
+    await dragFinishedLeft(page);
+    const dialog = page.getByTestId("reopen-dialog");
+    await expect(dialog).toBeVisible();
+    await expect(page.getByRole("button", { name: "Yes, reopen it" })).toHaveCount(0);
+    await expect(dialog.getByLabel("Why are you reopening it?")).toBeVisible();
+    // Nothing moved yet: the dialog is a question, not the action.
+    await dialog.getByRole("button", { name: "Keep it finished" }).click();
+    await expect(dialog).toBeHidden();
+  });
+
+  test("an empty or too short reason is refused in the dialog; a real reason reopens the job", async ({ page }) => {
+    await dragFinishedLeft(page);
+    const dialog = page.getByTestId("reopen-dialog");
+    await dialog.getByRole("button", { name: "Reopen the job" }).click();
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByText(/at least 3 characters/i).last()).toBeVisible();
+    await dialog.getByLabel("Why are you reopening it?").fill("ab");
+    await dialog.getByRole("button", { name: "Reopen the job" }).click();
+    await expect(dialog).toBeVisible();
+    await dialog.getByLabel("Why are you reopening it?").fill("Cleaner is still on site, finish was tapped by mistake");
+    await dialog.getByRole("button", { name: "Reopen the job" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByText(/is open again/)).toBeVisible();
+  });
+
+  test("the reason is limited to 500 characters in the field", async ({ page }) => {
+    await dragFinishedLeft(page);
+    const field = page.getByTestId("reopen-dialog").getByLabel("Why are you reopening it?");
+    await field.fill("x".repeat(600));
+    await expect(field).toHaveValue("x".repeat(500));
+  });
+
+  test("'Reopen job' in the job sheet opens the same question instead of reopening at once", async ({ page }) => {
+    await page.goto("/jobs?view=board");
+    const card = page.getByRole("main").getByRole("button", { name: /Finished\.$/ }).first();
+    await expect(card).toBeVisible();
+    await card.click();
+    const sheet = page.getByRole("dialog");
+    await sheet.getByRole("button", { name: "Reopen job" }).click();
+    const dialog = page.getByTestId("reopen-dialog");
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("button", { name: "Keep it finished" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(sheet.getByRole("button", { name: "Reopen job" })).toBeVisible(); // still finished
+  });
+});
+
+/** A real mouse drag: press in the middle of `from`, move in steps by (dx, dy) pixels, release. */
+async function mouseDrag(page: Page, from: Locator, dx: number, dy = 0) {
+  const box = (await from.boundingBox())!;
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + dx / 2, y + dy / 2, { steps: 8 });
+  await page.mouse.move(x + dx, y + dy, { steps: 8 });
+  await page.mouse.up();
+}
+
+test.describe("with the mouse (the other tests use the keyboard)", () => {
+  test("calendar: dragging a block half an hour earlier, into the job before it, opens the clash dialog, and 'Choose another time' puts it back", async ({ page }) => {
+    await page.goto("/calendar");
+    const rows = page.getByRole("region", { name: /Jobs by cleaner/ });
+    const block = rows.getByRole("link", { name: /^Dalisay Design Studio Inc\., Regular clean, 3:15 PM – 5:15 PM, Booked/ });
+    await expect(block).toBeVisible();
+    // A 2 hour block is 2/13 of the day track wide: half an hour is a quarter of its width (plus the 4 px margin).
+    const halfHour = ((await block.boundingBox())!.width + 4) / 4;
+    await mouseDrag(page, block, -halfHour);
+    const dialog = page.getByTestId("conflict-dialog");
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText("Bea Santillan");
+    await dialog.getByRole("button", { name: "Choose another time" }).click();
+    await expect(dialog).toBeHidden();
+    await page.reload();
+    await expect(rows.getByRole("link", { name: /^Dalisay Design Studio Inc\., Regular clean, 3:15 PM – 5:15 PM, Booked/ })).toBeVisible();
+  });
+
+  test("jobs board: dragging a Booked card into Cleaning now moves it there", async ({ page }) => {
+    await page.goto("/jobs?view=board");
+    const card = page.getByRole("main").getByRole("button", { name: /Booked\.$/ }).first();
+    await expect(card).toBeVisible();
+    const customer = (await card.innerText()).split(",")[0]!.trim();
+    expect(customer.length).toBeGreaterThan(2);
+    const target = page.getByRole("heading", { level: 2, name: /^Cleaning now/ });
+    const from = (await card.boundingBox())!;
+    const to = (await target.boundingBox())!;
+    await mouseDrag(page, card, to.x + to.width / 2 - (from.x + from.width / 2), to.y + 80 - (from.y + from.height / 2));
+    await expect(page.getByRole("main").getByRole("button", { name: new RegExp(`^${customer.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}.*Cleaning now\\.$`) })).toBeVisible();
   });
 });

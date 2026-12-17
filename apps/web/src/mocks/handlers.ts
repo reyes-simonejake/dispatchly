@@ -4,7 +4,7 @@ import { z } from "zod";
 import { AddCustomerForm, AddLeadForm, AddStaffForm, CompanySettingsInput } from "@/api/schemas";
 import type { AppNotification, DashboardRange, DashboardSummary, Job, Lead, LeadEvent, MockScenario } from "@/api/types";
 import { contractHandlers } from "./contract";
-import { phase3Handlers } from "./phase3";
+import { demoWorkingWindows, phase3Handlers } from "./phase3";
 import { resetP3 } from "./phase3-data";
 import { getDb, resetDb, save } from "./db";
 import { type Ctx, guarded, inScope, MANAGERS, problem } from "./guard";
@@ -205,7 +205,7 @@ export const handlers = [
       const db = getDb();
       const people = db.staff
         .filter((s) => (persona.role === "SUBCONTRACTOR" || persona.role === "STAFF" ? s.id === persona.id : persona.cityId === null || s.cityId === persona.cityId))
-        .map(({ id, name }) => ({ id, name }));
+        .map(({ id, name }) => ({ id, name, workingWindows: demoWorkingWindows() }));
       return HttpResponse.json({ cities: db.cities, services: db.services, people });
     }),
   ),

@@ -1,4 +1,4 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { Inject, Injectable, Logger } from "@nestjs/common";
 import {
   type AcceptQuoteInput,
   computeQuoteMoney,
@@ -18,6 +18,7 @@ import { AuditService } from "../db/audit.service.js";
 import { DbContextService, type Tx } from "../db/db-context.service.js";
 import { insertLeadEvent } from "../routing/lead-writes.js";
 import { RateLimitService, type SharedLimiter } from "../ratelimit/rate-limit.service.js";
+import { buildQuoteSentMessage, QUOTE_MESSAGE_PORT, type QuoteMessagePort, quoteMessageDedupeKey } from "./quote-message.js";
 import { toPublicQuote, toQuote } from "./quote-mapper.js";
 import { isPastValidity, quoteNeedsManager, resolveQuoteLines, type PriceItemRow, serviceIdOfLines, validUntilFrom } from "./quote-policy.js";
 import { readLines } from "./quote-mapper.js";
@@ -44,6 +45,7 @@ export class QuotesService {
     private readonly db: DbContextService,
     private readonly audit: AuditService,
     limits: RateLimitService,
+    @Inject(QUOTE_MESSAGE_PORT) private readonly messages: QuoteMessagePort,
   ) {
     this.answersPerToken = limits.limiter("quote-answer:token", 20, 3600, { onDown: "closed" });
   }
@@ -157,7 +159,35 @@ export class QuotesService {
       const bumped = await tx.lead.updateMany({ where: { id: current.leadId, status: { in: [...PRE_SALE_LEAD_STATUSES] } }, data: { status: "QUOTED" } });
       await insertLeadEvent(tx, { companyId: current.companyId, cityId: current.cityId, leadId: current.leadId, kind: "STATUS", text: bumped.count ? "Quote sent to the customer. Lead moved to Quoted." : "Quote sent to the customer.", actorId: principal.userId, at: now });
     }
+    // The "quote sent" row of the messages log is written by the quote queue (staff cannot write that table). Best effort: the quote is sent
+    // either way, and a failed enqueue only means the log has no row for it (warned, ids only).
+    await this.messages.enqueue({ companyId: current.companyId, quoteId: id }).catch((err: Error) => this.log.warn(`quote message not queued for ${id}: ${err.message}`));
     return this.get(id);
+  }
+
+  /**
+   * Queue job: writes the one "quote sent" row (demo-log, nothing leaves the system) as SYSTEM. Idempotent by dedupe key. Throws while the
+   * quote is still a DRAFT (the send has not committed yet) so the queue retries; returns false when the quote is gone or the row already exists.
+   */
+  async writeSentMessage(companyId: string, quoteId: string, now: Date = new Date()): Promise<boolean> {
+    return this.db.runAsSystem(companyId, async (tx) => {
+      const q = await tx.quote.findFirst({
+        where: { id: quoteId, deletedAt: null },
+        include: { customer: { select: { id: true, email: true, phone: true } }, company: { select: { name: true } } },
+      });
+      if (!q) return false;
+      if (q.status === "DRAFT") throw new Error("quote not sent yet");
+      const m = buildQuoteSentMessage({ companyName: q.company.name, totalMinor: q.totalMinor, validUntil: q.validUntil, email: q.customer.email, phone: q.customer.phone });
+      const made = await tx.message.createMany({
+        data: [{
+          companyId, cityId: q.cityId, kind: "QUOTE_SENT", channel: m.channel, status: m.status, template: m.template, subject: m.subject, body: m.body,
+          recipientCustomerId: q.customer.id, recipientMasked: m.recipientMasked, failureReason: m.failureReason, leadId: q.leadId,
+          dedupeKey: quoteMessageDedupeKey(quoteId), sentAt: m.status === "SENT" ? now : null,
+        }],
+        skipDuplicates: true,
+      });
+      return made.count > 0;
+    });
   }
 
   // ───────────── customer (public link) ─────────────
