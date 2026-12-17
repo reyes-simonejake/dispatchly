@@ -41,4 +41,4 @@ Real users go through router links, so it is unlikely to be visible; worth a loo
 
 ## Coverage gaps
 - No CPU-throttled run in CI; this class of race is only caught on slow runners.
-- Test 5 of the 4 skipped real tests are unchanged.
+- The 4 skipped real-API tests are unchanged (skipped by suite design, not by this change).
