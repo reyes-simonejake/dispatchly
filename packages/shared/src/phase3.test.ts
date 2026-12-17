@@ -17,6 +17,8 @@ import {
   TimeOffKind,
   TimeOffStatus,
   computeQuoteMoney,
+  discountReasonProblem,
+  UpdateQuoteInput,
 } from "./index.js";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -79,21 +81,47 @@ describe("quote inputs", () => {
     expect(CreateQuoteInput.safeParse({ ...base, lines: [] }).success).toBe(false);
     expect(CreateQuoteInput.safeParse({ ...base, lines: [{ priceItemId: id(3), qty: 1 }], discountMinor: 1.5 }).success).toBe(false);
   });
+  it("a discount reason is trimmed, 3 to 500 characters, and never holds a NUL", () => {
+    const base = { cityId: id(1), customerId: id(2), lines: [{ priceItemId: id(3), qty: 1 }], discountMinor: 100 };
+    expect(CreateQuoteInput.safeParse({ ...base, discountReason: "  Loyal customer  " }).data?.discountReason).toBe("Loyal customer");
+    expect(CreateQuoteInput.safeParse({ ...base, discountReason: "ab" }).success).toBe(false);
+    expect(CreateQuoteInput.safeParse({ ...base, discountReason: "   ab   " }).success).toBe(false);
+    expect(CreateQuoteInput.safeParse({ ...base, discountReason: "x".repeat(500) }).success).toBe(true);
+    expect(CreateQuoteInput.safeParse({ ...base, discountReason: "x".repeat(501) }).success).toBe(false);
+    expect(CreateQuoteInput.safeParse({ ...base, discountReason: "Loyal\u0000customer" }).success).toBe(false);
+    expect(CreateQuoteInput.safeParse({ ...base, addressId: "not-a-uuid" }).success).toBe(false);
+    expect(CreateQuoteInput.safeParse({ ...base, addressId: id(4) }).success).toBe(true);
+  });
+  it("the discount and its reason go together", () => {
+    expect(discountReasonProblem(0, undefined)).toBeNull();
+    expect(discountReasonProblem(0, null)).toBeNull();
+    expect(discountReasonProblem(100, "Loyal customer")).toBeNull();
+    expect(discountReasonProblem(100, undefined)).toBe("discount_reason_required");
+    expect(discountReasonProblem(100, "   ")).toBe("discount_reason_required");
+    expect(discountReasonProblem(0, "Loyal customer")).toBe("discount_reason_without_discount");
+  });
+  it("a draft update sends at least one change and may clear the reason and address", () => {
+    expect(UpdateQuoteInput.safeParse({}).success).toBe(false);
+    expect(UpdateQuoteInput.safeParse({ discountReason: null, addressId: null }).success).toBe(true);
+    expect(UpdateQuoteInput.safeParse({ discountMinor: 0 }).success).toBe(true);
+    expect(UpdateQuoteInput.safeParse({ cityId: id(1) }).success).toBe(false);
+    expect(UpdateQuoteInput.safeParse({ discountReason: "a\u0000bc" }).success).toBe(false);
+  });
   it("acceptance needs a typed name", () => {
     expect(AcceptQuoteInput.safeParse({ name: "T" }).success).toBe(false);
     expect(AcceptQuoteInput.safeParse({ name: "  Teresa V.  " }).data?.name).toBe("Teresa V.");
   });
   it("the public quote carries no id, address or contact fields", () => {
     const keys = Object.keys(PublicQuote.shape);
-    for (const forbidden of ["id", "cityId", "customerId", "leadId", "email", "phone", "address", "publicToken", "acceptedByName"]) expect(keys).not.toContain(forbidden);
+    for (const forbidden of ["id", "cityId", "customerId", "leadId", "email", "phone", "address", "addressId", "discountReason", "publicToken", "acceptedByName"]) expect(keys).not.toContain(forbidden);
   });
 });
 
 describe("booking and schedule inputs", () => {
   const ok = { quoteId: id(1), addressId: id(2), startsAt: T0 };
-  it("needs exactly one of addressId or address", () => {
+  it("takes at most one of addressId or address (neither = the quote's own address)", () => {
     expect(CreateBookingInput.safeParse(ok).success).toBe(true);
-    expect(CreateBookingInput.safeParse({ ...ok, addressId: undefined }).success).toBe(false);
+    expect(CreateBookingInput.safeParse({ ...ok, addressId: undefined }).success).toBe(true);
     expect(CreateBookingInput.safeParse({ ...ok, address: { line1: "1 Mabini St", postcode: "6000" } }).success).toBe(false);
   });
   it("rejects an end before the start, over 12 hours, and a duplicated crew member", () => {
