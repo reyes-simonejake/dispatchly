@@ -1,5 +1,5 @@
 import { Injectable } from "@nestjs/common";
-import type { AssignCrewInput, CancelJobInput, JobDetail, JobListQuery, JobStatus, JobSummary, JobTransitionInput, Paged, ReassignJobInput, ReopenJobInput, RescheduleJobInput } from "@dispatchly/shared";
+import type { AssignCrewInput, CancelJobInput, JobDetail, JobListQuery, JobStatus, JobSummary, JobTransitionInput, Paged, ReassignJobInput, ReopenJobInput, RescheduleJobInput, ScheduleOverrideInput } from "@dispatchly/shared";
 import type { Prisma } from "@prisma/client";
 import type { Principal } from "../auth/principal.js";
 import { ProblemException } from "../common/problem-details.js";
@@ -9,7 +9,7 @@ import { ScheduleGuard } from "../scheduling/schedule-guard.js";
 import { slotProblem } from "../scheduling/slots.js";
 import { loadManagerJob } from "./job-loader.js";
 import { toJobSummary } from "./job-mapper.js";
-import { judgeTransition, requiredRemaining } from "./job-state.js";
+import { judgeReopen, judgeTransition, requiredRemaining } from "./job-state.js";
 
 export const problem = (status: number, title: string, code: string, detail: string) => new ProblemException({ type: "about:blank", title, status, detail, code });
 export const jobNotFound = () => problem(404, "Not Found", "not_found", "The job does not exist or you cannot access it.");
@@ -27,11 +27,15 @@ export async function moveJob(
   jobId: string,
   to: JobStatus,
   principal: Principal,
-  extra: { cancelReason?: string; reopenReason?: string } = {},
+  extra: { cancelReason?: string; reopenReason?: string; schedule?: { guard: ScheduleGuard; override?: ScheduleOverrideInput | undefined } } = {},
 ): Promise<{ from: JobStatus }> {
   const job = await tx.job.findFirst({
     where: { id: jobId, deletedAt: null },
-    select: { id: true, status: true, cityId: true, completedAt: true, onSiteMinutes: true, checklist: { select: { required: true, done: true } } },
+    select: {
+      id: true, status: true, cityId: true, completedAt: true, onSiteMinutes: true, scheduledStart: true, scheduledEnd: true,
+      checklist: { select: { required: true, done: true } },
+      assignments: { select: { userId: true, user: { select: { name: true } } } },
+    },
   });
   if (!job) throw jobNotFound();
   const verdict = judgeTransition(job.status, to, principal.role);
@@ -44,16 +48,37 @@ export async function moveJob(
   if (reopening && !extra.reopenReason) throw problem(400, "Bad Request", "validation_failed", "Say why the job is reopened.");
   const reason = reopening ? extra.reopenReason : extra.cancelReason;
   const data: Prisma.JobUpdateManyMutationInput = { status: to, ...(to === "CANCELLED" ? { cancelReason: extra.cancelReason ?? null } : {}) };
-  const moved = await tx.job.updateMany({ where: { id: jobId, status: job.status }, data });
-  if (moved.count === 0) throw problem(409, "Conflict", "job_invalid_transition", "The job changed while you were working. Reload it.");
+  const change = async () => {
+    const moved = await tx.job.updateMany({ where: { id: jobId, status: job.status }, data });
+    if (moved.count === 0) throw problem(409, "Conflict", "job_invalid_transition", "The job changed while you were working. Reload it.");
+  };
+  // A reopen puts the crew back on the calendar: the same clash check as booking. 409 `schedule_conflict` unless a manager gives a reason.
+  let overridden = false;
+  if (reopening && extra.schedule) {
+    const { overrideIds } = await extra.schedule.guard.run({
+      tx,
+      role: principal.role,
+      jobId,
+      cityId: job.cityId,
+      start: job.scheduledStart,
+      end: job.scheduledEnd,
+      people: job.assignments.map((a) => ({ userId: a.userId, name: a.user.name })),
+      override: extra.schedule.override,
+      excludeJobId: jobId,
+      statement: change,
+    });
+    overridden = overrideIds.length > 0;
+  } else {
+    await change();
+  }
   await audit.record({
-    action: "UPDATE",
+    action: overridden ? "OVERRIDE" : "UPDATE",
     entity: "job",
     entityId: jobId,
     cityId: job.cityId,
     // A reopen clears completedAt and onSiteMinutes in the database: keep the old values here so the pay basis has a history (SEC-35).
     before: reopening ? { status: job.status, completedAt: job.completedAt?.toISOString() ?? null, onSiteMinutes: job.onSiteMinutes } : { status: job.status },
-    after: { status: to },
+    after: overridden ? { status: to, overridden: true, overrideReason: extra.schedule?.override?.reason } : { status: to },
     ...(reason ? { reason } : {}),
   });
   return { from: job.status };
@@ -245,9 +270,17 @@ export class JobsService {
     return this.load(this.db.tx, jobId, principal);
   }
 
-  /** Managers only: DONE back to IN_PROGRESS, with a reason. The database clears the finish time and on-site minutes; the audit row keeps them. */
+  /**
+   * Managers only: DONE back to IN_PROGRESS, with a reason. The database clears the finish time and on-site minutes; the audit row keeps them.
+   * Any other status is refused first (a reopen must never start a SCHEDULED job). If the crew is now busy, on leave or off shift: 409
+   * `schedule_conflict`; repeat with `override.reason` to reopen anyway (audited as OVERRIDE, with both reasons).
+   */
   async reopen(jobId: string, input: ReopenJobInput, principal: Principal): Promise<JobDetail> {
-    await moveJob(this.db.tx, this.audit, jobId, "IN_PROGRESS", principal, { reopenReason: input.reason });
+    const job = await this.db.tx.job.findFirst({ where: { id: jobId, deletedAt: null }, select: { status: true } });
+    if (!job) throw jobNotFound();
+    const verdict = judgeReopen(job.status, principal.role);
+    if (!verdict.ok) throw problem(verdict.status, verdict.status === 403 ? "Forbidden" : "Conflict", verdict.code, verdict.detail);
+    await moveJob(this.db.tx, this.audit, jobId, "IN_PROGRESS", principal, { reopenReason: input.reason, schedule: { guard: this.guard, override: input.override } });
     return this.load(this.db.tx, jobId, principal);
   }
 }

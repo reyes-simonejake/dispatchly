@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { IsoDateTime, ProblemDetails, Uuid } from "./common.js";
+import { IsoDateTime, ProblemDetails, safeText, Uuid } from "./common.js";
 import { ScheduleCheckKind } from "./enums.js";
 
 /** Owner: backend. Longest single job the API schedules, in minutes (12 hours). */
@@ -7,7 +7,7 @@ export const MAX_JOB_MINUTES = 12 * 60;
 
 /** Owner: backend. Why a manager overrides a scheduling conflict. 5 to 500 characters (the database enforces the same). */
 export const ScheduleOverrideInput = z.strictObject({
-  reason: z.string().trim().min(5, "Say why in at least 5 characters.").max(500, "Keep the reason under 500 characters."),
+  reason: safeText().pipe(z.string().trim().min(5, "Say why in at least 5 characters.").max(500, "Keep the reason under 500 characters.")),
 });
 export type ScheduleOverrideInput = z.infer<typeof ScheduleOverrideInput>;
 

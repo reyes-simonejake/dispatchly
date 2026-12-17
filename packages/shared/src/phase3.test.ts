@@ -157,6 +157,9 @@ describe("NUL in free text (SEC-30)", () => {
     expect(CancelJobInput.safeParse({ reason: "bad\u0000" }).success).toBe(false);
     expect(ReopenJobInput.safeParse({ reason: "missed\u0000room" }).success).toBe(false);
     expect(ReopenJobInput.safeParse({ reason: "Missed a room" }).success).toBe(true);
+    expect(ReopenJobInput.safeParse({ reason: "Missed a room", override: { reason: "Crew is next door" } }).success).toBe(true);
+    expect(ReopenJobInput.safeParse({ reason: "Missed a room", override: { reason: "no" } }).success).toBe(false);
     expect(ReopenJobInput.safeParse({}).success).toBe(false);
+    expect(ReopenJobInput.safeParse({ reason: "Missed a room", override: { reason: "bad\u0000text" } }).success).toBe(false);
   });
 });

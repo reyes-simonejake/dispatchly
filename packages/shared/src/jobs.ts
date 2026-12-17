@@ -206,7 +206,11 @@ export type CancelJobInput = z.infer<typeof CancelJobInput>;
 
 /** Owner: backend. `POST /jobs/:id/reopen` (managers). Reopening clears the finish time and on-site minutes (the pay basis), so it needs a
  * reason for the audit trail, like cancel (SEC-35). */
-export const ReopenJobInput = z.strictObject({ reason: safeText().pipe(z.string().trim().min(3, "Say why in at least 3 characters.").max(500)) });
+export const ReopenJobInput = z.strictObject({
+  reason: safeText().pipe(z.string().trim().min(3, "Say why in at least 3 characters.").max(500)),
+  /** Optional, managers only. Repeat the SAME request with this after a 409 `schedule_conflict` to reopen anyway (recorded as an OVERRIDE). */
+  override: ScheduleOverrideInput.optional(),
+});
 export type ReopenJobInput = z.infer<typeof ReopenJobInput>;
 
 /** Owner: backend. `POST /jobs/:id/transition` (managers): one step forward. Reopen and cancel have their own routes. */
