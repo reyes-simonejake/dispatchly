@@ -72,10 +72,15 @@ const CHECK_RULES: Record<string, { code: string; detail: string }> = {
   quotes_discount_reason_required: { code: "discount_reason_required", detail: "Say why the discount was given." },
 };
 
-/** Foreign keys whose refusal has a plain meaning for the caller. Matched against the constraint name in the message or meta. */
-const FK_RULES: Array<{ constraint: string; code: string; detail: string }> = [
-  { constraint: "quotes_addressId_companyId_cityId_fkey", code: "address_not_found", detail: "That address is not one of this customer's saved addresses." },
+/**
+ * Foreign keys whose refusal has a plain meaning for the caller. Matched against the constraint name in the message or meta. `from` is the
+ * Prisma model holding the key: Prisma reports a RESTRICT on deleting the parent (SQLSTATE 23001) as the same P2003 with the PARENT's
+ * modelName, so another model name there means "still in use", not "unknown reference".
+ */
+const FK_RULES: Array<{ constraint: string; from: string; code: string; detail: string }> = [
+  { constraint: "quotes_addressId_companyId_cityId_fkey", from: "Quote", code: "address_not_found", detail: "That address is not one of this customer's saved addresses." },
 ];
+const STILL_IN_USE: MappedDbError = { status: 409, title: "Conflict", detail: "This record is still in use and cannot be removed.", code: "still_in_use" };
 
 function mentions(e: ErrorLike, needle: string): boolean {
   if (messageOf(e).includes(needle)) return true;
@@ -158,10 +163,12 @@ export function mapDatabaseError(err: unknown): MappedDbError | null {
       return { status: 409, title: "Conflict", detail: "A record with the same unique value already exists.", code: "unique_violation" };
     case "23503": {
       const fk = FK_RULES.find((r) => mentions(e, r.constraint));
+      const model = e.meta?.modelName;
+      if (fk && typeof model === "string" && model !== fk.from) return STILL_IN_USE;
       return { status: 422, title: "Unprocessable Content", detail: fk?.detail ?? "A referenced record does not exist.", code: fk?.code ?? "foreign_key_violation" };
     }
     case "23001": // restrict_violation: e.g. hard-deleting an address a quote still points at
-      return { status: 409, title: "Conflict", detail: "This record is still in use and cannot be removed.", code: "still_in_use" };
+      return STILL_IN_USE;
     case "23502":
       return { status: 422, title: "Unprocessable Content", detail: "A required value is missing.", code: "not_null_violation" };
     case "42501":

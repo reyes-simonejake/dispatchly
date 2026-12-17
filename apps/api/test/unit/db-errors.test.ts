@@ -126,6 +126,9 @@ describe("quote discount reason and address (20261216000100)", () => {
   it("editing a frozen quote is 409 quote_frozen; deleting an address in use is 409 still_in_use", () => {
     expect(mapDatabaseError(trigger("quote 0f-1 is no longer a draft: its price, discount reason, address, city and token are frozen"))).toMatchObject({ status: 409, code: "quote_frozen" });
     expect(mapDatabaseError(known("P2010", { code: "23001" }))).toMatchObject({ status: 409, code: "still_in_use" });
+    // Prisma reports the RESTRICT on deleting the parent as P2003 with the parent's model name
+    expect(mapDatabaseError(known("P2003", { modelName: "Address", constraint: "quotes_addressId_companyId_cityId_fkey" }))).toMatchObject({ status: 409, code: "still_in_use" });
+    expect(mapDatabaseError(known("P2003", { modelName: "Quote", constraint: "quotes_addressId_companyId_cityId_fkey" }))).toMatchObject({ status: 422, code: "address_not_found" });
     expect(mapDatabaseError(Object.assign(new Error("update or delete on table \"addresses\" violates RESTRICT setting"), { code: "23001" }))?.detail).not.toMatch(/addresses/);
   });
 });
