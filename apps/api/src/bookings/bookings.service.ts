@@ -38,7 +38,7 @@ export class BookingsService {
     const tx = this.db.tx;
     const quote = await tx.quote.findFirst({
       where: { id: input.quoteId, deletedAt: null },
-      select: { id: true, status: true, customerId: true, cityId: true, companyId: true, leadId: true, lines: true, lead: { select: { serviceId: true, status: true } } },
+      select: { id: true, status: true, customerId: true, cityId: true, companyId: true, leadId: true, lines: true, addressId: true, lead: { select: { serviceId: true, status: true } } },
     });
     if (!quote) throw problem(404, "Not Found", "not_found", "The quote does not exist or you cannot access it.");
     if (quote.status !== "ACCEPTED") throw problem(409, "Conflict", "quote_not_accepted", "Only an accepted quote can be booked.");
@@ -54,11 +54,14 @@ export class BookingsService {
     const end = input.endsAt ? new Date(input.endsAt) : endFromDuration(start, service.defaultDurationMin);
     if (slotProblem(start, end)) throw problem(422, "Unprocessable Content", "invalid_slot", "The end must be after the start, within 12 hours.");
 
-    // Address: a saved one of THIS customer in THIS city, or a new one.
+    // Address: a saved one of THIS customer in THIS city (the one chosen, else the quote's own), or a new one.
     let addressId: string;
     let postcode: string;
-    if (input.addressId) {
-      const a = await tx.address.findFirst({ where: { id: input.addressId, customerId: quote.customerId, cityId: quote.cityId, deletedAt: null }, select: { id: true, postcode: true } });
+    const savedId = input.address ? undefined : (input.addressId ?? quote.addressId ?? undefined);
+    if (!input.address && !savedId) throw problem(422, "Unprocessable Content", "address_required", "Choose where the work happens: this quote has no address.");
+    if (savedId) {
+      const a = await tx.address.findFirst({ where: { id: savedId, customerId: quote.customerId, cityId: quote.cityId, deletedAt: null }, select: { id: true, postcode: true } });
+      if (!a && !input.addressId) throw problem(422, "Unprocessable Content", "address_required", "The quote's address was removed. Choose where the work happens.");
       if (!a) throw problem(422, "Unprocessable Content", "address_not_found", "That address does not belong to this customer.");
       addressId = a.id;
       postcode = a.postcode;
