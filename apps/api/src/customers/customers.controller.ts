@@ -78,9 +78,14 @@ export class CustomersController {
     return this.customers.get(id, principal);
   }
 
-  /** The customer's saved addresses, newest first. Use an `id` as the booking `addressId`. STAFF reach only customers they work with (RLS). */
+  /**
+   * The customer's saved addresses, newest first. Use an `id` as the booking `addressId`. Managers and admins only (SEC-39): the rows carry
+   * access notes and the site contact, and booking is manager-only. Crew see a job's site through the crew job, inside the SEC-32 window.
+   */
+  @Roles("ADMIN", "CITY_MANAGER")
   @Get(":id/addresses")
-  @ApiOkResponse({ description: "Saved addresses of the customer.", schema: zodToOpenApi(z.array(CustomerAddress)) })
+  @ApiOkResponse({ description: "Saved addresses of the customer. Managers and admins only.", schema: zodToOpenApi(z.array(CustomerAddress)) })
+  @ApiResponse({ status: 403, ...problemResponse("`role_forbidden`: STAFF and subcontractors cannot list saved addresses.") })
   @ApiResponse({ status: 404, ...problemResponse("No such customer in your scope.") })
   addresses(@Param("id", { schema: Uuid }) id: string, @CurrentPrincipal() principal: Principal) {
     return this.customers.addresses(id, principal);

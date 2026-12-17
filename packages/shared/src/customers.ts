@@ -107,7 +107,8 @@ export type TimelineItem = z.infer<typeof TimelineItem>;
 
 /**
  * Owner: backend. `GET /customers/:id/addresses`: the customer's saved addresses (newest first), for quotes and bookings. Use `id` as the
- * booking `addressId`. Same fields crew see on a job; nothing else about the customer.
+ * booking `addressId`. Same fields crew see on a job; nothing else about the customer. Managers and admins only (SEC-39): STAFF and
+ * subcontractors get 403 and see a job's site only on the crew job, inside the SEC-32 window.
  */
 export const CustomerAddress = z.object({
   id: Uuid,
