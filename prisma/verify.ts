@@ -8,8 +8,9 @@
  * Exits non-zero when any check fails.
  */
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { PrismaClient } from "@prisma/client";
-import { computeTotals, VAT_RATE_BPS } from "@dispatchly/shared";
+import { computeTotals, LEGACY_DISCOUNT_REASON, VAT_RATE_BPS } from "@dispatchly/shared";
 import { isLocalTarget } from "./db-reset.ts";
 
 const prisma = new PrismaClient();
@@ -2818,9 +2819,9 @@ async function main() {
     const [otherCity] = await q<{ id: string }>(tx, `SELECT id FROM addresses WHERE "cityId" <> $1::uuid AND "deletedAt" IS NULL ORDER BY id LIMIT 1`, sa.id);
     return { own: own!.id, cust: own!.customerId, other: other!.id, otherCity: otherCity!.id };
   };
-  await check("discount reason: when present 3 to 500 characters (2, blank and 501 refused, 3 and 500 accepted); a discount without a reason is still accepted until the contract migration", async () => {
+  await check("discount reason: when present 3 to 500 characters (2, blank and 501 refused, 3 and 500 accepted); a discount without a reason is refused (contract migration)", async () => {
     await rolledBack(async (tx) => {
-      await exec(tx, qdQuote(QD(9), { discount: 5000 })); // EXPAND step: the API does not send a reason yet
+      await expectFail(tx, "discount, no reason (insert)", qdQuote(QD(9), { discount: 5000 }), "quotes_discount_reason_required");
       await expectFail(tx, "reason 2 chars", qdQuote(QD(1), { discount: 5000, reason: "ab" }), "quotes_discount_reason_shape");
       await expectFail(tx, "reason 3 chars but blank", qdQuote(QD(1), { discount: 5000, reason: "   " }), "quotes_discount_reason_shape");
       await expectFail(tx, "reason 501 chars", qdQuote(QD(1), { discount: 5000, reason: "x".repeat(501) }), "quotes_discount_reason_shape");
@@ -2828,15 +2829,43 @@ async function main() {
       await exec(tx, qdQuote(QD(2), { discount: 5000, reason: "abc" })); // 3 chars
       await exec(tx, qdQuote(QD(3), { discount: 5000, reason: "x".repeat(500) })); // 500 chars
       await exec(tx, qdQuote(QD(4), { reason: "Returning customer" })); // a reason alone is fine
-      await exec(tx, `UPDATE quotes SET "discountMinor" = 100, "totalMinor" = 99900 WHERE id = $1::uuid`, QD(1)); // discount, no reason: allowed for now
+      await expectFail(tx, "discount without reason (draft update)", `UPDATE quotes SET "discountMinor" = 100, "totalMinor" = 99900 WHERE id = '${QD(1)}'`, "quotes_discount_reason_required");
       await exec(tx, `UPDATE quotes SET "discountMinor" = 100, "totalMinor" = 99900, "discountReason" = 'Loyalty' WHERE id = $1::uuid`, QD(1));
-      await exec(tx, `UPDATE quotes SET "discountReason" = NULL WHERE id = $1::uuid`, QD(1));
-      await exec(tx, `UPDATE quotes SET "discountReason" = 'Loyalty' WHERE id = $1::uuid`, QD(1));
+      await expectFail(tx, "drop the reason of a discounted draft", `UPDATE quotes SET "discountReason" = NULL WHERE id = '${QD(1)}'`, "quotes_discount_reason_required");
+      await exec(tx, `UPDATE quotes SET "discountMinor" = 0, "totalMinor" = 100000, "discountReason" = NULL WHERE id = $1::uuid`, QD(1)); // no discount: no reason needed
+      await exec(tx, `UPDATE quotes SET "discountMinor" = 100, "totalMinor" = 99900, "discountReason" = 'Loyalty' WHERE id = $1::uuid`, QD(1));
       // NUL cannot be stored in text at all
       let nul: unknown;
       try { await exec(tx, "SAVEPOINT nul"); await exec(tx, `UPDATE quotes SET "discountReason" = $1 WHERE id = $2::uuid`, "a\u0000bc", QD(1)); } catch (e) { nul = e; }
       await exec(tx, "ROLLBACK TO SAVEPOINT nul");
       assert(nul, "a NUL byte was stored in discountReason");
+    });
+  });
+  await check("contract migration backfill: legacy discounted quotes (draft and sent, no reason) get the fixed text with quotes_guard off only for that UPDATE; the CHECK then validates; re-running is harmless", async () => {
+    const sqlFile = readFileSync(new URL("./migrations/20261217000100_quote_discount_reason_required/migration.sql", import.meta.url), "utf8");
+    assert(sqlFile.includes(LEGACY_DISCOUNT_REASON), "migration text differs from LEGACY_DISCOUNT_REASON in packages/shared");
+    // Statements are run one by one (comments stripped) inside this rolled-back transaction, after the CHECK is dropped to recreate the pre-contract state.
+    const stmts = sqlFile.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^--.*$/gm, "").split(/;[ \t]*\n\s*(?=ALTER|UPDATE|DO)/).map((x) => x.trim().replace(/;$/, "")).filter(Boolean);
+    assert(stmts.length === 4, `expected 4 statements in the migration, got ${stmts.length}`);
+    await rolledBack(async (tx) => {
+      await exec(tx, `ALTER TABLE quotes DROP CONSTRAINT quotes_discount_reason_required`);
+      await exec(tx, qdQuote(QD(1), { discount: 5000 }));
+      await exec(tx, qdQuote(QD(2), { discount: 5000, status: "SENT" }));
+      await exec(tx, `UPDATE quotes SET status = 'ACCEPTED', "acceptedByName" = 'Jo Cruz' WHERE id = $1::uuid`, QD(2)); // frozen without a reason: the case that needs quotes_guard off
+      await exec(tx, qdQuote(QD(3), { discount: 5000, reason: "Kept as is" }));
+      await exec(tx, qdQuote(QD(4)));
+      for (const round of [1, 2]) {
+        for (const st of stmts) await exec(tx, st);
+        const rows = await q<{ id: string; r: string | null }>(tx, `SELECT id, "discountReason" r FROM quotes WHERE id IN ('${QD(1)}','${QD(2)}','${QD(3)}','${QD(4)}') ORDER BY id`);
+        assert(rows[0]!.r === LEGACY_DISCOUNT_REASON && rows[1]!.r === LEGACY_DISCOUNT_REASON, `round ${round}: legacy rows not backfilled ${js(rows)}`);
+        assert(rows[2]!.r === "Kept as is" && rows[3]!.r === null, `round ${round}: other rows touched ${js(rows)}`);
+        const [g] = await q<{ t: string }>(tx, `SELECT tgenabled t FROM pg_trigger WHERE tgname = 'quotes_guard' AND tgrelid = 'public.quotes'::regclass`);
+        assert(g!.t === "O", `quotes_guard left disabled (${g?.t})`);
+        const [c] = await q<{ v: boolean }>(tx, `SELECT convalidated v FROM pg_constraint WHERE conname = 'quotes_discount_reason_required'`);
+        assert(c?.v === true, "CHECK not validated");
+      }
+      await expectFail(tx, "guard is live again: edit reason after accept", `UPDATE quotes SET "discountReason" = 'x y z' WHERE id = '${QD(2)}'`, "frozen");
+      await exec(tx, `UPDATE quotes SET "discountReason" = 'Edited while a draft' WHERE id = '${QD(1)}'`); // a backfilled draft stays editable
     });
   });
   await check("address: own customer's live address accepted; another customer's, another city's, a missing and a soft-deleted address refused", async () => {
@@ -2940,7 +2969,7 @@ async function main() {
     const [r] = await prisma.$queryRawUnsafe<{ a: bigint; b: bigint; c: bigint }[]>(
       `SELECT (SELECT count(*) FROM quotes WHERE "discountMinor" > 0 AND "discountReason" IS NULL) a,
               (SELECT count(*) FROM quotes q JOIN addresses d ON d.id = q."addressId" WHERE d."customerId" <> q."customerId") b,
-              (SELECT count(*) FROM quotes WHERE "discountReason" = 'Discount recorded before reasons were required') c`);
+              (SELECT count(*) FROM quotes WHERE "discountReason" = '${LEGACY_DISCOUNT_REASON}') c`);
     assert(Number(r!.a) === 0 && Number(r!.b) === 0 && Number(r!.c) === 0, js(r));
   });
   await check("SEC-32 still holds: the site window hides an address from crew outside the window, and a quote pointing at it does not change that", async () => {
