@@ -157,6 +157,25 @@ export function workingStart(minDays: number, maxDays: number): Date {
 }
 
 /**
+ * A random start `minDays` to `maxDays` ahead inside the partner person's working hours at which `userId` has no job (any status but CANCELLED, so a
+ * finished job that a test later reopens cannot collide either) within 3 hours either side, found with a read as the owner. Plain random starts
+ * collide now and then with the jobs other specs and earlier runs booked for the same person: `bookJob` then silently books with an override and a
+ * later reopen answers 409 schedule_conflict (CI run 50015833789, reopen.spec "exactly 3 and exactly 500 characters").
+ */
+export async function freeWorkingStart(userId: string, minDays: number, maxDays: number): Promise<Date> {
+  const rows = await ownerRows<{ s: Date; e: Date }>(
+    `SELECT j."scheduledStart" AS s, j."scheduledEnd" AS e FROM jobs j JOIN job_assignments a ON a."jobId" = j.id WHERE a."userId" = $1::uuid AND j."deletedAt" IS NULL AND j.status <> 'CANCELLED' AND j."scheduledEnd" > now()`,
+    userId,
+  );
+  const busy = rows.map((r) => [new Date(r.s).getTime() - 3 * 3_600_000, new Date(r.e).getTime() + 3 * 3_600_000] as const);
+  for (let i = 0; i < 2000; i++) {
+    const start = workingStart(minDays, maxDays);
+    if (!busy.some(([from, to]) => start.getTime() < to && start.getTime() + 2 * 3_600_000 > from)) return start;
+  }
+  throw new Error(`no free working-hours slot ${minDays} to ${maxDays} days ahead for ${userId}`);
+}
+
+/**
  * A start time within the last 6 days (the jobs board shows the last 7) at which `userId` has no active job within 3 hours either side, found
  * with a read as the owner. A reopen puts a finished job back among the person's active jobs, and the database refuses an overlap (409).
  */
