@@ -54,15 +54,33 @@ async function drag(page: Page, from: Locator, dx: number, dy = 0) {
   await page.mouse.up();
 }
 
-/** Waits until a moving element stands still: its box is the same on two animation frames in a row. */
+/**
+ * Waits until a block that may be sliding has come to rest: it has no running CSS transition or animation (the blocks animate `left`, `top`
+ * and `width` when a refused move is rolled back, a two-lane row shrinks to one, or the list is refetched), and its box is the same on two
+ * animation frames in a row. The box check alone is not enough on a slow runner: right after a re-render the transition has not started yet,
+ * so two frames can show the same START position (CI run 50014517142: the block was grabbed at its old, dragged place and lane, and the
+ * drag moved nothing). `getAnimations()` makes the browser apply the pending style change first, so it sees a transition that is about to run.
+ */
 async function settled(page: Page, el: Locator) {
   await expect(async () => {
+    expect(await el.evaluate((node) => node.getAnimations().length), "a transition is still running").toBe(0);
     const a = await el.boundingBox();
     await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
     const b = await el.boundingBox();
     expect(a).not.toBeNull();
     expect(b).toEqual(a);
-  }).toPass({ timeout: 5_000 });
+  }).toPass({ timeout: 10_000 });
+}
+
+/** Waits until `el` rests where `rest` says (within 2 px): the same place and lane it had before the refused move was tried. */
+async function restsAt(page: Page, el: Locator, rest: { x: number; y: number }) {
+  await settled(page, el);
+  await expect
+    .poll(async () => {
+      const box = (await el.boundingBox())!;
+      return { dx: Math.abs(box.x - rest.x) < 2, dy: Math.abs(box.y - rest.y) < 2 };
+    }, { message: "the block is back where it was before the refused move (same place, same lane)" })
+    .toEqual({ dx: true, dy: true });
 }
 
 const startOf = async (jobId: string) => new Date((await (await manager.get(`/jobs/${jobId}`)).json()).scheduledStart).toISOString();
@@ -93,7 +111,9 @@ test.describe("calendar, with the mouse", () => {
     expect(await startOf(afternoon.jobId)).toBe(day.at(15).toISOString());
     await expect(block(/3:00 PM – 5:00 PM/)).toBeVisible();
 
-    // 2. Four hours earlier lands on the morning job: 409 and the clash dialog.
+    // 2. Four hours earlier lands on the morning job: 409 and the clash dialog. The block rests at 3 PM first: note where, to check it comes back.
+    await settled(page, block(/3:00 PM – 5:00 PM/));
+    const rest = (await block(/3:00 PM – 5:00 PM/).boundingBox())!;
     const [clash] = await Promise.all([
       page.waitForResponse((r) => r.url().endsWith(`/jobs/${afternoon.jobId}/reschedule`) && r.request().method() === "POST"),
       drag(page, block(/3:00 PM – 5:00 PM/), -4 * hour),
@@ -109,7 +129,8 @@ test.describe("calendar, with the mouse", () => {
     await expect(block(/3:00 PM – 5:00 PM/)).toBeVisible(); // and back where it was on screen
 
     // 3. The same drag, then 'Book anyway' with a reason: refused when too short, saved when real, and the reason is kept on the job.
-    await settled(page, block(/3:00 PM – 5:00 PM/)); // the block slides back when the move is cancelled: do not grab it mid-slide
+    // The block slides back (and drops from the second lane to the first) when the move is cancelled: wait for it to rest, in its old place.
+    await restsAt(page, block(/3:00 PM – 5:00 PM/), rest);
     await drag(page, block(/3:00 PM – 5:00 PM/), -4 * hour);
     await expect(dialog).toBeVisible();
     const why = dialog.getByLabel("Why are you booking it anyway?");

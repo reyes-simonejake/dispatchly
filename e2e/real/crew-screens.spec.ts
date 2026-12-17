@@ -115,10 +115,12 @@ test.describe("start, tick and finish on a phone", () => {
   async function tickAllButLast(page: Page) {
     const needed = page.getByRole("listitem").filter({ hasText: "Needed before you can finish" });
     await expect(needed.first()).toBeVisible();
-    while ((await needed.count()) > 1) {
-      const before = await needed.count();
+    // Absolute targets, not "the count I read just now minus one": CI run 50027968663 read a count of 5 when the screen had 4 (2 of 5 ticks were
+    // saved and 3 were needed), so the relative target 4 could never be reached.
+    const total = await needed.count();
+    for (let left = total - 1; left >= 1; left--) {
       await needed.first().locator("label").click();
-      await expect(needed).toHaveCount(before - 1);
+      await expect(needed).toHaveCount(left);
     }
     return needed;
   }

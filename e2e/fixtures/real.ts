@@ -99,7 +99,23 @@ export const randomAddress = () => `10.${randomInt(1, 255)}.${randomInt(0, 255)}
 
 export async function onAddress(context: BrowserContext, address: string = randomAddress()): Promise<BrowserContext> {
   await context.route(`${API_URL}/**`, (route) => route.continue({ headers: { ...route.request().headers(), "x-forwarded-for": address } }));
+  throttleCpu(context);
   return context;
+}
+
+/**
+ * Opt-in: `E2E_CPU_THROTTLE=10` slows every page of the context down 10 times (Chrome DevTools CPU throttling), to see how a test behaves on a slow
+ * CI runner. Unset or 1 does nothing.
+ */
+function throttleCpu(context: BrowserContext) {
+  const rate = Number(process.env.E2E_CPU_THROTTLE ?? 1);
+  if (!(rate > 1)) return;
+  context.on("page", (page) => {
+    void context
+      .newCDPSession(page)
+      .then((cdp) => cdp.send("Emulation.setCPUThrottlingRate", { rate }))
+      .catch(() => undefined);
+  });
 }
 
 export async function newContext(browser: Browser, options: BrowserContextOptions = {}): Promise<BrowserContext> {

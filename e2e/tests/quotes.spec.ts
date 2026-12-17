@@ -2,7 +2,7 @@
  * Staff quote creation against the in-browser mock API: price-list items with live totals (12% VAT), save, send, copy the customer link,
  * status chips, booking from an accepted quote, and who must NOT see quotes or prices. Selectors follow
  * handoffs/2026-12-16-frontend-to-qa-quote-creation.md. The real-API counterpart is e2e/real/quotes.spec.ts.
- * Not tested on purpose: the discount reason and a quote address (neither is in the API contract yet).
+ * The discount reason and the quote address (PR #87) are in the last describe; the API side is in real/quotes.spec.ts.
  */
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -289,6 +289,132 @@ test.describe("empty and hostile data", () => {
       await expect(page.getByRole("heading", { level: 1, name: "Quotes" })).toBeVisible();
       await expect(page.getByRole("main")).not.toContainText(/^Loading/);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    });
+  });
+});
+
+/** Records the JSON body of every POST to /quotes the page sends (the mock API is a service worker that page.route cannot see). */
+async function recordQuotePosts(page: Page) {
+  await page.addInitScript(() => {
+    const real = window.fetch.bind(window);
+    const w = window as unknown as { __quotePosts: Array<Record<string, unknown>> };
+    w.__quotePosts = [];
+    window.fetch = (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+      const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+      if (method === "POST" && /\/api\/v1\/quotes$/.test(url) && typeof init?.body === "string") w.__quotePosts.push(JSON.parse(init.body));
+      return real(input, init);
+    };
+  });
+}
+const posted = (page: Page) => page.evaluate(() => (window as unknown as { __quotePosts: Array<Record<string, unknown>> }).__quotePosts);
+
+test.describe("discount reason and quote address (PR #87)", () => {
+  test("no discount: no 'Why the discount?' field and no discountReason in the request; a typed discount shows it, and clearing it hides it again", async ({ page }) => {
+    await recordQuotePosts(page);
+    const sheet = await openSheet(page);
+    await fillCustomerAndService(page, sheet);
+    await more(sheet, 0).click();
+    const reason = sheet.getByLabel("Why the discount?");
+    await expect(reason).toHaveCount(0);
+    await sheet.locator("#quote-discount").fill("100");
+    await expect(reason).toBeVisible();
+    await sheet.locator("#quote-discount").fill("");
+    await expect(reason).toHaveCount(0);
+    await sheet.getByRole("button", { name: "Save quote" }).click();
+    await expect(page.getByTestId("quote-summary")).toBeVisible();
+    const [body] = await posted(page);
+    expect(body).toBeDefined();
+    expect(body).not.toHaveProperty("discountReason");
+    expect(body).not.toHaveProperty("addressId");
+  });
+
+  test("a discount needs a reason of 3 to 500 characters: empty and 2 characters are refused in the sheet, the field stops at 500, and the reason is sent trimmed and shown on the saved quote", async ({ page }) => {
+    await recordQuotePosts(page);
+    const sheet = await openSheet(page);
+    await fillCustomerAndService(page, sheet);
+    await more(sheet, 0).click();
+    await sheet.locator("#quote-discount").fill("100");
+    const reason = sheet.getByLabel("Why the discount?");
+    await sheet.getByRole("button", { name: "Save quote" }).click();
+    await expect(sheet.getByText("Say why, so the next person knows.")).toBeVisible();
+    await reason.fill("ab");
+    await sheet.getByRole("button", { name: "Save quote" }).click();
+    await expect(sheet.getByText("Say why in at least 3 characters.")).toBeVisible();
+    expect(await posted(page), "nothing is sent while the reason is refused").toHaveLength(0);
+    await reason.fill("x".repeat(600));
+    await expect(reason).toHaveValue("x".repeat(500));
+    await reason.fill("  Loyal customer, third clean this year  ");
+    await sheet.getByRole("button", { name: "Save quote" }).click();
+    const summary = page.getByTestId("quote-summary");
+    await expect(summary).toBeVisible();
+    await expect(summary).toContainText("Why the discount:");
+    await expect(summary).toContainText("Loyal customer, third clean this year");
+    const [body] = await posted(page);
+    expect(body).toMatchObject({ discountMinor: 10_000, discountReason: "Loyal customer, third clean this year" });
+  });
+
+  test("exactly 500 characters of reason are accepted", async ({ page }) => {
+    const sheet = await openSheet(page);
+    await fillCustomerAndService(page, sheet);
+    await more(sheet, 0).click();
+    await sheet.locator("#quote-discount").fill("100");
+    await sheet.getByLabel("Why the discount?").fill("y".repeat(500));
+    await sheet.getByRole("button", { name: "Save quote" }).click();
+    await expect(page.getByTestId("quote-summary")).toBeVisible();
+  });
+
+  test("a manager chooses the customer's saved address: its id is in the request, leaving it alone sends none, and the booking sheet preselects it", async ({ page }) => {
+    await recordQuotePosts(page);
+    const sheet = await openSheet(page);
+    await fillCustomerAndService(page, sheet);
+    await more(sheet, 0).click();
+    const picker = sheet.locator("#quote-address");
+    await expect(sheet.getByText("Address (optional)")).toBeVisible();
+    await expect(picker).not.toHaveText(/^Loading/);
+    await expect(picker).toHaveText(/Choose when you book/);
+    const options = await (async () => {
+      await picker.click();
+      const names = await page.getByRole("option").allInnerTexts();
+      await page.keyboard.press("Escape");
+      return names;
+    })();
+    test.skip(options.length < 2, "this customer has no saved address in the mock data");
+    await choose(page, picker, 1);
+    const chosen = ((await picker.innerText()) || "").trim();
+    await sheet.getByRole("button", { name: "Save quote" }).click();
+    await expect(page.getByTestId("quote-summary")).toBeVisible();
+    const [body] = await posted(page);
+    expect(body).toHaveProperty("addressId");
+    expect(typeof body!.addressId).toBe("string");
+
+    // Send, the customer accepts, the manager books it: the quote's address is the one preselected.
+    await page.getByRole("button", { name: "Send quote" }).click();
+    const link = await page.getByTestId("quote-link-panel").getByRole("textbox").inputValue();
+    await page.keyboard.press("Escape");
+    await page.goto(new URL(link).pathname);
+    await page.getByLabel("Your full name").fill("Teresa Villanueva");
+    await page.getByRole("button", { name: "Accept this quote" }).click();
+    await expect(page.getByTestId("state-accepted")).toBeVisible();
+    await page.goto("/quotes");
+    await page.getByRole("button", { name: /^Accepted, \d+ quotes?$/ }).click();
+    const row = page.getByRole("main").getByRole("row").filter({ hasText: "Accepted" }).first();
+    await expect(row).toBeVisible();
+    await expect(async () => {
+      await row.getByRole("button", { name: "Actions" }).click();
+      await page.getByRole("menuitem", { name: "Book this job" }).click({ timeout: 2_000 });
+    }).toPass({ timeout: 15_000 });
+    const booking = page.getByRole("dialog");
+    const street = (chosen.includes(": ") ? chosen.split(": ").slice(1).join(": ") : chosen).split(",")[0]!.trim();
+    await expect(booking.locator("#bk-address")).toContainText(street);
+  });
+
+  test.describe("cleaner", () => {
+    test.use({ persona: "staff" });
+    test("has no quotes screen, so no address picker is reachable (the API answers 403 quote_address_needs_manager: real/quotes.spec.ts)", async ({ page }) => {
+      await page.goto("/quotes");
+      await expect(page.getByRole("button", { name: "New quote" })).toHaveCount(0);
+      await expect(page.getByLabel("Address (optional)")).toHaveCount(0);
     });
   });
 });
