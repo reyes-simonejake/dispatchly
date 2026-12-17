@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Check, ClipboardList, Lock, MapPin, Play } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
@@ -25,6 +25,7 @@ function Checklist({ job }: { job: CrewJobDetail }) {
   const key = queries.crewJob(persona.id, job.id).queryKey;
   const locked = job.status !== "IN_PROGRESS" && job.status !== "SCHEDULED";
   const tick = useMutation({
+    mutationKey: ["crew-tick", job.id],
     mutationFn: ({ itemId, done }: { itemId: string; done: boolean }) => p3.crew.tick(job.id, itemId, { done }),
     onMutate: async ({ itemId, done }) => {
       await queryClient.cancelQueries({ queryKey: key });
@@ -137,6 +138,8 @@ function Loaded({ job }: { job: CrewJobDetail }) {
     return () => clearTimeout(t);
   }, [job.site.opensAt, job.site.closesAt, queryClient, jobKey]);
   const closed = job.status === "DONE" || job.status === "PAID" || job.status === "CANCELLED";
+  // The checklist shows a tick at once, before the server has it. "I'm finished" waits until every tick is saved, or the server would still count a step as open.
+  const saving = useIsMutating({ mutationKey: ["crew-tick", job.id] }) > 0;
   const blocked = job.status === "IN_PROGRESS" ? finishBlockedMessage(job.requiredRemaining) : null;
   return (
     <>
@@ -212,13 +215,17 @@ function Loaded({ job }: { job: CrewJobDetail }) {
               </Button>
             ) : (
               <>
-                <Button size="lg" className="h-14 w-full rounded-full text-base active:scale-[0.98] disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100" disabled={finish.isPending || blocked !== null} aria-describedby={blocked ? "finish-reason" : undefined} onClick={() => finish.mutate()}>
+                <Button size="lg" className="h-14 w-full rounded-full text-base active:scale-[0.98] disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100" disabled={finish.isPending || saving || blocked !== null} aria-describedby={blocked ? "finish-reason" : saving ? "finish-saving" : undefined} onClick={() => finish.mutate()}>
                   <Check aria-hidden />
                   {finish.isPending ? "Finishing…" : "I’m finished"}
                 </Button>
                 {blocked ? (
                   <p id="finish-reason" className="text-center text-sm text-muted-foreground" data-testid="finish-reason">
                     {blocked}
+                  </p>
+                ) : saving ? (
+                  <p id="finish-saving" role="status" className="text-center text-sm text-muted-foreground">
+                    Saving your last tick…
                   </p>
                 ) : null}
               </>

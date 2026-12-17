@@ -26,6 +26,7 @@ import { formatDateTime, formatMoney, formatTime } from "@/lib/format";
 import { checklistProgress, finishBlockedMessage, openRequired } from "@/lib/job-rules";
 import type { Lookups } from "@/lib/lookups";
 import { useSession } from "@/lib/session";
+import { ReopenDialog } from "./reopen-dialog";
 import { useJobMutations } from "./use-job-mutations";
 
 const dateInput = (iso: string) => {
@@ -238,6 +239,7 @@ function Body({ job, detail, lk }: { job: Job; detail: JobDetail; lk: Lookups })
 export function JobDetailSheet({ job, lk, onClose }: { job: Job | undefined; lk: Lookups; onClose: () => void }) {
   const { persona } = useSession();
   const [cancelling, setCancelling] = useState(false);
+  const [reopening, setReopening] = useState(false);
   const { status } = useJobMutations();
   const query = useQuery({ ...queries.jobDetail(persona.id, job?.id ?? ""), enabled: Boolean(job) });
   if (!job) return null;
@@ -245,7 +247,7 @@ export function JobDetailSheet({ job, lk, onClose }: { job: Job | undefined; lk:
   const state = detail?.status ?? job.status;
   const missing = detail ? openRequired(detail.checklist).length : 0;
   const manager = persona.role === "ADMIN" || persona.role === "CITY_MANAGER";
-  const act = (to: "IN_PROGRESS" | "DONE", reopen = false) => status.mutate({ job, to, reopen }, { onSuccess: () => void query.refetch() });
+  const act = (to: "IN_PROGRESS" | "DONE") => status.mutate({ job, to }, { onSuccess: () => void query.refetch() });
   return (
     <>
       <DetailSheet
@@ -275,7 +277,7 @@ export function JobDetailSheet({ job, lk, onClose }: { job: Job | undefined; lk:
                 </Button>
               ) : null}
               {state === "DONE" ? (
-                <Button variant="outline" onClick={() => act("IN_PROGRESS", true)}>
+                <Button variant="outline" onClick={() => setReopening(true)}>
                   Reopen job
                 </Button>
               ) : null}
@@ -304,6 +306,23 @@ export function JobDetailSheet({ job, lk, onClose }: { job: Job | undefined; lk:
         )}
       </DetailSheet>
       <CancelDialog job={job} open={cancelling} onOpenChange={setCancelling} />
+      <ReopenDialog
+        customerName={job.customerName}
+        open={reopening}
+        pending={status.isPending}
+        onCancel={() => setReopening(false)}
+        onSubmit={(reason) =>
+          status.mutate(
+            { job, to: "IN_PROGRESS", reopen: { reason } },
+            {
+              onSuccess: () => {
+                setReopening(false);
+                void query.refetch();
+              },
+            },
+          )
+        }
+      />
     </>
   );
 }

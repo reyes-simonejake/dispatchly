@@ -43,6 +43,7 @@ Owner: **db**. Schema, migrations (incl. RLS), deterministic seed.
 | `migrations/20261214000600_crew_suggestion` | `addresses.latitude/longitude`, `user_rating_stats`, `app_distance_km()`, `app_crew_suggestion()`. |
 | `migrations/20261215000100_photo_pending_expiry` | SEC-33: PENDING photos expire after 1 h (`job_photo_pending_ttl()`): they stop counting toward the 40 cap and cannot be confirmed; per-job lock makes the cap exact; `app_job_photos_expire_pending(limit)` sweeper (soft delete, returns keys); `job_photos_pending_live_idx`. |
 | `migrations/20261215000200_booking_lock` | SEC-34: `job_assignments_slot` and `jobs_sync_assignments` take `pg_advisory_xact_lock` per person, so a normal and an overridden booking cannot race. Function bodies only. |
+| `migrations/20261215000300_crew_site_window` | SEC-32: crew read a job's address, contact and access notes (STAFF also the customer) only while assigned, from `job_site_lead_time()` (24 h) before the start until `job_site_retention()` (48 h) after DONE or CANCELLED; `app_job_site_windows(ids)` for the API; `jobs_address_live_idx`. |
 | `seed.ts` / `reset.ts` / `db-reset.ts` | Deterministic fictional seed (Philippines, PHP, 12% VAT); guarded reset. |
 | `race-check.ts` | Two-session race for SEC-34 (needs real Postgres; commits rows; local throwaway DB only). |
 | `verify.ts` | RLS / constraint / trigger / seed-arithmetic checks (120); every mutation is rolled back. |

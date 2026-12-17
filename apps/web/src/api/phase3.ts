@@ -7,6 +7,7 @@ import type {
   AssignCrewInput,
   BookingResult,
   CancelJobInput,
+  ReopenJobInput,
   CreateBookingInput,
   CreatePhotoInput,
   CrewJobDetail,
@@ -99,7 +100,7 @@ export const p3 = {
     unassign: (jobId: string, userId: string) => request<JobDetail>(contract(`/jobs/${id(jobId)}/assignments/${id(userId)}`), { method: "DELETE" }),
     transition: (jobId: string, input: JobTransitionInput) => request<JobDetail>(contract(`/jobs/${id(jobId)}/transition`), post(input)),
     cancel: (jobId: string, input: CancelJobInput) => request<JobDetail>(contract(`/jobs/${id(jobId)}/cancel`), post(input)),
-    reopen: (jobId: string) => request<JobDetail>(contract(`/jobs/${id(jobId)}/reopen`), post()),
+    reopen: (jobId: string, input: ReopenJobInput) => request<JobDetail>(contract(`/jobs/${id(jobId)}/reopen`), post(input)),
   },
   crew: {
     today: ({ signal }: Opts = {}) => request<CrewJobView[]>(contract("/crew/jobs/today"), { signal }),

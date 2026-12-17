@@ -25,13 +25,13 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { judgeMove, openRequired } from "@/lib/job-rules";
 import { useSession } from "@/lib/session";
-import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { PersonAvatar } from "@/components/common/person-avatar";
 import { JOB_STATUS } from "@/components/status";
 import { formatMoney, formatMoneyFit, formatWhen } from "@/lib/format";
 import type { Lookups } from "@/lib/lookups";
 import { useNow } from "@/lib/use-now";
 import { cn } from "@/lib/utils";
+import { ReopenDialog } from "./reopen-dialog";
 import { useJobMutations } from "./use-job-mutations";
 
 /** The four steps a job moves through, left to right. Cancelled jobs stay in the list view. */
@@ -243,16 +243,13 @@ export function JobBoard({ jobs, lk, canEdit, showMoney, onOpen }: { jobs: Job[]
         {grid}
         <DragOverlay dropAnimation={{ duration: 180, easing: "cubic-bezier(0.2,0,0,1)" }}>{dragging ? <JobCard job={dragging} lk={lk} now={now} overlay /> : null}</DragOverlay>
       </DndContext>
-      <ConfirmDialog
+      <ReopenDialog
+        key={reopening?.id ?? "none"}
+        customerName={reopening?.customerName ?? ""}
         open={reopening !== null}
-        title="Reopen this job?"
-        description={reopening ? `${reopening.customerName}’s job goes back to “Cleaning now”, and its finish time is cleared. Only do this if it was finished by mistake.` : ""}
-        confirmLabel="Yes, reopen it"
+        pending={status.isPending}
         onCancel={() => setReopening(null)}
-        onConfirm={() => {
-          if (reopening) status.mutate({ job: reopening, to: "IN_PROGRESS", reopen: true });
-          setReopening(null);
-        }}
+        onSubmit={(reason) => reopening && status.mutate({ job: reopening, to: "IN_PROGRESS", reopen: { reason } }, { onSuccess: () => setReopening(null) })}
       />
       <Dialog open={blocked !== null} onOpenChange={(o) => !o && setBlocked(null)}>
         <DialogContent showCloseButton={false} className="sm:max-w-md" data-testid="done-blocked">
