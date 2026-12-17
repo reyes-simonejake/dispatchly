@@ -2,7 +2,7 @@ import type { Customer } from "@dispatchly/shared";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BookUser, Download, Mail, Phone, Plus } from "lucide-react";
-import { type ReactNode, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
@@ -166,7 +166,7 @@ function AddCustomerSheet({ open, onOpenChange }: { open: boolean; onOpenChange:
   );
 }
 
-function CustomersTable({ customers }: { customers: Customer[] }) {
+function CustomersTable({ customers, registerExport }: { customers: Customer[]; registerExport: (fn: (() => void) | undefined) => void }) {
   const { cityScope, persona } = useSession();
   const lk = useLookups();
   const now = useNow();
@@ -190,9 +190,14 @@ function CustomersTable({ customers }: { customers: Customer[] }) {
     toast.success(`Downloaded ${list.length} customers`);
   }
 
+  // The header lives above the list (it must not be replaced when the list lands, or the open sheet and its typing would go), so the list hands it the download.
+  useEffect(() => {
+    registerExport(() => exportCsv(rows));
+    return () => registerExport(undefined);
+  });
+
   return (
     <>
-      <CustomersHeader onExport={() => exportCsv(rows)} />
       <DataTable
         caption="Customers"
         noun="customers"
@@ -286,36 +291,39 @@ function CustomersHeader({ onExport }: { onExport?: () => void }) {
 function CustomersScreen() {
   const scope = useScope();
   const query = useQuery(queries.customers(scope));
-  const withHeader = (n: ReactNode) => (
-    <>
-      <CustomersHeader />
-      {n}
-    </>
-  );
+  const exporter = useRef<(() => void) | undefined>(undefined);
+  const [canExport, setCanExport] = useState(false);
+  // One header, always in the same place in the tree, so the Add customer sheet survives loading, empty and loaded states.
+  const registerExport = useCallback((fn: (() => void) | undefined) => {
+    exporter.current = fn;
+    setCanExport(fn !== undefined);
+  }, []);
   return (
-    <QueryView
-      query={query}
-      what="your customers"
-      isEmpty={(d) => d.items.length === 0}
-      loading={withHeader(<TableSkeleton label="Loading customers" />)}
-      wrap={withHeader}
-      empty={withHeader(
-        <EmptyState
-          icon={BookUser}
-          title="No customers yet"
-          description="Someone becomes a customer the first time they book. If they book again, it’s added to the same customer."
-          action={<LinkButton to="/customers?new=1" variant="default">Add a customer</LinkButton>}
-          secondary={<LinkButton to="/leads">Go to inquiries</LinkButton>}
-        />,
-      )}
-    >
-      {({ items, total }) => (
-        <>
-          <CustomersTable customers={items} />
-          {total > items.length ? <p className="px-1 text-xs text-muted-foreground">Showing {items.length} of {total} customers.</p> : null}
-        </>
-      )}
-    </QueryView>
+    <>
+      <CustomersHeader onExport={canExport ? () => exporter.current?.() : undefined} />
+      <QueryView
+        query={query}
+        what="your customers"
+        isEmpty={(d) => d.items.length === 0}
+        loading={<TableSkeleton label="Loading customers" />}
+        empty={
+          <EmptyState
+            icon={BookUser}
+            title="No customers yet"
+            description="Someone becomes a customer the first time they book. If they book again, it’s added to the same customer."
+            action={<LinkButton to="/customers?new=1" variant="default">Add a customer</LinkButton>}
+            secondary={<LinkButton to="/leads">Go to inquiries</LinkButton>}
+          />
+        }
+      >
+        {({ items, total }) => (
+          <>
+            <CustomersTable customers={items} registerExport={registerExport} />
+            {total > items.length ? <p className="px-1 text-xs text-muted-foreground">Showing {items.length} of {total} customers.</p> : null}
+          </>
+        )}
+      </QueryView>
+    </>
   );
 }
 

@@ -5,6 +5,7 @@
  */
 import {
   computeQuoteMoney,
+  discountReasonProblem,
   type CrewJobDetail,
   type CrewJobView,
   type CrewSuggestion,
@@ -427,7 +428,7 @@ export const phase3Handlers = [
   ),
   http.get(
     "/api/v1/customers/:id/addresses",
-    guarded(["ADMIN", "CITY_MANAGER", "STAFF"], (ctx, _request, params) => {
+    guarded(MANAGERS, (ctx, _request, params) => {
       const customer = getDb().customers.find((c) => c.id === params.id && inScope(ctx, c.cityId));
       if (!customer) return missing("customer");
       return HttpResponse.json(ctx.scenario === "empty" ? [] : addressesOf(customer.id));
@@ -436,12 +437,18 @@ export const phase3Handlers = [
   http.post(
     "/api/v1/quotes",
     guarded(["ADMIN", "CITY_MANAGER", "STAFF"], async (ctx, request) => {
-      const input = await body<{ customerId?: string; cityId?: string; leadId?: string; serviceId?: string; discountMinor?: number; lines?: Array<{ priceItemId?: string; qty?: number; description?: string; unitPriceMinor?: number }> }>(request);
+      const input = await body<{ customerId?: string; cityId?: string; leadId?: string; serviceId?: string; discountMinor?: number; discountReason?: unknown; addressId?: unknown; lines?: Array<{ priceItemId?: string; qty?: number; description?: string; unitPriceMinor?: number }> }>(request);
       const customer = getDb().customers.find((c) => c.id === input?.customerId && inScope(ctx, c.cityId));
       if (!input || !customer) return missing("customer");
       if (!Array.isArray(input.lines) || input.lines.length === 0) return issue(422, "validation_failed", "Add at least one line.", { errors: [{ path: "lines", message: "Add at least one line." }] });
       const discount = input.discountMinor ?? 0;
       if (ctx.persona.role === "STAFF" && (discount > 0 || input.lines.some((l) => !l.priceItemId))) return issue(403, "quote_needs_manager", "Only a manager can add a custom price or a discount.");
+      if (ctx.persona.role === "STAFF" && input.addressId !== undefined) return issue(403, "quote_address_needs_manager", "Only a manager can choose the address on a quote.");
+      const reasonText = typeof input.discountReason === "string" ? input.discountReason.trim() : "";
+      if (input.discountReason !== undefined && (reasonText.length < 3 || reasonText.length > 500)) return issue(400, "validation_failed", "Say why in 3 to 500 characters.", { errors: [{ path: "discountReason", message: "Say why in 3 to 500 characters." }] });
+      const reasonProblem = discountReasonProblem(discount, reasonText);
+      if (reasonProblem) return issue(422, reasonProblem, reasonProblem === "discount_reason_required" ? "A discount needs a reason." : "A reason needs a discount.");
+      if (typeof input.addressId === "string" && !addressesOf(customer.id).some((a) => a.id === input.addressId)) return issue(422, "address_not_found", "That address is not one of this customer’s saved addresses.");
       const lines: MockQuote["lines"] = [];
       let serviceId = input.serviceId ?? null;
       for (const l of input.lines) {
@@ -472,6 +479,8 @@ export const phase3Handlers = [
         lines,
         subtotalMinor: m.subtotalMinor,
         discountMinor: m.discountMinor,
+        discountReason: discount > 0 ? reasonText : null,
+        addressId: typeof input.addressId === "string" ? input.addressId : null,
         taxMinor: m.taxMinor,
         totalMinor: m.totalMinor,
         depositMinor: m.depositMinor,
@@ -529,8 +538,11 @@ export const phase3Handlers = [
       if (!quote) return missing("quote");
       if (quote.bookedJobId) return issue(409, "booking_exists", "This quote is already booked.");
       if (quote.status !== "ACCEPTED") return issue(409, "quote_not_accepted", "A booking needs an accepted quote.");
-      const saved = input.addressId ? addressesOf(quote.customerId).find((a) => a.id === input.addressId) : undefined;
-      if (input.addressId && !saved) return issue(422, "validation_failed", "That saved address belongs to someone else or was removed.");
+      if (input.addressId && input.address) return issue(422, "validation_failed", "Send addressId or address, not both.");
+      const wanted = input.addressId ?? (input.address ? undefined : (quote.addressId ?? undefined));
+      if (!input.address && !wanted) return issue(422, "address_required", "This quote has no address yet. Pick a saved address or type one.");
+      const saved = wanted ? addressesOf(quote.customerId).find((a) => a.id === wanted) : undefined;
+      if (wanted && !saved) return issue(422, "validation_failed", "That saved address belongs to someone else or was removed.");
       const line1 = (saved ? saved.line1 : input.address?.line1)?.trim();
       const postcode = (saved ? saved.postcode : input.address?.postcode)?.trim();
       if (!line1 || !postcode) return issue(422, "validation_failed", "Enter the street address and the postcode.", { errors: [{ path: "address", message: "Enter the street address and the postcode." }] });
@@ -737,11 +749,14 @@ export const phase3Handlers = [
     guarded(MANAGERS, async (ctx, _r, params) => {
       const job = managerJob(ctx, params.id);
       if (!job) return missing("job");
-      const input = await body<{ reason?: unknown }>(_r);
+      const input = await body<{ reason?: unknown; override?: { reason?: unknown } }>(_r);
       const reason = typeof input?.reason === "string" ? input.reason : "";
       if (reason.includes("\u0000")) return issue(400, "validation_failed", "Text cannot contain a NUL character.");
       if (reason.trim().length < 3 || reason.trim().length > 500) return issue(422, "validation_failed", "Say why in 3 to 500 characters.");
       if (job.status !== "DONE") return issue(409, "job_invalid_transition", "Only a finished job can be reopened.");
+      // The crew must still be free for the job's own time. Checked after the status, like the API; a manager repeats with `override`.
+      const blocked = guardSchedule(ctx, crewOf(job), Date.parse(job.startsAt), Date.parse(job.endsAt), input?.override, job.id, () => job.id);
+      if (blocked) return blocked;
       move(job, "IN_PROGRESS", ctx.persona);
       return HttpResponse.json(detailOf(job, ctx.persona.id));
     }),

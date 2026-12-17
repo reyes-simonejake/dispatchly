@@ -307,21 +307,13 @@ export function JobDetailSheet({ job, lk, onClose }: { job: Job | undefined; lk:
       </DetailSheet>
       <CancelDialog job={job} open={cancelling} onOpenChange={setCancelling} />
       <ReopenDialog
-        customerName={job.customerName}
+        job={state === "DONE" ? job : null}
         open={reopening}
-        pending={status.isPending}
         onCancel={() => setReopening(false)}
-        onSubmit={(reason) =>
-          status.mutate(
-            { job, to: "IN_PROGRESS", reopen: { reason } },
-            {
-              onSuccess: () => {
-                setReopening(false);
-                void query.refetch();
-              },
-            },
-          )
-        }
+        onDone={() => {
+          setReopening(false);
+          void query.refetch();
+        }}
       />
     </>
   );

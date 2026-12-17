@@ -1,7 +1,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { CalendarX2, Clock, Plane } from "lucide-react";
 import { useForm } from "react-hook-form";
-import { ScheduleOverrideInput } from "@dispatchly/shared";
+import { type ScheduleConflict, ScheduleOverrideInput } from "@dispatchly/shared";
 import { Truncate } from "@/components/data-table/cells";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -11,6 +11,37 @@ import { formatTime, formatWeekday } from "@/lib/format";
 import { conflictKindLabel, type ConflictInfo, groupByPerson } from "@/lib/schedule-conflict";
 
 const ICON = { DOUBLE_BOOKED: CalendarX2, TIME_OFF: Plane, OUTSIDE_HOURS: Clock } as const;
+
+/** Who is not free and why, one block per person. Shared by every dialog that reports a 409 `schedule_conflict`. */
+export function ConflictList({ conflicts }: { conflicts: readonly ScheduleConflict[] }) {
+  const groups = groupByPerson(conflicts);
+  return (
+    <ul className="grid gap-2" aria-label="Who is not free">
+      {groups.map((g) => (
+        <li key={g.userId} className="grid min-w-0 gap-1.5 rounded-xl bg-muted p-3">
+          <Truncate className="text-sm font-medium">{g.userName}</Truncate>
+          <ul className="grid gap-1">
+            {g.items.map((c, i) => {
+              const Icon = ICON[c.kind];
+              return (
+                <li key={`${c.kind}-${c.startsAt}-${i}`} className="flex items-start gap-2 text-sm">
+                  <Icon aria-hidden className="mt-0.5 size-4 shrink-0" />
+                  <span className="min-w-0">
+                    <span className="font-medium">{conflictKindLabel(c.kind)}</span>
+                    <span className="text-muted-foreground nums">
+                      {" "}
+                      · {formatWeekday(new Date(c.startsAt))}, {formatTime(c.startsAt)} to {formatTime(c.endsAt)}
+                    </span>
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 /**
  * Shown when the API answers 409 `schedule_conflict`. It lists who is busy and why. A manager can confirm anyway with a
@@ -32,30 +63,7 @@ export function ScheduleConflictDialog({ info, what, pending, onConfirm, onCance
               : `${people === 1 ? "One person is" : `${people} people are`} not free for ${what}. Only an owner or city manager can book over a clash. Choose another time, or ask one of them.`}
           </DialogDescription>
         </DialogHeader>
-        <ul className="grid gap-2" aria-label="Who is not free">
-          {groups.map((g) => (
-            <li key={g.userId} className="grid min-w-0 gap-1.5 rounded-xl bg-muted p-3">
-              <Truncate className="text-sm font-medium">{g.userName}</Truncate>
-              <ul className="grid gap-1">
-                {g.items.map((c, i) => {
-                  const Icon = ICON[c.kind];
-                  return (
-                    <li key={`${c.kind}-${c.startsAt}-${i}`} className="flex items-start gap-2 text-sm">
-                      <Icon aria-hidden className="mt-0.5 size-4 shrink-0" />
-                      <span className="min-w-0">
-                        <span className="font-medium">{conflictKindLabel(c.kind)}</span>
-                        <span className="text-muted-foreground nums">
-                          {" "}
-                          · {formatWeekday(new Date(c.startsAt))}, {formatTime(c.startsAt)} to {formatTime(c.endsAt)}
-                        </span>
-                      </span>
-                    </li>
-                  );
-                })}
-              </ul>
-            </li>
-          ))}
-        </ul>
+        <ConflictList conflicts={info?.conflicts ?? []} />
         {info?.overrideAllowed ? (
           <form id="override-form" onSubmit={form.handleSubmit((v) => onConfirm(v.reason))} noValidate>
             <Field data-invalid={Boolean(errors.reason)}>

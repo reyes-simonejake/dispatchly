@@ -1,4 +1,4 @@
-import { computeQuoteMoney, type CreateQuoteInput, type PriceListItem, type Quote } from "@dispatchly/shared";
+import { computeQuoteMoney, type CreateQuoteInput, DiscountReason, QUOTE_DISCOUNT_REASON_MAX, type PriceListItem, type Quote } from "@dispatchly/shared";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ClipboardList, Minus, Plus, TriangleAlert } from "lucide-react";
@@ -16,6 +16,8 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatMoney } from "@/lib/format";
@@ -32,7 +34,10 @@ const QuoteForm = z.object({
   /** How many of each price-list item, by item id. Zero or missing means not on the quote. */
   qty: z.record(z.string(), z.number().int().min(0).max(999)),
   discount: z.string().trim().max(14, "That amount is too long.").refine((v) => pesosToMinor(v) !== null, "Enter pesos and centavos, like 500 or 500.50."),
-  discountReason: z.string().trim().max(300, "Keep it under 300 characters."),
+  /** Only asked for, and only sent, when there is a discount. The contract's own rule: 3 to 500 characters. */
+  discountReason: z.string(),
+  /** A saved address of the customer. Managers only; empty means the quote has none. */
+  addressId: z.string(),
 });
 type QuoteForm = z.infer<typeof QuoteForm>;
 
@@ -41,6 +46,10 @@ export interface QuoteCustomer {
   name: string;
   cityId: string;
 }
+
+/** Said under the reason when the API refuses it. */
+const REASON_CODES = new Set(["discount_reason_required", "discount_reason_without_discount"]);
+const NO_ADDRESS = "none";
 
 /** 422s from the API about the price list, said in plain words next to the items they are about. */
 const PRICE_LIST_CODES = new Set(["price_item_other_service", "quote_service_needs_price_item"]);
@@ -115,12 +124,16 @@ export function QuoteSheet({ open, onOpenChange, customer, leadId }: { open: boo
 
   const form = useForm<QuoteForm>({
     resolver: zodResolver(QuoteForm),
-    defaultValues: { customerId: customer?.id ?? "", serviceId: "", qty: {}, discount: "", discountReason: "" },
+    defaultValues: { customerId: customer?.id ?? "", serviceId: "", qty: {}, discount: "", discountReason: "", addressId: "" },
   });
   const { errors } = form.formState;
   const [customerId, serviceId, qty, discountText] = useWatch({ control: form.control, name: ["customerId", "serviceId", "qty", "discount"] });
+  const hasDiscount = (pesosToMinor(discountText) ?? 0) > 0;
   const chosen = customer ?? customers.data?.items.find((c) => c.id === customerId);
   const cityId = chosen?.cityId ?? null;
+
+  // SEC-39: the saved-addresses route is for managers only, so nobody else is asked (or sent) an address.
+  const addresses = useQuery({ ...queries.addresses(persona.id, customerId), enabled: open && isManager && Boolean(customerId) });
 
   const items = useQuery({ ...queries.priceItems(persona.id, { cityId: cityId ?? "", serviceId }), enabled: open && Boolean(cityId && serviceId) });
   const list = items.data;
@@ -139,12 +152,16 @@ export function QuoteSheet({ open, onOpenChange, customer, leadId }: { open: boo
         serviceId: v.serviceId,
         lines: lines.map((l) => ({ priceItemId: l.item.id, qty: l.qty })),
         discountMinor: pesosToMinor(v.discount) ?? 0,
+        ...(isManager && hasDiscount ? { discountReason: v.discountReason.trim() } : {}),
+        ...(isManager && addresses.data?.some((a) => a.id === v.addressId) ? { addressId: v.addressId } : {}),
         ...(leadId ? { leadId } : {}),
       };
       return p3.quotes.create(input);
     },
     onSuccess: (quote) => setCreated(quote),
     onError: (e) => {
+      if (e instanceof ApiError && e.code && REASON_CODES.has(e.code)) return form.setError("discountReason", { message: e.message });
+      if (e instanceof ApiError && e.code === "address_not_found") return form.setError("addressId", { message: e.message });
       if (e instanceof ApiError && e.code && PRICE_LIST_CODES.has(e.code)) return setPriceListProblem(e.message);
       if (e instanceof ApiError && e.fields.length) {
         for (const f of e.fields) {
@@ -160,7 +177,7 @@ export function QuoteSheet({ open, onOpenChange, customer, leadId }: { open: boo
   function close(next: boolean) {
     onOpenChange(next);
     if (!next) {
-      form.reset({ customerId: customer?.id ?? "", serviceId: "", qty: {}, discount: "", discountReason: "" });
+      form.reset({ customerId: customer?.id ?? "", serviceId: "", qty: {}, discount: "", discountReason: "", addressId: "" });
       setCreated(null);
       setPriceListProblem(null);
       create.reset();
@@ -171,7 +188,10 @@ export function QuoteSheet({ open, onOpenChange, customer, leadId }: { open: boo
     setPriceListProblem(null);
     if (lines.length === 0) return form.setError("qty", { message: "Add at least one item, with a quantity of 1 or more." });
     if ((pesosToMinor(v.discount) ?? 0) > subtotal) return form.setError("discount", { message: "The discount can’t be more than the items add up to." });
-    if ((pesosToMinor(v.discount) ?? 0) > 0 && !v.discountReason) return form.setError("discountReason", { message: "Say why, so the next person knows." });
+    if (hasDiscount) {
+      const reason = DiscountReason.safeParse(v.discountReason);
+      if (!reason.success) return form.setError("discountReason", { message: v.discountReason.trim() ? (reason.error.issues[0]?.message ?? "Check the reason.") : "Say why, so the next person knows." });
+    }
     create.mutate(v);
   }
 
@@ -267,7 +287,7 @@ export function QuoteSheet({ open, onOpenChange, customer, leadId }: { open: boo
           {errors.qty ? <FieldError errors={[errors.qty]} /> : null}
         </fieldset>
         {isManager ? (
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid gap-4">
             <Field data-invalid={Boolean(errors.discount)}>
               <FieldLabel htmlFor="quote-discount">Discount (optional)</FieldLabel>
               <InputGroup className="h-10">
@@ -278,13 +298,45 @@ export function QuoteSheet({ open, onOpenChange, customer, leadId }: { open: boo
               </InputGroup>
               <FieldError errors={[errors.discount]} />
             </Field>
-            <Field data-invalid={Boolean(errors.discountReason)}>
-              <FieldLabel htmlFor="quote-discount-reason">Why the discount</FieldLabel>
-              <Input id="quote-discount-reason" autoComplete="off" aria-invalid={Boolean(errors.discountReason)} {...form.register("discountReason")} />
-              <FieldDescription>Needed for every discount. The quote doesn’t save it yet.</FieldDescription>
-              <FieldError errors={[errors.discountReason]} />
-            </Field>
           </div>
+        ) : null}
+        {isManager && hasDiscount ? (
+          <Field data-invalid={Boolean(errors.discountReason)}>
+            <FieldLabel htmlFor="quote-discount-reason">Why the discount?</FieldLabel>
+            <Textarea id="quote-discount-reason" rows={2} maxLength={QUOTE_DISCOUNT_REASON_MAX} autoComplete="off" placeholder="For example: loyal customer, third clean this year." aria-invalid={Boolean(errors.discountReason)} {...form.register("discountReason")} />
+            <FieldDescription>Required with a discount. 3 to 500 characters. Only your team sees it, not the customer.</FieldDescription>
+            <FieldError errors={[errors.discountReason]} />
+          </Field>
+        ) : null}
+        {isManager && customerId ? (
+          <Field data-invalid={Boolean(errors.addressId)}>
+            <FieldLabel htmlFor="quote-address">Address (optional)</FieldLabel>
+            {addresses.isError ? (
+              <p className="text-xs text-muted-foreground">We couldn’t load their saved addresses. You can choose the address when you book.</p>
+            ) : (
+              <Controller
+                control={form.control}
+                name="addressId"
+                render={({ field }) => (
+                  <Select value={field.value || NO_ADDRESS} onValueChange={(v) => field.onChange(v === NO_ADDRESS ? "" : v)} disabled={addresses.isPending}>
+                    <SelectTrigger id="quote-address" className="w-full" aria-invalid={Boolean(errors.addressId)}>
+                      <SelectValue placeholder={addresses.isPending ? "Loading addresses…" : "Choose when you book"} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={NO_ADDRESS}>Choose when you book</SelectItem>
+                      {(addresses.data ?? []).map((a) => (
+                        <SelectItem key={a.id} value={a.id}>
+                          {[a.label, a.line1].filter(Boolean).join(": ")}, {a.postcode}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+              />
+            )}
+            {addresses.isSuccess && addresses.data.length === 0 ? <FieldDescription>This customer has no saved address yet. You can type one when you book.</FieldDescription> : null}
+            <FieldError errors={[errors.addressId]} />
+          </Field>
         ) : null}
         {lines.length ? <Totals subtotal={money.subtotalMinor} discount={money.discountMinor} tax={money.taxMinor} total={money.totalMinor} /> : null}
         {lines.length ? <p className="-mt-2 text-xs text-muted-foreground">The deposit is worked out when you save.</p> : null}

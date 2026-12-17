@@ -80,7 +80,9 @@ export function BookingSheet({ open, onOpenChange, initial }: { open: boolean; o
   const serviceId = quote?.service?.id ?? pickedService;
   const saved = useQuery({ ...queries.addresses(persona.id, quote?.customerId ?? ""), enabled: open && Boolean(quote) });
   const addresses = saved.data ?? [];
-  const choice = addressId || (addresses[0]?.id ?? NEW_ADDRESS);
+  // The quote's own address comes first, then the newest saved one; the manager may change it.
+  const quoteAddress = addresses.find((a) => a.id === quote?.addressId)?.id;
+  const choice = addressId || (quoteAddress ?? addresses[0]?.id ?? NEW_ADDRESS);
   const chosenAddress = addresses.find((a) => a.id === choice);
   const typing = !chosenAddress;
   const startsAt = date && start ? new Date(`${date}T${start}`) : null;
@@ -115,6 +117,11 @@ export function BookingSheet({ open, onOpenChange, initial }: { open: boolean; o
     onError: (e) => {
       if (e instanceof ConflictDeclined) return;
       if (e instanceof ApiError && e.code === "outside_service_area") return setOutside(true);
+      if (e instanceof ApiError && e.code === "address_required") {
+        form.setValue("addressId", NEW_ADDRESS);
+        form.setError("line1", { message: e.message });
+        return;
+      }
       if (e instanceof ApiError && e.status === 422 && e.fields.length) {
         for (const f of e.fields) {
           const name = f.path.replace(/^address\./, "line1") as keyof BookForm;

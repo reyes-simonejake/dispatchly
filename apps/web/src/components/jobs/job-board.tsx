@@ -245,11 +245,10 @@ export function JobBoard({ jobs, lk, canEdit, showMoney, onOpen }: { jobs: Job[]
       </DndContext>
       <ReopenDialog
         key={reopening?.id ?? "none"}
-        customerName={reopening?.customerName ?? ""}
+        job={reopening}
         open={reopening !== null}
-        pending={status.isPending}
         onCancel={() => setReopening(null)}
-        onSubmit={(reason) => reopening && status.mutate({ job: reopening, to: "IN_PROGRESS", reopen: { reason } }, { onSuccess: () => setReopening(null) })}
+        onDone={() => setReopening(null)}
       />
       <Dialog open={blocked !== null} onOpenChange={(o) => !o && setBlocked(null)}>
         <DialogContent showCloseButton={false} className="sm:max-w-md" data-testid="done-blocked">
