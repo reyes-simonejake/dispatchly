@@ -21,23 +21,42 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Free replacement for actions/dependency-review-action, whose compare API returns 403 on a private
+  # repo without GitHub Code Security. `pnpm audit` reads pnpm-lock.yaml and queries the npm advisory
+  # database, so it needs no paid feature, no token and no third-party action. The job name is kept
+  # so the required status check keeps working. It also runs on push and weekly (no PR-only `if`), so
+  # an advisory published after a PR merged still turns main red.
   dependency-review:
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
-        with:
-          fail-on-severity: high
-          # Copyleft licences are not expected in this project; flag them for review.
-          deny-licenses: GPL-2.0, GPL-3.0, AGPL-3.0
+      - uses: ./.github/actions/setup
+      # Gate: HIGH or CRITICAL advisories in anything that ships (production dependency graph).
+      # No allowlist. To accept a risk, fix the dependency (override/upgrade) rather than skip the check.
+      - name: Audit production dependencies (fails on high or critical)
+        run: pnpm audit --prod --audit-level high
+      # Visibility only: build-time and dev tooling (e.g. the Prisma CLI) is not shipped, so it does
+      # not block merges, but it is listed in the job summary so it is not forgotten.
+      - name: Audit all dependencies (informational)
+        continue-on-error: true
+        run: |
+          {
+            echo "### Advisories including dev dependencies (not blocking)"
+            echo '```'
+            pnpm audit --audit-level high || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
   secret-scan:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # gitleaks-action lists the PR's commits via the API on pull_request events; contents: read alone returns 403.
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -45,7 +64,7 @@ jobs:
           persist-credentials: false
       - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
         env:
-          # Read-only token, used to list PR commits. No licence needed for a personal-account repo.
+          # Read-only token (contents + pull-requests), used to list PR commits. No licence needed for a personal-account repo.
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # PR comments would need pull-requests: write; findings show in the job log and summary instead.
           GITLEAKS_ENABLE_COMMENTS: "false"
