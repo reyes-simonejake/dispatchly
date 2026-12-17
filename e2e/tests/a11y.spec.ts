@@ -3,6 +3,14 @@ import type { Page } from "@playwright/test";
 import type { PersonaKey } from "../fixtures/personas";
 import { expect, test } from "../fixtures/test";
 
+/**
+ * Readiness waits only. The first page load of a run is cold (the dev server transforms the app, the mock worker
+ * starts) and on a CI runner that took more than the 7 s default of `expect`, so the Inquiries rows were reported
+ * missing although the page was only slow. 30 s is a ceiling for "the content has arrived"; the waits still
+ * return the moment it has. The axe assertion itself is untouched.
+ */
+const loaded = expect.configure({ timeout: 30_000 });
+
 interface Screen {
   name: string;
   path: string;
@@ -12,9 +20,8 @@ interface Screen {
 }
 
 const rowsLoaded = async (page: Page) => {
-  // The first load of a screen on a cold dev server can take longer than the default 7 s (flaked once in CI on Inquiries).
-  await expect(page.getByRole("main").getByRole("row").nth(2)).toBeVisible({ timeout: 20_000 });
-  await expect(page.getByRole("status").filter({ hasText: /^Loading/ })).toHaveCount(0);
+  await loaded(page.getByRole("main").getByRole("row").nth(2)).toBeVisible();
+  await loaded(page.getByRole("status").filter({ hasText: /^Loading/ })).toHaveCount(0);
 };
 
 const SCREENS: Screen[] = [
@@ -23,16 +30,16 @@ const SCREENS: Screen[] = [
     path: "/dashboard",
     persona: "admin",
     ready: async (page) => {
-      await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Good /);
-      await expect(page.getByRole("status").filter({ hasText: /^Loading/ })).toHaveCount(0);
-      await expect(page.getByRole("main").getByRole("img").first()).toBeVisible();
+      await loaded(page.getByRole("heading", { level: 1 })).toHaveText(/^Good /);
+      await loaded(page.getByRole("status").filter({ hasText: /^Loading/ })).toHaveCount(0);
+      await loaded(page.getByRole("main").getByRole("img").first()).toBeVisible();
     },
   },
   { name: "Inquiries", path: "/leads", persona: "admin", ready: rowsLoaded },
   { name: "Invoices", path: "/invoices", persona: "admin", ready: async (page) => {
-      await expect(page.getByRole("heading", { level: 1, name: "Invoices" })).toBeVisible();
-      await expect(page.getByRole("status").filter({ hasText: /^Loading/ })).toHaveCount(0);
-      await expect(page.getByRole("main").getByRole("button", { name: /Send reminder|Remind all overdue/ }).first()).toBeVisible();
+      await loaded(page.getByRole("heading", { level: 1, name: "Invoices" })).toBeVisible();
+      await loaded(page.getByRole("status").filter({ hasText: /^Loading/ })).toHaveCount(0);
+      await loaded(page.getByRole("main").getByRole("button", { name: /Send reminder|Remind all overdue/ }).first()).toBeVisible();
     } },
   {
     name: "Quotes",
@@ -49,8 +56,8 @@ const SCREENS: Screen[] = [
     path: "/today",
     persona: "staff",
     ready: async (page) => {
-      await expect(page.getByRole("heading", { level: 1 })).toHaveText(/jobs? to go/);
-      await expect(page.getByRole("button", { name: "Start cleaning" }).first()).toBeVisible();
+      await loaded(page.getByRole("heading", { level: 1 })).toHaveText(/jobs? to go/);
+      await loaded(page.getByRole("button", { name: "Start cleaning" }).first()).toBeVisible();
     },
   },
 ];
@@ -92,6 +99,8 @@ async function open(page: Page, screen: Screen, theme: "light" | "dark") {
 for (const theme of ["light", "dark"] as const) {
   test.describe(`accessibility (axe, WCAG 2.2 AA) in ${theme} mode`, () => {
     test.use({ theme });
+    // Room for a cold first load (see `loaded`): goto, readiness and the scan together.
+    test.describe.configure({ timeout: 90_000 });
     for (const screen of SCREENS) {
       test.describe(screen.name, () => {
         test.use({ persona: screen.persona });

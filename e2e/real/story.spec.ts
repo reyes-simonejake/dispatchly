@@ -17,6 +17,9 @@ let customerId = "";
 let owner = "";
 let previousOwner = "";
 
+/** The seeded city manager of Santa Aurelia (USERS.managerA): the one who hands over and marks first contact here. */
+const MANAGER_A_NAME = "Gina Fajardo";
+
 const drawer = (page: Page) => page.getByRole("dialog").last();
 
 async function seriousViolations(page: Page) {
@@ -135,8 +138,11 @@ test("another city's manager can open neither the inquiry nor the customer, on s
   await page.getByRole("link", { name: /Customers/ }).first().click();
   await expect(page.getByRole("heading", { level: 1, name: "Customers" })).toBeVisible();
   await page.getByRole("searchbox").fill(lead.name);
-  // The search box writes the address bar after a 200 ms pause (replace); on a slow runner that write landed AFTER the next step's pushState and wiped it.
+  // The search box writes the URL 200 ms after typing stops, and the router then replaces the address. Wait for that
+  // to finish: a link followed while it is still pending is overwritten by it (the open record vanishes on a slow
+  // runner), which is not what a person following a shared link does. Zero rows without a search is not an answer.
   await expect(page).toHaveURL(/[?&]q=/);
+  await expect(page.getByRole("cell", { name: /^No customers match/ })).toBeVisible();
   await expect(page.getByRole("cell", { name: lead.name, exact: true })).toHaveCount(0);
   // The search box writes ?q= to the address after a 200 ms pause. That count is already 0 before the write
   // happens, so wait for the write itself: if it lands after the link below, it rewrites the address from a
@@ -148,6 +154,7 @@ test("another city's manager can open neither the inquiry nor the customer, on s
     dispatchEvent(new PopStateEvent("popstate"));
   }, customerId);
   await expect(drawer(page).getByText("You can’t open this customer")).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`[?&]open=${customerId}`));
   await context.close();
 });
 
@@ -191,14 +198,34 @@ test("the new owner (a cleaner) sees the inquiry without the manager's reason or
 
 test("the cleaner's list of what happened does not repeat the first owner's routing text", async ({ browser }) => {
   // Regression guard for D2 (fixed in PR #56): the new owner must not get the first owner's assignment text.
+  // The first owner is whoever the round-robin picked, and the city manager takes part in it: it is often the same
+  // person who then hands the inquiry over and marks first contact. That person is named on the "First contact made"
+  // line as the one who did it, which is not routing text. So every other place is checked for the name, and so is
+  // the body of every line, for the name and for the words a routing explanation is made of.
+  test.info().annotations.push({ type: "first owner", description: previousOwner });
   const context = await newContext(browser);
   const page = await context.newPage();
   await signIn(page, STAFF_A[owner]!, `/leads?open=${leadId}`);
   await expect(drawer(page).getByText("Assigned to you by a manager")).toBeVisible();
-  // Check the routing text itself, not the first owner's name: the routing can pick the manager (Gina Fajardo
-  // is in the rotation), and her name then appears legitimately as the actor of "First contact made".
-  const firstOwner = previousOwner.split(" ")[0];
-  await expect(drawer(page).getByText(new RegExp(`Assigned to ${firstOwner} in |Picked by|Skipped:|Moved from ${previousOwner}`))).toHaveCount(0);
+  // Wait for the list itself: "nothing found" means nothing before the list has arrived.
+  const events = drawer(page).getByRole("list", { name: "What happened" }).getByRole("listitem");
+  await expect(events.filter({ hasText: "First contact made." })).toHaveCount(1);
+
+  const name = new RegExp(`\\b${previousOwner.split(" ")[0]}\\b`);
+  const routingWords = /Skipped|at capacity|round-robin|Picked by|previous owner|Moved from|Reason:/i;
+  const items = await events.allInnerTexts();
+  expect(items.length).toBeGreaterThan(0);
+  for (const item of items) {
+    const [body = "", ...attribution] = item.split("\n").map((line) => line.trim()).filter(Boolean);
+    expect(body, `event text: ${body}`).not.toMatch(name);
+    expect(body, `event text: ${body}`).not.toMatch(routingWords);
+    // "Just now · <who did it>". The manager of this story made first contact, whoever the first owner was.
+    const madeByTheManager = body.startsWith("First contact made") && previousOwner === MANAGER_A_NAME;
+    if (!madeByTheManager) expect(attribution.join(" "), `who did it: ${body}`).not.toMatch(name);
+  }
+  // Everything in the drawer outside that list (the routing panel, the details) must not name the first owner either.
+  const list = await drawer(page).getByRole("list", { name: "What happened" }).innerText();
+  expect((await drawer(page).innerText()).replace(list, "")).not.toMatch(name);
   await context.close();
 });
 
@@ -234,6 +261,9 @@ test("the manager merges a duplicate record into the customer", async () => {
   await signIn(manager, USERS.managerA);
   await manager.getByRole("link", { name: /Customers/ }).first().click();
   await expect(manager.getByRole("heading", { level: 1, name: "Customers" })).toBeVisible();
+  // The list, not just the heading: a sheet opened while the list is still loading is closed when it lands.
+  // That is a screen defect with its own test (customers-sheet.spec.ts); this one is about merging.
+  await expect(manager.getByRole("table", { name: "Customers" })).toBeVisible();
   await manager.getByRole("button", { name: "Add customer" }).click();
   await drawer(manager).getByLabel("Name or company").fill(duplicate);
   await drawer(manager).getByLabel("Phone").fill(lead.phone.replace("0999", "0998"));
