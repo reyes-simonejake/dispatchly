@@ -51,6 +51,8 @@ const TRIGGER_RULES: Array<{ pattern: RegExp; code: string; detail: string; stat
   { pattern: /\bjob [0-9a-f-]+ cannot move from/i, code: "job_invalid_transition", detail: "A job moves one step at a time and cannot go back." },
   { pattern: /\bquote [0-9a-f-]+ cannot move from/i, code: "quote_invalid_transition", detail: "This quote cannot change like that any more." },
   { pattern: /has expired and cannot be accepted/i, code: "quote_expired", detail: "This quote has expired." },
+  // quotes_address_guard (20261216000100): the address is another customer's, or deleted. Same answer as an unknown id: never say which.
+  { pattern: /address belongs to another customer|cannot use a deleted address/i, code: "address_not_found", detail: "That address is not one of this customer's saved addresses.", status: 422 },
   { pattern: /no longer a draft/i, code: "quote_frozen", detail: "A sent quote cannot be edited. Write a new quote." },
   { pattern: /needs an ACCEPTED quote/i, code: "quote_not_accepted", detail: "Only an accepted quote can be booked." },
   { pattern: /does not match the customer and city/i, code: "quote_mismatch", detail: "The booking does not match its quote.", status: 422 },
@@ -63,6 +65,22 @@ const TRIGGER_RULES: Array<{ pattern: RegExp; code: string; detail: string; stat
     detail: "A lead's marketing source cannot be changed after it is created.",
   },
 ];
+
+/** Declarative CHECKs that get a plain-language code and detail instead of the bare constraint name. */
+const CHECK_RULES: Record<string, { code: string; detail: string }> = {
+  quotes_discount_reason_shape: { code: "discount_reason_invalid", detail: "Say why the discount was given, in 3 to 500 characters." },
+  quotes_discount_reason_required: { code: "discount_reason_required", detail: "Say why the discount was given." },
+};
+
+/** Foreign keys whose refusal has a plain meaning for the caller. Matched against the constraint name in the message or meta. */
+const FK_RULES: Array<{ constraint: string; code: string; detail: string }> = [
+  { constraint: "quotes_addressId_companyId_cityId_fkey", code: "address_not_found", detail: "That address is not one of this customer's saved addresses." },
+];
+
+function mentions(e: ErrorLike, needle: string): boolean {
+  if (messageOf(e).includes(needle)) return true;
+  return Object.values(e.meta ?? {}).some((v) => typeof v === "string" && v.includes(needle));
+}
 
 function asErrorLike(err: unknown): ErrorLike | null {
   return typeof err === "object" && err !== null ? (err as ErrorLike) : null;
@@ -116,7 +134,8 @@ export function mapDatabaseError(err: unknown): MappedDbError | null {
       const constraint = checkConstraintName(message);
       if (constraint) {
         // A declarative CHECK: the submitted values are inconsistent (e.g. totals that do not add up).
-        return { status: 422, title: "Unprocessable Content", detail: "The values break a business rule.", code: constraint };
+        const named = CHECK_RULES[constraint];
+        return { status: 422, title: "Unprocessable Content", detail: named?.detail ?? "The values break a business rule.", code: named?.code ?? constraint };
       }
       // A trigger: the change is not allowed in the record's current state.
       const rule = TRIGGER_RULES.find((r) => r.pattern.test(message));
@@ -137,8 +156,12 @@ export function mapDatabaseError(err: unknown): MappedDbError | null {
       return { status: 400, title: "Bad Request", detail: "The request contains a character that is not allowed.", code: "validation_failed" };
     case "23505":
       return { status: 409, title: "Conflict", detail: "A record with the same unique value already exists.", code: "unique_violation" };
-    case "23503":
-      return { status: 422, title: "Unprocessable Content", detail: "A referenced record does not exist.", code: "foreign_key_violation" };
+    case "23503": {
+      const fk = FK_RULES.find((r) => mentions(e, r.constraint));
+      return { status: 422, title: "Unprocessable Content", detail: fk?.detail ?? "A referenced record does not exist.", code: fk?.code ?? "foreign_key_violation" };
+    }
+    case "23001": // restrict_violation: e.g. hard-deleting an address a quote still points at
+      return { status: 409, title: "Conflict", detail: "This record is still in use and cannot be removed.", code: "still_in_use" };
     case "23502":
       return { status: 422, title: "Unprocessable Content", detail: "A required value is missing.", code: "not_null_violation" };
     case "42501":
