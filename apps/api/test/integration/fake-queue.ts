@@ -25,3 +25,13 @@ export class FakeQueue implements QueuePort {
     this.failEnqueue = false;
   }
 }
+
+/** Records the quote-message jobs the API asked for. No Redis. */
+export class FakeQuoteMessages {
+  jobs: Array<{ companyId: string; quoteId: string }> = [];
+  fail = false;
+  async enqueue(d: { companyId: string; quoteId: string }): Promise<void> {
+    if (this.fail) throw new Error("redis down");
+    this.jobs.push(d);
+  }
+}
