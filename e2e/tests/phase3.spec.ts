@@ -412,6 +412,54 @@ test.describe("reopening a finished job needs a reason (SEC-35, PR #72)", () => 
     await expect(field).toHaveValue("x".repeat(500));
   });
 
+  /** The mock has no seeded clash for a finished job, so the first reopen answers 409 schedule_conflict (staged on the page's own fetch) and the second goes to the mock. */
+  async function stageReopenClash(page: Page) {
+    await page.addInitScript(() => {
+      const real = window.fetch.bind(window);
+      const w = window as unknown as { __reopens: Array<Record<string, unknown>> };
+      w.__reopens = [];
+      window.fetch = (input, init) => {
+        const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+        const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+        if (method === "POST" && /\/api\/v1\/jobs\/[^/]+\/reopen$/.test(url) && typeof init?.body === "string") {
+          const sent = JSON.parse(init.body) as Record<string, unknown>;
+          w.__reopens.push(sent);
+          if (!sent.override) {
+            const at = new Date(Date.now() + 86_400_000).toISOString();
+            const body = { code: "schedule_conflict", status: 409, detail: "Someone is already booked, off shift or on leave for part of this time.", overrideAllowed: true, conflicts: [{ userId: "00000000-0000-4000-8000-000000000001", userName: "Bea Guevarra", kind: "DOUBLE_BOOKED", refId: "00000000-0000-4000-8000-000000000002", startsAt: at, endsAt: at }] };
+            return Promise.resolve(new Response(JSON.stringify(body), { status: 409, headers: { "content-type": "application/problem+json" } }));
+          }
+        }
+        return real(input, init);
+      };
+    });
+  }
+
+  test("a reopen that clashes keeps the dialog open, names who is busy, and 'Reopen anyway' needs a reason of 5+ characters and resends the same reason with the override", async ({ page }) => {
+    await stageReopenClash(page);
+    await dragFinishedLeft(page);
+    const dialog = page.getByTestId("reopen-dialog");
+    await dialog.getByLabel("Why are you reopening it?").fill("Cleaner is still on site, finish was tapped by mistake");
+    await dialog.getByRole("button", { name: "Reopen the job" }).click();
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText("Bea Guevarra");
+    const why = dialog.getByLabel("Why reopen anyway?");
+    await expect(why).toBeVisible();
+    await dialog.getByRole("button", { name: "Reopen anyway" }).click();
+    await expect(dialog).toBeVisible();
+    await why.fill("abcd");
+    await dialog.getByRole("button", { name: "Reopen anyway" }).click();
+    await expect(dialog).toBeVisible();
+    expect(await page.evaluate(() => (window as unknown as { __reopens: unknown[] }).__reopens), "a short override reason is refused in the browser").toHaveLength(1);
+    await why.fill("Crew is next door, the later visit can wait");
+    await dialog.getByRole("button", { name: "Reopen anyway" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByText(/is open again/)).toBeVisible();
+    const sent = await page.evaluate(() => (window as unknown as { __reopens: Array<Record<string, unknown>> }).__reopens);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toEqual({ reason: "Cleaner is still on site, finish was tapped by mistake", override: { reason: "Crew is next door, the later visit can wait" } });
+  });
+
   test("'Reopen job' in the job sheet opens the same question instead of reopening at once", async ({ page }) => {
     await page.goto("/jobs?view=board");
     const card = page.getByRole("main").getByRole("button", { name: /Finished\.$/ }).first();
