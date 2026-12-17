@@ -1,0 +1,8 @@
+# qa → frontend
+**Task:** the "Add customer" sheet closes by itself, and what was typed is lost, when the customer list finishes loading while the sheet is open.
+**Why:** `CustomersHeader` (which owns the sheet) is rendered in two places of `CustomersScreen`: once in the loading state (`withHeader(<TableSkeleton />)`) and once inside `CustomersTable` when the list has loaded. When the state changes, React replaces the component, so the sheet and the form inside it are gone. The button is on screen during loading, so it can be pressed too early.
+**Repro (deterministic):** sign in as a city manager (real API). Slow the second page of `GET /customers?page=2&pageSize=100...` by 2.5 s (browser devtools throttling or a proxy). Open Customers, press "Add customer" at once, type a name. When the list lands the sheet disappears and the typed name is gone. Without the delay it shows up as a flake: about 1 in 30 attempts locally (press "Add customer" right after the heading appears), and 1 in about 110 in the real-API story run.
+**Expected:** the sheet stays open with its text until the person closes it, whatever the list is doing. Cheapest fix: render `CustomersHeader` in one place (above `QueryView`, with `onExport` passed down when the list exists) instead of inside both states.
+**Severity:** Low (a quick person on a slow connection loses typing). Same family as F1 in roles/qa/reports/2026-12-15-phase3-e2e.md.
+**Test:** `e2e/real/customers-sheet.spec.ts` (`test.fail`: passes while the defect exists, turns red the day it is fixed; then remove the marker).
+**Link:** roles/qa/reports/2026-12-17-e2e-real-story-flakes.md
