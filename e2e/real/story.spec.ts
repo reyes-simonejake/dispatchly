@@ -136,6 +136,10 @@ test("another city's manager can open neither the inquiry nor the customer, on s
   await expect(page.getByRole("heading", { level: 1, name: "Customers" })).toBeVisible();
   await page.getByRole("searchbox").fill(lead.name);
   await expect(page.getByRole("cell", { name: lead.name, exact: true })).toHaveCount(0);
+  // The search box writes ?q= to the address after a 200 ms pause. That count is already 0 before the write
+  // happens, so wait for the write itself: if it lands after the link below, it rewrites the address from a
+  // stale copy, drops ?open= and closes the drawer. Slow runners (CI) hit exactly that.
+  await expect(page).toHaveURL(/[?&]q=/);
   // A shared link, followed inside the running app (a reload would only show the sign-in screen).
   await page.evaluate((id) => {
     history.pushState({}, "", `/customers?open=${id}`);
@@ -189,7 +193,10 @@ test("the cleaner's list of what happened does not repeat the first owner's rout
   const page = await context.newPage();
   await signIn(page, STAFF_A[owner]!, `/leads?open=${leadId}`);
   await expect(drawer(page).getByText("Assigned to you by a manager")).toBeVisible();
-  await expect(drawer(page).getByText(new RegExp(`\\b${previousOwner.split(" ")[0]}\\b`))).toHaveCount(0);
+  // Check the routing text itself, not the first owner's name: the routing can pick the manager (Gina Fajardo
+  // is in the rotation), and her name then appears legitimately as the actor of "First contact made".
+  const firstOwner = previousOwner.split(" ")[0];
+  await expect(drawer(page).getByText(new RegExp(`Assigned to ${firstOwner} in |Picked by|Skipped:|Moved from ${previousOwner}`))).toHaveCount(0);
   await context.close();
 });
 
