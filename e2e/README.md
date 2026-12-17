@@ -26,6 +26,8 @@ tests/phase3.spec.ts   Phase 3 on the mock: public quote, board DONE gate, clash
                        (skips itself on a checkout without the Phase 3 web UI)
 tests/a11y.spec.ts     axe on Dashboard, Inquiries, Invoices and Today, light and dark
 ```
+`tests/phase3.spec.ts` also covers the reopen-with-a-reason dialog (board and job sheet), real mouse drags on the calendar and the jobs board, and the
+"I'm finished waits for the last tick" regression on the slow-server scenario.
 
 A test that exposes a real bug is marked `test.fail` (it passes while the bug exists and turns red the day it is fixed) with the reason and a handoff in `handoffs/`. None open: D1 to D4 were fixed and their tests are normal tests. Run with a free port: `E2E_PORT=5391 VITE_USE_MOCKS=true pnpm e2e`.
 
@@ -49,4 +51,10 @@ pnpm --filter @dispatchly/e2e e2e:real
   `TRUST_PROXY=1`), so reruns on the same database do not hit the sign-in or public-form limits. Seed users share the documented demo password.
 - The specs run in order on one worker (the story is one flow). Expected-defect specs use `test.fail` and say which handoff they belong to. None open in the real project either (D1 and D2 were fixed in PR #56).
 - `phase3.spec.ts` is the Phase 3 story over HTTP on the real API (quote, accept, book, reschedule, double booking 409 and audited override, DONE gate, photos, who must not see pricing); one screen test skips until PR #62 is merged. It uses far-future working days, so reruns on one database do not clash.
+- `site-window.spec.ts` is SEC-32 over HTTP: the crew (STAFF and partner team) see a job's address from 24 h before it starts until 48 h after it is finished or cancelled; outside that the job is a 200 with `address: null` and `site.visible: false`. Jobs are booked relative to now through the API; only the "48 hours after" rows move times, as the database owner (`DIRECT_URL`, falling back to `DATABASE_URL`) in `fixtures/jobs.ts`.
+- `reopen.spec.ts`: reopen needs a reason (400 otherwise), crew 403, audit row with the reason and the old finish time, and the dialog on the board and the job sheet. One `test.fail` (reopen of a never-started job answers 200 and starts it): `handoffs/2026-12-16-qa-to-backend-reopen-scheduled.md`.
+- `crew-screens.spec.ts`: the address window on the phone screens, the start, tick and finish flow, and the regression for "I'm finished" opening before the last tick is saved (the save is held with `page.route`, no sleeps).
+- `manager-screens.spec.ts`: real mouse drags on the calendar (move, clash, "Choose another time", "Book anyway" with a reason) and the jobs board, a booking from the sheet, and the regression for the sheet being wiped when the job list finishes loading (the list is held back with `page.route`).
+- `fixtures/jobs.ts`: API helpers (sign in, accepted quote, booked job at any time, crew finishing a job) and the owner connection used to move times and read audit rows.
+- Pointer drags use `page.mouse` in several steps (the calendar uses window pointer events, the board uses dnd-kit's PointerSensor with a 6 px activation distance); the calendar test waits for a block to stop sliding before grabbing it.
 - `redis.spec.ts` starts its own Redis and two API replicas behind a small round-robin balancer (no Docker) to check the shared limit, the 503 while Redis is down and the recovery. It skips unless `REDIS_SERVER_BIN` points at a `redis-server` binary. It stops only what it started.

@@ -135,6 +135,8 @@ test("another city's manager can open neither the inquiry nor the customer, on s
   await page.getByRole("link", { name: /Customers/ }).first().click();
   await expect(page.getByRole("heading", { level: 1, name: "Customers" })).toBeVisible();
   await page.getByRole("searchbox").fill(lead.name);
+  // The search box writes the address bar after a 200 ms pause (replace); on a slow runner that write landed AFTER the next step's pushState and wiped it.
+  await expect(page).toHaveURL(/[?&]q=/);
   await expect(page.getByRole("cell", { name: lead.name, exact: true })).toHaveCount(0);
   // The search box writes ?q= to the address after a 200 ms pause. That count is already 0 before the write
   // happens, so wait for the write itself: if it lands after the link below, it rewrites the address from a

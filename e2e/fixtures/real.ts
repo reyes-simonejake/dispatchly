@@ -28,7 +28,7 @@ export const SERVICE = { deepClean: seedId("service", 1) };
 export const COMPANY_SLUG = "lumbayan-demo";
 
 /** The one demo password every seeded user shares (documented in prisma/README.md; demo data only). */
-const PASSWORD = process.env.SEED_PASSWORD ?? "demo-password";
+export const PASSWORD = process.env.SEED_PASSWORD ?? "demo-password";
 
 export const USERS = {
   /** City manager of Santa Aurelia. */
