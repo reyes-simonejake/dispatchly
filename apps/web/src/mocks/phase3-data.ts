@@ -126,6 +126,8 @@ function seedQuotes(db: MockDb): MockQuote[] {
       lines,
       subtotalMinor: m.subtotalMinor,
       discountMinor: m.discountMinor,
+      discountReason: m.discountMinor > 0 ? "Loyal customer, third clean this year" : null,
+      addressId: null,
       taxMinor: m.taxMinor,
       totalMinor: m.totalMinor,
       depositMinor: m.depositMinor,

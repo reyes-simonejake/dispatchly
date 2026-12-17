@@ -1,4 +1,4 @@
-import { type Quote, QUOTE_DEFAULT_VALID_DAYS } from "@dispatchly/shared";
+import { LEGACY_DISCOUNT_REASON, type Quote, QUOTE_DEFAULT_VALID_DAYS } from "@dispatchly/shared";
 import { CalendarPlus } from "lucide-react";
 import { useId, useState } from "react";
 import { Truncate } from "@/components/data-table/cells";
@@ -91,6 +91,11 @@ export function QuoteSummarySheet({
             <Row label="Deposit when accepted" value={formatMoney(quote.depositMinor)} />
             <Row label="Balance after the job" value={formatMoney(quote.balanceMinor)} />
           </dl>
+          {quote.discountMinor > 0 && quote.discountReason && quote.discountReason !== LEGACY_DISCOUNT_REASON ? (
+            <p className="-mt-2 text-xs text-muted-foreground break-words [overflow-wrap:anywhere]" data-testid="quote-discount-reason">
+              <span className="font-medium text-foreground">Why the discount:</span> {quote.discountReason}
+            </p>
+          ) : null}
           {hasLink && quote.publicToken ? (
             <div className="grid gap-2" data-testid="quote-link-panel">
               <label htmlFor={linkId} className="text-sm font-medium">Customer link</label>
