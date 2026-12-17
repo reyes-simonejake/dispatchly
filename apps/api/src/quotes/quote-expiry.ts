@@ -5,6 +5,7 @@ import { Redis } from "ioredis";
 import { z } from "zod";
 import { APP_CONFIG, type AppConfig } from "../config/config.module.js";
 import { DbContextService } from "../db/db-context.service.js";
+import { QUOTE_MESSAGE, QuoteMessageData } from "./quote-message.js";
 import { QuotesService } from "./quotes.service.js";
 
 /** The queue for quote work. Separate from the lead queue so each can be paused, sized and retried on its own. */
@@ -25,7 +26,11 @@ export const quoteSweepSchedulerId = (companyId: string) => `quote_sweep_${compa
 export class QuoteExpiryProcessor {
   constructor(private readonly quotes: QuotesService) {}
 
-  async handle(name: string, data: unknown, now: Date = new Date()): Promise<{ expired: number }> {
+  async handle(name: string, data: unknown, now: Date = new Date()): Promise<{ expired: number } | { logged: boolean }> {
+    if (name === QUOTE_MESSAGE) {
+      const d = QuoteMessageData.parse(data);
+      return { logged: await this.quotes.writeSentMessage(d.companyId, d.quoteId, now) };
+    }
     if (name !== QUOTE_SWEEP) throw new Error(`Unknown job ${name}`);
     const { companyId } = QuoteSweepData.parse(data);
     return { expired: await this.quotes.expireDue(companyId, now) };

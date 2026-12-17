@@ -9,6 +9,8 @@
  * Rule: opens `scheduledStart - 24h` (inclusive). Open jobs (SCHEDULED, IN_PROGRESS) have no end. DONE/PAID close `completedAt + 48h`,
  * CANCELLED closes `cancelledAt + 48h` (exclusive). A closed job without its closing time fails closed.
  */
+import type { Prisma } from "@prisma/client";
+
 export const SITE_LEAD_HOURS = 24;
 export const SITE_RETENTION_HOURS = 48;
 
@@ -27,6 +29,23 @@ export interface SiteWindow {
   opensAt: string;
   /** ISO UTC, or null while the job is open (no end). A closed job without a closing time reports `opensAt` (already shut, fails closed). */
   closesAt: string | null;
+}
+
+/**
+ * Pure. The same rule as `siteWindow`, as a Prisma filter on jobs: only jobs whose site window is open at `now`. Mirrors
+ * `app_job_site_visible()` (opens inclusive, closes exclusive; a closed job without its closing time never matches).
+ * Used where the API must not rely on RLS alone, e.g. the STAFF customer scope (SEC-40).
+ */
+export function siteVisibleJobWhere(now: Date): Prisma.JobWhereInput {
+  const after = new Date(now.getTime() - SITE_RETENTION_HOURS * HOUR_MS);
+  return {
+    scheduledStart: { lte: new Date(now.getTime() + SITE_LEAD_HOURS * HOUR_MS) },
+    OR: [
+      { status: { in: ["SCHEDULED", "IN_PROGRESS"] } },
+      { status: { in: ["DONE", "PAID"] }, completedAt: { gt: after } },
+      { status: "CANCELLED", cancelledAt: { gt: after } },
+    ],
+  };
 }
 
 /** Pure. The window for one job at `now`. */

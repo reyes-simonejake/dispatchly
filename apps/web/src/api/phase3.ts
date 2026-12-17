@@ -9,6 +9,11 @@ import type {
   CancelJobInput,
   ReopenJobInput,
   CreateBookingInput,
+  CreateQuoteInput,
+  CustomerAddress,
+  PriceListItem,
+  ReassignJobInput,
+  SendQuoteInput,
   CreatePhotoInput,
   CrewJobDetail,
   CrewJobView,
@@ -74,8 +79,17 @@ async function everyJobPage(params: Record<string, string | null>, signal?: Abor
 
 export const p3 = {
   quotes: {
-    list: (params: { status?: string; cityId?: string | null }, { signal }: Opts = {}) =>
-      request<Paged<Quote>>(contract(`/quotes${qs({ status: params.status, cityId: params.cityId, pageSize: 100 })}`), { signal }),
+    list: (params: { status?: string; cityId?: string | null; customerId?: string }, { signal }: Opts = {}) =>
+      request<Paged<Quote>>(contract(`/quotes${qs({ status: params.status, cityId: params.cityId, customerId: params.customerId, pageSize: 100 })}`), { signal }),
+    create: (input: CreateQuoteInput) => request<Quote>(contract("/quotes"), post(input)),
+    send: (quoteId: string, input: SendQuoteInput) => request<Quote>(contract(`/quotes/${id(quoteId)}/send`), post(input)),
+  },
+  /** The price list (managers and cleaners on the office team; a partner team is refused). Prices are before VAT. */
+  priceItems: {
+    list: (q: { cityId: string; serviceId: string }, { signal }: Opts = {}) => request<PriceListItem[]>(contract(`/price-items${qs(q)}`), { signal }),
+  },
+  addresses: {
+    list: (customerId: string, { signal }: Opts = {}) => request<CustomerAddress[]>(contract(`/customers/${id(customerId)}/addresses`), { signal }),
   },
   publicQuote: {
     get: (token: string, { signal }: Opts = {}) => request<PublicQuote>(contract(`/public/quotes/${id(token)}`), { signal }),
@@ -97,6 +111,7 @@ export const p3 = {
     get: (jobId: string, { signal }: Opts = {}) => request<JobDetail>(contract(`/jobs/${id(jobId)}`), { signal }),
     reschedule: (jobId: string, input: RescheduleJobInput) => request<JobDetail>(contract(`/jobs/${id(jobId)}/reschedule`), post(input)),
     assign: (jobId: string, input: AssignCrewInput) => request<JobDetail>(contract(`/jobs/${id(jobId)}/assignments`), post(input)),
+    reassign: (jobId: string, input: ReassignJobInput) => request<JobDetail>(contract(`/jobs/${id(jobId)}/reassign`), post(input)),
     unassign: (jobId: string, userId: string) => request<JobDetail>(contract(`/jobs/${id(jobId)}/assignments/${id(userId)}`), { method: "DELETE" }),
     transition: (jobId: string, input: JobTransitionInput) => request<JobDetail>(contract(`/jobs/${id(jobId)}/transition`), post(input)),
     cancel: (jobId: string, input: CancelJobInput) => request<JobDetail>(contract(`/jobs/${id(jobId)}/cancel`), post(input)),

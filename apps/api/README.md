@@ -62,6 +62,25 @@ all have free tiers):
 2. Add the driver name to `STORAGE_DRIVER` in `src/config/env.ts` and the bucket settings as env vars (secrets only in the host's secret store).
 3. Switch the `STORAGE_PORT` provider in `src/photos/photos.module.ts` on `config.STORAGE_DRIVER`. Nothing else changes. Keep the bucket private.
 
+## What `POST /quotes/:id/send` does (and does not)
+
+1. DRAFT to SENT: stamps `sentAt` and `validUntil` (`validDays`, default 14, max 60). The price is frozen from then on (a database rule).
+2. Issues the customer link: the response carries `publicToken`; the link is `<web origin>/quote/<publicToken>`. The token is a bearer secret: never log it.
+3. Moves an early-stage lead (NEW, ASSIGNED, CONTACTED) to QUOTED and adds a lead event.
+4. **Logs one message, queued, nothing is delivered.** It enqueues a `quote-message` job on the `quote-jobs` queue; the worker writes ONE row to the
+   `messages` log (`kind QUOTE_SENT`, `provider demo-log`, status SENT) as SYSTEM, addressed to the customer (e-mail when they have one, else SMS to their
+   phone, else a SKIPPED row saying why). The recipient is stored masked (`te***@example.test`, `*** *** 0001`). No e-mail or SMS leaves the system (free tier, demo mode).
+5. The logged text does **not** contain the link (the messages table forbids secrets). Staff must copy the link from the quote and share it themselves.
+   So the UI can truthfully say: "The quote is sent. We noted it in the message log. Copy the link and send it to the customer."
+6. Idempotent and best effort: one row per quote (dedupe key `quote-sent:<quoteId>`, a retry cannot log it twice); if Redis is down the send still succeeds and only the log row is missing (warned, ids only).
+   A second send of the same quote is 409 `quote_invalid_transition`. The worker needs `QUEUE_WORKER_ENABLED=true`; without it the job waits in Redis.
+
+## Custom (non-price-list) lines
+
+Already supported: a line of `{ description, unitPriceMinor, qty }` instead of `{ priceItemId, qty }`. **Managers only** (ADMIN, CITY_MANAGER);
+STAFF get 403 `quote_needs_manager` (as for a discount); crew have no quotes routes. The line is stored with `priceItemId: null`, appears on the customer page like any other,
+and a quote made only of custom lines has `service: null` unless `serviceId` is given with at least one price-list line (422 `quote_service_needs_price_item`).
+
 ## Quote expiry
 
 `quote-jobs` BullMQ queue, one repeating `quote-sweep` per company every 5 minutes (calls `app_quotes_expire_due`). A public page also

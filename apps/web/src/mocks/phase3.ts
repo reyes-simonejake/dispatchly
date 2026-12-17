@@ -4,6 +4,7 @@
  * so the screens are tested against the same rules, never against a friendlier mock.
  */
 import {
+  computeQuoteMoney,
   type CrewJobDetail,
   type CrewJobView,
   type CrewSuggestion,
@@ -11,6 +12,9 @@ import {
   type JobDetail,
   type JobPhoto,
   type JobSummary,
+  type CustomerAddress,
+  type PriceListItem,
+  type Quote,
   PHOTO_MAX_BYTES,
   PHOTO_MAX_PER_JOB,
   PHOTO_MIME_TYPES,
@@ -21,7 +25,7 @@ import { delay, http, HttpResponse } from "msw";
 import type { Job } from "@/api/types";
 import { getDb, save } from "./db";
 import { type Ctx, guarded, inScope, latency, MANAGERS, problem, scenarioOf } from "./guard";
-import { ensureJob, getP3, type MockPhoto, type MockQuote, saveP3, TRAVEL_BUFFER_MIN } from "./phase3-data";
+import { ensureJob, getP3, type MockPhoto, type MockQuote, PRICE_ITEMS, saveP3, TRAVEL_BUFFER_MIN } from "./phase3-data";
 
 const CREW: Ctx["persona"]["role"][] = ["STAFF", "SUBCONTRACTOR"];
 const ALL: Ctx["persona"]["role"][] = ["ADMIN", "CITY_MANAGER", "STAFF", "SUBCONTRACTOR"];
@@ -264,6 +268,62 @@ export function suggestCrew(cityId: string, serviceId: string, start: number, en
   return rows.map((r, i) => ({ rank: i + 1, ...r }));
 }
 
+
+// ───────────── price list and saved addresses ─────────────
+
+const LONG_ITEM = "Deep clean of a three-storey family home including the garage, the roof deck, two pantries, four bathrooms and every window";
+
+/** Price items per service, VAT-exclusive, with the contract's ids. The first item of a service is its base price. */
+export function priceItemsFor(serviceId: string): PriceListItem[] {
+  const db = getDb();
+  const name = db.services.find((s) => s.id === serviceId)?.name ?? "Cleaning";
+  return (PRICE_ITEMS[serviceId] ?? []).map(([label, unit], i) => ({
+    id: `price-${serviceId}-${i}`,
+    serviceId,
+    serviceName: name,
+    cityId: null,
+    kind: i === 0 ? "BASE" : "ADDON",
+    name: db.mode === "hostile" && serviceId === "svc-deep" && i === 0 ? LONG_ITEM : label,
+    sizeLabel: i === 0 ? (label.match(/up to [^,]+|\d bedrooms?/i)?.[0] ?? null) : null,
+    unitPriceMinor: unit,
+    currency: "PHP",
+  }));
+}
+const priceItemById = (id: string) => getDb().services.flatMap((s) => priceItemsFor(s.id)).find((p) => p.id === id);
+
+/** Saved addresses are the distinct places this customer has had a job at, newest first (the demo has no address book). */
+export function addressesOf(customerId: string): CustomerAddress[] {
+  const db = getDb();
+  const customer = db.customers.find((c) => c.id === customerId);
+  if (!customer) return [];
+  const seen = new Set<string>();
+  const out: CustomerAddress[] = [];
+  for (const job of [...db.jobs].filter((j) => j.customerName === customer.name).sort((a, b) => Date.parse(b.startsAt) - Date.parse(a.startsAt))) {
+    const a = addressOf(job);
+    if (!a.line1 || seen.has(a.line1)) continue;
+    seen.add(a.line1);
+    out.push({ id: `addr-${customerId}-${out.length}`, cityId: job.cityId, label: out.length === 0 ? "Home" : null, ...a });
+  }
+  return out;
+}
+
+/** Working windows the demo hands out: Monday to Saturday, 8:00 to 17:00 local, for the next 14 days. */
+export function demoWorkingWindows(): Array<{ startsAt: string; endsAt: string }> {
+  const out: Array<{ startsAt: string; endsAt: string }> = [];
+  for (let d = 0; d < 14; d++) {
+    const day = new Date();
+    day.setDate(day.getDate() + d);
+    if (day.getDay() === 0) continue;
+    out.push({ startsAt: new Date(day.getFullYear(), day.getMonth(), day.getDate(), 8).toISOString(), endsAt: new Date(day.getFullYear(), day.getMonth(), day.getDate(), 17).toISOString() });
+  }
+  return out;
+}
+
+const withService = (q: MockQuote): Quote => {
+  const { serviceId, bookedJobId: _booked, ...rest } = q;
+  return { ...rest, service: q.service ?? { id: serviceId, name: getDb().services.find((s) => s.id === serviceId)?.name ?? "Cleaning" } };
+};
+
 // ───────────── quotes ─────────────
 
 export function publicOf(q: MockQuote): PublicQuote {
@@ -348,9 +408,103 @@ export const phase3Handlers = [
     "/api/v1/quotes",
     guarded(["ADMIN", "CITY_MANAGER", "STAFF"], (ctx, request) => {
       if (ctx.scenario === "empty") return HttpResponse.json({ items: [], total: 0 });
-      const status = new URL(request.url).searchParams.get("status");
-      const rows = getP3().quotes.filter((q) => inScope(ctx, q.cityId) && (!status || q.status === status) && (!status || status !== "ACCEPTED" || q.bookedJobId === null));
-      return HttpResponse.json({ items: rows, total: rows.length });
+      const params = new URL(request.url).searchParams;
+      const status = params.get("status");
+      const customerId = params.get("customerId");
+      const rows = getP3()
+        .quotes.filter((q) => inScope(ctx, q.cityId) && (!status || q.status === status) && (!status || status !== "ACCEPTED" || q.bookedJobId === null) && (!customerId || q.customerId === customerId))
+        .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+      return HttpResponse.json({ items: rows.map(withService), total: rows.length });
+    }),
+  ),
+  http.get(
+    "/api/v1/price-items",
+    guarded(["ADMIN", "CITY_MANAGER", "STAFF"], (ctx, request) => {
+      if (ctx.scenario === "empty") return HttpResponse.json([]);
+      const serviceId = new URL(request.url).searchParams.get("serviceId");
+      return HttpResponse.json(serviceId ? priceItemsFor(serviceId) : getDb().services.flatMap((s) => priceItemsFor(s.id)));
+    }),
+  ),
+  http.get(
+    "/api/v1/customers/:id/addresses",
+    guarded(["ADMIN", "CITY_MANAGER", "STAFF"], (ctx, _request, params) => {
+      const customer = getDb().customers.find((c) => c.id === params.id && inScope(ctx, c.cityId));
+      if (!customer) return missing("customer");
+      return HttpResponse.json(ctx.scenario === "empty" ? [] : addressesOf(customer.id));
+    }),
+  ),
+  http.post(
+    "/api/v1/quotes",
+    guarded(["ADMIN", "CITY_MANAGER", "STAFF"], async (ctx, request) => {
+      const input = await body<{ customerId?: string; cityId?: string; leadId?: string; serviceId?: string; discountMinor?: number; lines?: Array<{ priceItemId?: string; qty?: number; description?: string; unitPriceMinor?: number }> }>(request);
+      const customer = getDb().customers.find((c) => c.id === input?.customerId && inScope(ctx, c.cityId));
+      if (!input || !customer) return missing("customer");
+      if (!Array.isArray(input.lines) || input.lines.length === 0) return issue(422, "validation_failed", "Add at least one line.", { errors: [{ path: "lines", message: "Add at least one line." }] });
+      const discount = input.discountMinor ?? 0;
+      if (ctx.persona.role === "STAFF" && (discount > 0 || input.lines.some((l) => !l.priceItemId))) return issue(403, "quote_needs_manager", "Only a manager can add a custom price or a discount.");
+      const lines: MockQuote["lines"] = [];
+      let serviceId = input.serviceId ?? null;
+      for (const l of input.lines) {
+        const qty = Number(l.qty);
+        if (!Number.isInteger(qty) || qty < 1 || qty > 999) return issue(422, "validation_failed", "Each quantity is a whole number from 1 to 999.");
+        const item = l.priceItemId ? priceItemById(l.priceItemId) : undefined;
+        if (l.priceItemId && !item) return issue(422, "validation_failed", "That price is no longer on the list.");
+        if (item) {
+          serviceId ??= item.serviceId;
+          if (item.serviceId !== serviceId) return issue(422, "price_item_other_service", "One of the prices belongs to a different type of cleaning.");
+        }
+        const unit = item?.unitPriceMinor ?? Number(l.unitPriceMinor);
+        lines.push({ priceItemId: item?.id ?? null, description: item?.name ?? String(l.description ?? "Custom"), qty, unitPriceMinor: unit, totalMinor: unit * qty });
+      }
+      if (input.serviceId && !lines.some((l) => l.priceItemId)) return issue(422, "quote_service_needs_price_item", "A quote for a type of cleaning needs at least one price-list item.");
+      const sub = lines.reduce((a, l) => a + l.totalMinor, 0);
+      if (discount > sub) return issue(422, "validation_failed", "The discount can’t be more than the quote.", { errors: [{ path: "discountMinor", message: "The discount can’t be more than the quote." }] });
+      const m = computeQuoteMoney({ lines, discountMinor: discount });
+      const p3 = getP3();
+      const quote: MockQuote = {
+        id: uid("quote"),
+        status: "DRAFT",
+        cityId: customer.cityId,
+        customerId: customer.id,
+        customerName: customer.name,
+        leadId: input.leadId ?? null,
+        currency: "PHP",
+        lines,
+        subtotalMinor: m.subtotalMinor,
+        discountMinor: m.discountMinor,
+        taxMinor: m.taxMinor,
+        totalMinor: m.totalMinor,
+        depositMinor: m.depositMinor,
+        balanceMinor: m.balanceMinor,
+        publicToken: null,
+        validUntil: null,
+        sentAt: null,
+        acceptedAt: null,
+        acceptedByName: null,
+        declinedAt: null,
+        declineReason: null,
+        createdAt: iso(Date.now()),
+        service: serviceId ? { id: serviceId, name: serviceName(serviceId) } : null,
+        serviceId: serviceId ?? "",
+        bookedJobId: null,
+      };
+      p3.quotes.unshift(quote);
+      saveP3();
+      return HttpResponse.json(withService(quote), { status: 201 });
+    }),
+  ),
+  http.post(
+    "/api/v1/quotes/:id/send",
+    guarded(["ADMIN", "CITY_MANAGER", "STAFF"], async (ctx, request, params) => {
+      const quote = getP3().quotes.find((q) => q.id === params.id && inScope(ctx, q.cityId));
+      if (!quote) return missing("quote");
+      const input = await body<{ validDays?: number }>(request);
+      const days = input?.validDays ?? 14;
+      if (!Number.isInteger(days) || days < 1 || days > 60) return issue(422, "validation_failed", "A quote stays open for 1 to 60 days.");
+      if (quote.status !== "DRAFT") return issue(409, "quote_invalid_transition", "This quote can’t be changed any more.");
+      Object.assign(quote, { status: "SENT", sentAt: iso(Date.now()), validUntil: iso(Date.now() + days * DAY), publicToken: `demo-${uid("q")}` });
+      saveP3();
+      return HttpResponse.json(withService(quote));
     }),
   ),
 
@@ -361,6 +515,7 @@ export const phase3Handlers = [
       const input = await body<{
         quoteId?: string;
         address?: { line1?: string; postcode?: string; accessNotes?: string; contactName?: string };
+        addressId?: string;
         serviceId?: string;
         startsAt?: string;
         endsAt?: string;
@@ -374,8 +529,10 @@ export const phase3Handlers = [
       if (!quote) return missing("quote");
       if (quote.bookedJobId) return issue(409, "booking_exists", "This quote is already booked.");
       if (quote.status !== "ACCEPTED") return issue(409, "quote_not_accepted", "A booking needs an accepted quote.");
-      const line1 = input.address?.line1?.trim();
-      const postcode = input.address?.postcode?.trim();
+      const saved = input.addressId ? addressesOf(quote.customerId).find((a) => a.id === input.addressId) : undefined;
+      if (input.addressId && !saved) return issue(422, "validation_failed", "That saved address belongs to someone else or was removed.");
+      const line1 = (saved ? saved.line1 : input.address?.line1)?.trim();
+      const postcode = (saved ? saved.postcode : input.address?.postcode)?.trim();
       if (!line1 || !postcode) return issue(422, "validation_failed", "Enter the street address and the postcode.", { errors: [{ path: "address", message: "Enter the street address and the postcode." }] });
       const serviceId = input.serviceId ?? quote.serviceId;
       const start = Date.parse(input.startsAt);
@@ -505,6 +662,29 @@ export const phase3Handlers = [
       } else if (!crewOf(job).includes(person.id)) {
         p3.extraCrew[job.id] = [...(p3.extraCrew[job.id] ?? []), person.id];
       }
+      save();
+      saveP3();
+      return HttpResponse.json(detailOf(job, ctx.persona.id));
+    }),
+  ),
+  http.post(
+    "/api/v1/jobs/:id/reassign",
+    guarded(MANAGERS, async (ctx, request, params) => {
+      const job = managerJob(ctx, params.id);
+      if (!job) return missing("job");
+      const input = await body<{ fromUserId?: string; toUserId?: string; override?: { reason?: unknown } }>(request);
+      const crew = crewOf(job);
+      if (!input?.fromUserId || !input.toUserId || input.fromUserId === input.toUserId || !crew.includes(input.fromUserId) || crew.includes(input.toUserId)) {
+        return issue(422, "reassign_invalid", "That change doesn’t fit the job any more.");
+      }
+      const person = getDb().staff.find((s) => s.id === input.toUserId);
+      if (!person || !person.active || person.cityId !== job.cityId || !person.serviceIds.includes(job.serviceId)) return issue(422, "crew_not_eligible", "That person can’t take this job.");
+      // Only the new person is checked: the old one is leaving, and the others stay where they are.
+      const blocked = guardSchedule(ctx, [person.id], Date.parse(job.startsAt), Date.parse(job.endsAt), input.override, job.id, () => job.id);
+      if (blocked) return blocked;
+      const p3 = getP3();
+      if (job.assigneeId === input.fromUserId) job.assigneeId = person.id;
+      else p3.extraCrew[job.id] = (p3.extraCrew[job.id] ?? []).map((id) => (id === input.fromUserId ? person.id : id));
       save();
       saveP3();
       return HttpResponse.json(detailOf(job, ctx.persona.id));

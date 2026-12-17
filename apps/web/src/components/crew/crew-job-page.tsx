@@ -24,25 +24,31 @@ function Checklist({ job }: { job: CrewJobDetail }) {
   const queryClient = useQueryClient();
   const key = queries.crewJob(persona.id, job.id).queryKey;
   const locked = job.status !== "IN_PROGRESS" && job.status !== "SCHEDULED";
+  /** Sets one step on the cached job and recounts, leaving every other step as it is on screen. */
+  const mark = (itemId: string, done: boolean) =>
+    queryClient.setQueryData<CrewJobDetail>(key, (old) => {
+      if (!old) return old;
+      const checklist = old.checklist.map((i) => (i.id === itemId ? { ...i, done } : i));
+      return { ...old, checklist, checklistDone: checklist.filter((i) => i.done).length, requiredRemaining: checklist.filter((i) => i.required && !i.done).length };
+    });
   const tick = useMutation({
     mutationKey: ["crew-tick", job.id],
     mutationFn: ({ itemId, done }: { itemId: string; done: boolean }) => p3.crew.tick(job.id, itemId, { done }),
     onMutate: async ({ itemId, done }) => {
       await queryClient.cancelQueries({ queryKey: key });
-      const previous = queryClient.getQueryData<CrewJobDetail>(key);
-      queryClient.setQueryData<CrewJobDetail>(key, (old) => {
-        if (!old) return old;
-        const checklist = old.checklist.map((i) => (i.id === itemId ? { ...i, done } : i));
-        return { ...old, checklist, checklistDone: checklist.filter((i) => i.done).length, requiredRemaining: checklist.filter((i) => i.required && !i.done).length };
-      });
-      return { previous };
+      mark(itemId, done);
     },
-    onError: (e, _v, ctx) => {
-      if (ctx?.previous) queryClient.setQueryData(key, ctx.previous);
+    // Undo only the step that failed: a snapshot would also wipe ticks made since.
+    onError: (e, { itemId, done }) => {
+      mark(itemId, !done);
       toast.error(e.message);
     },
-    onSuccess: (fresh) => queryClient.setQueryData(key, fresh),
-    onSettled: () => void queryClient.invalidateQueries({ queryKey: [persona.id, "crew", "today"] }),
+    // A reply only knows the ticks the server had when it answered, and replies can arrive out of order. So nothing is
+    // written from a reply; once the last tick is saved the job is read again and that is what the screen settles on.
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: [persona.id, "crew", "today"] });
+      if (queryClient.isMutating({ mutationKey: ["crew-tick", job.id] }) <= 1) void queryClient.invalidateQueries({ queryKey: key });
+    },
   });
   const total = job.checklist.length;
   return (

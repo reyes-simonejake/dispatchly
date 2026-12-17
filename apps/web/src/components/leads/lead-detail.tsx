@@ -1,7 +1,7 @@
 import type { InboxLead, LeadDetail as LeadRecord } from "@dispatchly/shared";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRightLeft, Check, Inbox, Mail, MessageSquareText, Pencil, Phone, Send, Timer, UserRound } from "lucide-react";
+import { ArrowRightLeft, Check, FileText, Inbox, Mail, MessageSquareText, Pencil, Phone, Send, Timer, UserRound } from "lucide-react";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { Link } from "react-router";
@@ -25,6 +25,7 @@ import { useSession } from "@/lib/session";
 import { useNow } from "@/lib/use-now";
 import { useStoredState } from "@/lib/use-stored-state";
 import { cn } from "@/lib/utils";
+import { QuoteSheet } from "@/components/quotes/quote-sheet";
 import { RoutingPanel } from "./routing-panel";
 import { SlaCountdown } from "./sla-countdown";
 import { useLeadMutations } from "./use-lead-mutations";
@@ -204,6 +205,7 @@ export function LeadDetail({ leadId, row, list, onOpen, onClose }: { leadId: str
   const { persona } = useSession();
   const { status, contact } = useLeadMutations();
   const [editingReplies, setEditingReplies] = useState(false);
+  const [quoting, setQuoting] = useState(false);
   const query = useQuery(queries.lead(persona.id, leadId));
   const detail = query.data;
   // The list row shows the header at once; the full record fills in below.
@@ -318,11 +320,18 @@ export function LeadDetail({ leadId, row, list, onOpen, onClose }: { leadId: str
           ]}
         />
         {lead.customerId && persona.role !== "SUBCONTRACTOR" ? (
-          <Button asChild variant="outline" size="sm" className="justify-self-start">
-            <Link to={`/customers?open=${lead.customerId}`}>Open customer record</Link>
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button asChild variant="outline" size="sm">
+              <Link to={`/customers?open=${lead.customerId}`}>Open customer record</Link>
+            </Button>
+            <Button type="button" variant="outline" size="sm" onClick={() => setQuoting(true)}>
+              <FileText aria-hidden />
+              Make a quote
+            </Button>
+          </div>
         ) : null}
       </DetailSection>
+      {lead.customerId ? <QuoteSheet open={quoting} onOpenChange={setQuoting} customer={{ id: lead.customerId, name: lead.customerName, cityId: lead.cityId }} leadId={lead.id} /> : null}
     </DetailSheet>
   );
 }

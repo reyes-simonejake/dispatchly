@@ -27,6 +27,7 @@ export const router = createBrowserRouter([
           { path: "today", lazy: screen(() => import("@/routes/today")), handle: handle("today") },
           { path: "today/:jobId", lazy: screen(() => import("@/routes/crew-job")), handle: handle("today") },
           { path: "leads", lazy: screen(() => import("@/routes/leads")), handle: handle("leads") },
+          { path: "quotes", lazy: screen(() => import("@/routes/quotes")), handle: handle("quotes") },
           { path: "calendar", lazy: screen(() => import("@/routes/calendar")), handle: handle("calendar") },
           { path: "jobs", lazy: screen(() => import("@/routes/jobs")), handle: handle("jobs") },
           { path: "customers", lazy: screen(() => import("@/routes/customers")), handle: handle("customers") },

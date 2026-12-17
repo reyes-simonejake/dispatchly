@@ -34,7 +34,7 @@ export class QuotesController {
 
   /**
    * New DRAFT quote. Totals are computed by the server: lines + 12% VAT - discount (integer centavos). A price-list line takes its price from the
-   * price list; any price the client sends for it is refused by the schema.
+   * price list; any price the client sends for it is refused by the schema. A custom line (`description` + `unitPriceMinor`) and a discount are for managers only.
    */
   @CityScoped({ from: "body", key: "cityId" })
   @Audited({ entity: "quote", action: "CREATE" })
@@ -46,7 +46,11 @@ export class QuotesController {
     return this.quotes.create(body, principal);
   }
 
-  /** DRAFT to SENT. The price freezes. Returns the quote with `publicToken`: the customer link is `<web origin>/quote/<publicToken>`. */
+  /**
+   * DRAFT to SENT. The price freezes and `validUntil` is set. Returns the quote with `publicToken`: the customer link is `<web origin>/quote/<publicToken>`.
+   * It does NOT deliver anything: it queues one entry in the messages log (kind QUOTE_SENT, provider demo-log; e-mail, else SMS, else skipped; masked recipient;
+   * the link is NOT in the text) and moves an early-stage lead to Quoted. Staff must share the link themselves. Sending again is 409.
+   */
   @Audited({ entity: "quote", action: "UPDATE" })
   @Post(":id/send")
   @HttpCode(200)

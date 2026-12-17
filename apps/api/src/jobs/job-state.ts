@@ -59,3 +59,14 @@ export function allowedActions(status: JobStatus, role: Role): Array<"start" | "
   if (judgeTransition(status, "CANCELLED", role).ok) out.push("cancel");
   return out;
 }
+
+/**
+ * Pure. May this role reopen a job in this status? Only a manager, and only a DONE job. SCHEDULED and IN_PROGRESS are not "reopenable"
+ * (starting a job has its own route); PAID and CANCELLED are final. Checked before anything else so a reopen never starts a job.
+ */
+export function judgeReopen(status: JobStatus, role: Role): TransitionVerdict {
+  if (!isManager(role)) return { ok: false, status: 403, code: "job_reopen_forbidden", detail: "Only a manager can reopen a finished job." };
+  if (status === "DONE") return { ok: true };
+  if (status === "PAID" || status === "CANCELLED") return judgeTransition(status, "IN_PROGRESS", role);
+  return { ok: false, status: 409, code: "job_invalid_transition", detail: `Only a finished job can be reopened. This one is ${status === "SCHEDULED" ? "scheduled" : "in progress"}.` };
+}
