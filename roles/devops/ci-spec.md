@@ -16,7 +16,7 @@ graph TD
   L & TC & U & D --> RE{API, web, e2e, shared or prisma changed?}
   RE -->|yes| RET[e2e-real: Postgres 16 + Redis 7, migrate, seed, API as dispatchly_api, Playwright real-API project. NOT in ci-ok]
   B & IT & S & LBT --> OK[ci-ok: single required check]
-  T --> DR[dependency-review, PR only] & GL[secret-scan: gitleaks, full history]
+  T --> DR[dependency-review: pnpm audit] & GL[secret-scan: gitleaks, full history]
 ```
 
 ## Jobs
@@ -31,7 +31,7 @@ graph TD
 | load-balancer | `deploy/lb/lb.sh validate` (both compose files, `nginx -t`), `up` (image build, migrate step, 2 replicas + worker + nginx), `smoke` (health, both replicas serve, no extra published ports, headers, 413, forged `X-Forwarded-For`, failover, edge 429). Throwaway secrets generated in the runner. On PRs only if API, shared, prisma or stack files changed | lint, typecheck, unit, detect | 20 min |
 | e2e-real | Opt-in real-API Playwright project (`pnpm --filter @dispatchly/e2e e2e:real`). Postgres 16 + Redis 7 services (Redis 7.x and `noeviction` asserted), `db:migrate:deploy` and `seed` as the owner, API and shared built, Chromium installed, then the API under test logs in as `dispatchly_api` (throwaway masked password; `DATABASE_URL` overridden for the test step only). JWT secrets are generated per run by the Playwright config, none set in the workflow. Traces uploaded on failure. Runs on push/dispatch and on PRs touching `apps/api/`, `apps/web/`, `e2e/`, `prisma/`, `packages/shared/` or build config. **Not in `ci-ok` (non-blocking)**: it failed 3 of 3 runs on PR #54 for reasons in the specs, not the pipeline (see report 2026-12-14). Add it to `ci-ok.needs` once qa has it green three runs in a row | lint, typecheck, unit, detect | 25 min |
 | ci-ok | fails unless every needed job is `success` or `skipped` | all above | 2 min |
-| dependency-review | blocks PRs adding deps with high/critical advisories or GPL/AGPL licences | none | 5 min |
+| dependency-review | `pnpm audit --prod --audit-level high` on the lockfile (PR, push, weekly); fails on high/critical in shipped deps; full audit incl. dev is informational | none | 5 min |
 | secret-scan | gitleaks over full git history | none | 10 min |
 | no-local-storage | fails if any tracked file is under `.data/` or `uploads/` (SEC-37; catches `git add -f` past `.gitignore`) | none | 2 min |
 
