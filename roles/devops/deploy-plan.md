@@ -113,5 +113,5 @@ After any rollback: mark the bad commit with a `git revert` on `main` so the nex
 ## Branch protection (to set on GitHub, manual)
 
 Not applied by this PR (needs an admin click, and should wait until CI has passed once on `main`):
-- Protect `main`: require a pull request, require status checks **`ci-ok`** and **`secret-scan`**, plus **`dependency-review`** for PRs; require branches up to date; block force pushes and deletions.
+- Protect `main`: require a pull request, require status checks **`ci-ok`** and **`secret-scan`**, plus **`dependency-review`** (pnpm audit); require branches up to date; block force pushes and deletions.
 - Settings → Code security: keep secret scanning + push protection on (already enabled), enable Dependabot alerts and security updates (security updates are currently disabled).
