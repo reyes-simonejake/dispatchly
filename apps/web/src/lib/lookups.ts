@@ -10,7 +10,7 @@ export interface Lookups {
   person: (id: string | null) => string | null;
   cities: Array<{ id: string; name: string }>;
   services: Array<{ id: string; name: string }>;
-  people: Array<{ id: string; name: string }>;
+  people: Array<{ id: string; name: string; workingWindows?: Array<{ startsAt: string; endsAt: string }> }>;
 }
 
 /**

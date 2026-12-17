@@ -207,7 +207,7 @@ export interface CompanySettings {
 export interface Reference {
   cities: City[];
   services: Service[];
-  people: Array<Pick<StaffMember, "id" | "name"> & { role?: Role; cityIds?: string[] }>;
+  people: Array<Pick<StaffMember, "id" | "name"> & { role?: Role; cityIds?: string[]; workingWindows?: Array<{ startsAt: string; endsAt: string }> }>;
 }
 
 /** Mock-only: lets anyone preview each screen state. */

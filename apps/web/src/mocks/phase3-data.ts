@@ -71,7 +71,7 @@ const TEMPLATES: Record<string, Array<[label: string, required: boolean]>> = {
   ],
 };
 
-const PRICE_ITEMS: Record<string, Array<[string, number]>> = {
+export const PRICE_ITEMS: Record<string, Array<[string, number]>> = {
   "svc-regular": [["Regular clean, up to 2 bedrooms", 165_000], ["Inside the fridge", 45_000]],
   "svc-deep": [["Deep clean, up to 3 bedrooms", 485_000], ["Oven and stove degrease", 90_000]],
   "svc-tenancy": [["End of tenancy clean, 2 bedrooms", 840_000], ["Carpet shampoo, per room", 120_000]],
@@ -138,6 +138,7 @@ function seedQuotes(db: MockDb): MockQuote[] {
       declinedAt: status === "DECLINED" ? (opts.declined ?? iso(-2)) : null,
       declineReason: status === "DECLINED" ? "We found a cheaper offer." : null,
       createdAt: iso(-6),
+      service: { id: serviceId, name: db.services.find((x) => x.id === serviceId)?.name ?? "Cleaning" },
       serviceId,
       bookedJobId: null,
     };

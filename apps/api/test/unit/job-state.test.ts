@@ -1,6 +1,6 @@
 import type { JobStatus, Role } from "@dispatchly/shared";
 import { describe, expect, it } from "vitest";
-import { allowedActions, checklistProgress, judgeTransition, requiredRemaining } from "../../src/jobs/job-state.js";
+import { allowedActions, checklistProgress, judgeReopen, judgeTransition, requiredRemaining } from "../../src/jobs/job-state.js";
 
 const STATUSES: JobStatus[] = ["SCHEDULED", "IN_PROGRESS", "DONE", "PAID", "CANCELLED"];
 const ROLES: Role[] = ["ADMIN", "CITY_MANAGER", "STAFF", "SUBCONTRACTOR"];
@@ -52,4 +52,19 @@ describe("checklist rule", () => {
     expect(requiredRemaining([])).toBe(0);
   });
   it("reports progress", () => expect(checklistProgress(items)).toEqual({ done: 1, total: 3, requiredRemaining: 1 }));
+});
+
+describe("judgeReopen", () => {
+  it("lets a manager reopen a DONE job only", () => {
+    for (const role of ["ADMIN", "CITY_MANAGER"] as Role[]) expect(judgeReopen("DONE", role)).toEqual({ ok: true });
+  });
+  it.each(["SCHEDULED", "IN_PROGRESS"] as JobStatus[])("%s is a 409 job_invalid_transition, never a start", (status) => {
+    expect(judgeReopen(status, "ADMIN")).toMatchObject({ ok: false, status: 409, code: "job_invalid_transition" });
+  });
+  it.each(["PAID", "CANCELLED"] as JobStatus[])("%s is final (409 job_closed)", (status) => {
+    expect(judgeReopen(status, "CITY_MANAGER")).toMatchObject({ ok: false, status: 409, code: "job_closed" });
+  });
+  it.each(["STAFF", "SUBCONTRACTOR"] as Role[])("%s is always 403, whatever the status", (role) => {
+    for (const status of STATUSES) expect(judgeReopen(status, role)).toMatchObject({ ok: false, status: 403, code: "job_reopen_forbidden" });
+  });
 });

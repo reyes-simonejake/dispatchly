@@ -76,5 +76,5 @@ export const crm = {
 /** Names behind the ids (cities, services, people) from `GET /reference`, in the caller's scope. */
 export async function referenceFromApi({ signal }: Opts = {}): Promise<Reference> {
   const ref = await request<ReferenceData>(contract("/reference"), { signal });
-  return { cities: ref.cities, services: ref.services, people: ref.people.map(({ id: personId, name, role, cityIds }) => ({ id: personId, name, role, cityIds })) };
+  return { cities: ref.cities, services: ref.services, people: ref.people.map(({ id: personId, name, role, cityIds, workingWindows }) => ({ id: personId, name, role, cityIds, workingWindows })) };
 }

@@ -544,6 +544,7 @@ model Address {
 
   bookings Booking[]
   jobs     Job[]
+  quotes   Quote[]
 
   @@unique([id, companyId])
   @@unique([id, companyId, cityId])
@@ -730,8 +731,13 @@ model Quote {
   lines          Json
   subtotalMinor  Int
   discountMinor  Int         @default(0)
+  /// Why the discount was given (3..500 chars, staff-only, never on the public page). Required when discountMinor > 0 (CHECK).
+  discountReason String?
   taxMinor       Int         @default(0)
   totalMinor     Int
+  /// Service location chosen at quote time: a live address of this quote's own customer, company and city (FK + trigger).
+  /// Null = not chosen yet. Frozen with the price once the quote leaves DRAFT.
+  addressId      String?     @db.Uuid
   /// Opaque token for the customer-facing quote page.
   publicToken    String      @unique @default(uuid())
   validUntil     DateTime?   @db.Timestamptz(3)
@@ -749,6 +755,7 @@ model Quote {
   city     City     @relation(fields: [cityId, companyId], references: [id, companyId], onDelete: Restrict)
   lead     Lead?    @relation(fields: [leadId, companyId, cityId], references: [id, companyId, cityId], onDelete: SetNull)
   customer Customer @relation(fields: [customerId, companyId], references: [id, companyId], onDelete: Restrict)
+  address  Address? @relation(fields: [addressId, companyId, cityId], references: [id, companyId, cityId], onDelete: Restrict, onUpdate: Restrict)
 
   booking Booking?
 

@@ -12,7 +12,8 @@ interface Screen {
 }
 
 const rowsLoaded = async (page: Page) => {
-  await expect(page.getByRole("main").getByRole("row").nth(2)).toBeVisible();
+  // The first load of a screen on a cold dev server can take longer than the default 7 s (flaked once in CI on Inquiries).
+  await expect(page.getByRole("main").getByRole("row").nth(2)).toBeVisible({ timeout: 20_000 });
   await expect(page.getByRole("status").filter({ hasText: /^Loading/ })).toHaveCount(0);
 };
 
