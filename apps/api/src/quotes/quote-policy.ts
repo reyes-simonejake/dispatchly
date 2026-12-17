@@ -1,14 +1,31 @@
-import type { CreateQuoteInput, QuoteLine, QuoteLineInput, QuoteStatus, Role } from "@dispatchly/shared";
+import type { QuoteLine, QuoteLineInput, QuoteStatus, Role } from "@dispatchly/shared";
 
 const isManager = (role: Role): boolean => role === "ADMIN" || role === "CITY_MANAGER";
 
 /** A custom (hand-priced) line has a description and a price instead of a price-list id. */
 export const isCustomLine = (l: QuoteLineInput): l is Extract<QuoteLineInput, { description: string }> => "description" in l;
 
-/** Pure. Staff quote from the price list only, with no discount. A custom price or a discount is a manager's call. */
-export function quoteNeedsManager(role: Role, input: Pick<CreateQuoteInput, "lines" | "discountMinor">): boolean {
+/**
+ * Pure. Staff quote from the price list only, with no discount. A custom price or a discount is a manager's call. On an update only the
+ * fields sent are judged (an absent field is not a change).
+ */
+export function quoteNeedsManager(role: Role, input: { lines?: readonly QuoteLineInput[]; discountMinor?: number }): boolean {
   if (isManager(role)) return false;
-  return input.discountMinor > 0 || input.lines.some(isCustomLine);
+  return (input.discountMinor ?? 0) > 0 || (input.lines ?? []).some(isCustomLine);
+}
+
+/** Pure. Choosing a saved address is for managers: STAFF cannot list saved addresses (SEC-39), so a STAFF quote carries no address. */
+export function quoteAddressNeedsManager(role: Role, addressId: string | null | undefined): boolean {
+  return !isManager(role) && typeof addressId === "string";
+}
+
+/**
+ * Pure. The reason a draft keeps after an update. An explicit value (or null) wins; otherwise a discount set to 0 drops the old reason, and
+ * any other change keeps it. Run discountReasonProblem on the result.
+ */
+export function nextDiscountReason(current: string | null, sent: string | null | undefined, nextDiscountMinor: number): string | null {
+  if (sent !== undefined) return sent;
+  return nextDiscountMinor === 0 ? null : current;
 }
 
 export interface PriceItemRow {

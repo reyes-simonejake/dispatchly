@@ -106,3 +106,29 @@ describe("Phase 2 database function errors", () => {
     expect(JSON.stringify(tooMany)).not.toContain("widget");
   });
 });
+
+describe("quote discount reason and address (20261216000100)", () => {
+  const trigger = (msg: string) => known("P2010", { code: "23514", message: msg }, `Raw query failed. Code: \`23514\`. Message: \`${msg}\``);
+  it("a bad reason shape and a missing reason are 422 with plain codes", () => {
+    expect(mapDatabaseError(unknown(checkMsg("quotes_discount_reason_shape")))).toMatchObject({ status: 422, code: "discount_reason_invalid" });
+    expect(mapDatabaseError(unknown(checkMsg("quotes_discount_reason_required")))).toMatchObject({ status: 422, code: "discount_reason_required" });
+  });
+  it("another customer's or a deleted address is the same 422 address_not_found", () => {
+    for (const msg of ["quote 0f-1 address belongs to another customer", "quote 0f-1 cannot use a deleted address"]) {
+      expect(mapDatabaseError(trigger(msg))).toMatchObject({ status: 422, code: "address_not_found" });
+    }
+  });
+  it("the address foreign key (other company, other city, unknown id) is 422 address_not_found; any other FK stays generic", () => {
+    expect(mapDatabaseError(known("P2003", { constraint: "quotes_addressId_companyId_cityId_fkey" }))).toMatchObject({ status: 422, code: "address_not_found" });
+    expect(mapDatabaseError(known("P2003", undefined, "Foreign key constraint violated on the constraint: `quotes_addressId_companyId_cityId_fkey`"))).toMatchObject({ code: "address_not_found" });
+    expect(mapDatabaseError(known("P2003", { constraint: "jobs_bookingId_fkey" }))).toMatchObject({ status: 422, code: "foreign_key_violation" });
+  });
+  it("editing a frozen quote is 409 quote_frozen; deleting an address in use is 409 still_in_use", () => {
+    expect(mapDatabaseError(trigger("quote 0f-1 is no longer a draft: its price, discount reason, address, city and token are frozen"))).toMatchObject({ status: 409, code: "quote_frozen" });
+    expect(mapDatabaseError(known("P2010", { code: "23001" }))).toMatchObject({ status: 409, code: "still_in_use" });
+    // Prisma reports the RESTRICT on deleting the parent as P2003 with the parent's model name
+    expect(mapDatabaseError(known("P2003", { modelName: "Address", constraint: "quotes_addressId_companyId_cityId_fkey" }))).toMatchObject({ status: 409, code: "still_in_use" });
+    expect(mapDatabaseError(known("P2003", { modelName: "Quote", constraint: "quotes_addressId_companyId_cityId_fkey" }))).toMatchObject({ status: 422, code: "address_not_found" });
+    expect(mapDatabaseError(Object.assign(new Error("update or delete on table \"addresses\" violates RESTRICT setting"), { code: "23001" }))?.detail).not.toMatch(/addresses/);
+  });
+});

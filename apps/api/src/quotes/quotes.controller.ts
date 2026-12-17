@@ -1,6 +1,6 @@
-import { Body, Controller, Get, HttpCode, Param, Post, Query } from "@nestjs/common";
+import { Body, Controller, Get, HttpCode, Param, Patch, Post, Query } from "@nestjs/common";
 import { ApiBearerAuth, ApiCreatedResponse, ApiOkResponse, ApiResponse, ApiTags } from "@nestjs/swagger";
-import { CreateQuoteInput, paged, Quote, QuoteListQuery, SendQuoteInput, Uuid } from "@dispatchly/shared";
+import { CreateQuoteInput, paged, Quote, QuoteListQuery, SendQuoteInput, UpdateQuoteInput, Uuid } from "@dispatchly/shared";
 import { CityScoped, CurrentPrincipal, Roles } from "../auth/decorators.js";
 import type { Principal } from "../auth/principal.js";
 import { Audited } from "../common/audited.js";
@@ -35,15 +35,37 @@ export class QuotesController {
   /**
    * New DRAFT quote. Totals are computed by the server: lines + 12% VAT - discount (integer centavos). A price-list line takes its price from the
    * price list; any price the client sends for it is refused by the schema. A custom line (`description` + `unitPriceMinor`) and a discount are for managers only.
+   * A discount needs `discountReason` (3 to 500 characters); a reason without a discount is refused. `addressId` (managers only) must be a live saved
+   * address of the customer in the quote's city; anything else is the same 422 `address_not_found`.
    */
   @CityScoped({ from: "body", key: "cityId" })
   @Audited({ entity: "quote", action: "CREATE" })
   @Post()
   @ApiCreatedResponse({ description: "The draft quote.", schema: zodToOpenApi(Quote) })
-  @ApiResponse({ status: 403, ...problemResponse("`city_forbidden`, or `quote_needs_manager` (custom price or discount as STAFF).") })
-  @ApiResponse({ status: 422, ...problemResponse("`unknown_price_item`, `price_item_other_city`, `customer_not_found`, `city_mismatch`, `lead_mismatch` or `amount_invalid`.") })
+  @ApiResponse({ status: 403, ...problemResponse("`city_forbidden`, `quote_needs_manager` (custom price or discount as STAFF) or `quote_address_needs_manager` (address as STAFF).") })
+  @ApiResponse({
+    status: 422,
+    ...problemResponse(
+      "`unknown_price_item`, `price_item_other_city`, `customer_not_found`, `city_mismatch`, `lead_mismatch`, `amount_invalid`, `discount_reason_required`, `discount_reason_without_discount` or `address_not_found`.",
+    ),
+  })
   create(@Body({ schema: CreateQuoteInput }) body: CreateQuoteInput, @CurrentPrincipal() principal: Principal) {
     return this.quotes.create(body, principal);
+  }
+
+  /**
+   * Change a DRAFT: lines, discount and its reason, address. Send only what changes; totals are recomputed by the server. Same role rules as
+   * create. A sent, accepted, declined or expired quote is frozen: 409 `quote_frozen` (write a new quote instead).
+   */
+  @Audited({ entity: "quote", action: "UPDATE" })
+  @Patch(":id")
+  @ApiOkResponse({ description: "The updated draft.", schema: zodToOpenApi(Quote) })
+  @ApiResponse({ status: 403, ...problemResponse("`quote_needs_manager` or `quote_address_needs_manager` (STAFF).") })
+  @ApiResponse({ status: 404, ...problemResponse("No such quote in your scope.") })
+  @ApiResponse({ status: 409, ...problemResponse("`quote_frozen`: only a draft can be edited.") })
+  @ApiResponse({ status: 422, ...problemResponse("`unknown_price_item`, `price_item_other_city`, `amount_invalid`, `discount_reason_required`, `discount_reason_without_discount` or `address_not_found`.") })
+  update(@Param("id", { schema: Uuid }) id: string, @Body({ schema: UpdateQuoteInput }) body: UpdateQuoteInput, @CurrentPrincipal() principal: Principal) {
+    return this.quotes.update(id, body, principal);
   }
 
   /**

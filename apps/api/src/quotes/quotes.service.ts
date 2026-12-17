@@ -4,11 +4,13 @@ import {
   computeQuoteMoney,
   type CreateQuoteInput,
   type DeclineQuoteInput,
+  discountReasonProblem,
   type Paged,
   type PublicQuote,
   type Quote,
   type QuoteListQuery,
   type SendQuoteInput,
+  type UpdateQuoteInput,
 } from "@dispatchly/shared";
 import { Prisma } from "@prisma/client";
 import type { Principal } from "../auth/principal.js";
@@ -20,11 +22,35 @@ import { insertLeadEvent } from "../routing/lead-writes.js";
 import { RateLimitService, type SharedLimiter } from "../ratelimit/rate-limit.service.js";
 import { buildQuoteSentMessage, QUOTE_MESSAGE_PORT, type QuoteMessagePort, quoteMessageDedupeKey } from "./quote-message.js";
 import { toPublicQuote, toQuote } from "./quote-mapper.js";
-import { isPastValidity, quoteNeedsManager, resolveQuoteLines, type PriceItemRow, serviceIdOfLines, validUntilFrom } from "./quote-policy.js";
+import {
+  isPastValidity,
+  nextDiscountReason,
+  quoteAddressNeedsManager,
+  quoteNeedsManager,
+  resolveQuoteLines,
+  type PriceItemRow,
+  serviceIdOfLines,
+  validUntilFrom,
+} from "./quote-policy.js";
 import { readLines } from "./quote-mapper.js";
 
 const problem = (status: number, title: string, code: string, detail: string) => new ProblemException({ type: "about:blank", title, status, detail, code });
 const notFound = () => problem(404, "Not Found", "not_found", "The quote does not exist or you cannot access it.");
+const needsManager = () => problem(403, "Forbidden", "quote_needs_manager", "A custom price or a discount needs a manager. Use the price list, or ask your manager.");
+const addressNeedsManager = () => problem(403, "Forbidden", "quote_address_needs_manager", "Only a manager can choose a saved address for a quote.");
+const frozen = () => problem(409, "Conflict", "quote_frozen", "A sent quote cannot be edited. Write a new quote.");
+/** One answer for an address that is unknown, deleted, another customer's, another city's or another company's: never say which. */
+const addressNotFound = () => problem(422, "Unprocessable Content", "address_not_found", "That address is not one of this customer's saved addresses.");
+const REASON_DETAIL = {
+  discount_reason_required: "Say why the discount was given, so the next person knows.",
+  discount_reason_without_discount: "A discount reason needs a discount. Remove the reason or add the discount.",
+} as const;
+
+/** 422 when the discount and its reason do not go together. */
+function assertDiscountReason(discountMinor: number, reason: string | null | undefined): void {
+  const code = discountReasonProblem(discountMinor, reason);
+  if (code) throw problem(422, "Unprocessable Content", code, REASON_DETAIL[code]);
+}
 /** What a public quote token can look like (it is a random UUID today). Anything else is unknown without asking the database. */
 export const PUBLIC_TOKEN_SHAPE = /^[A-Za-z0-9_-]{20,100}$/;
 
@@ -34,6 +60,16 @@ const publicNotFound = () => problem(404, "Not Found", "not_found", "This quote 
 /** Most expired quotes one sweep audits (the rest are picked up next time). */
 export const EXPIRY_BATCH = 500;
 const PRE_SALE_LEAD_STATUSES = ["NEW", "ASSIGNED", "CONTACTED"] as const;
+
+/** The quote's money, or 422 when the discount is above the subtotal or the total overflows. */
+function moneyOf(resolved: { lines: Array<{ qty: number; unitPriceMinor: number }> }, discountMinor: number) {
+  try {
+    return computeQuoteMoney({ lines: resolved.lines.map((l) => ({ qty: l.qty, unitPriceMinor: l.unitPriceMinor })), discountMinor });
+  } catch (err) {
+    if (err instanceof RangeError) throw problem(422, "Unprocessable Content", "amount_invalid", "The discount is larger than the subtotal, or the total is too large.");
+    throw err;
+  }
+}
 
 @Injectable()
 export class QuotesService {
@@ -93,9 +129,9 @@ export class QuotesService {
 
   async create(input: CreateQuoteInput, principal: Principal): Promise<Quote> {
     const tx = this.db.tx;
-    if (quoteNeedsManager(principal.role, input)) {
-      throw problem(403, "Forbidden", "quote_needs_manager", "A custom price or a discount needs a manager. Use the price list, or ask your manager.");
-    }
+    if (quoteNeedsManager(principal.role, input)) throw needsManager();
+    if (quoteAddressNeedsManager(principal.role, input.addressId)) throw addressNeedsManager();
+    assertDiscountReason(input.discountMinor, input.discountReason);
     if (principal.role === "STAFF" && !input.leadId) {
       throw problem(403, "Forbidden", "forbidden", "Write a quote from one of your own leads.");
     }
@@ -108,24 +144,15 @@ export class QuotesService {
         throw problem(422, "Unprocessable Content", "lead_mismatch", "That lead does not belong to this customer and city.");
       }
     }
+    if (input.addressId) await this.assertAddressOf(tx, input.addressId, input.customerId, input.cityId);
 
-    const ids = [...new Set(input.lines.flatMap((l) => ("priceItemId" in l ? [l.priceItemId] : [])))];
-    const items = ids.length ? await tx.priceItem.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, sizeLabel: true, unitPriceMinor: true, active: true, cityId: true, serviceId: true, kind: true } }) : [];
-    const resolved = resolveQuoteLines(input.lines, new Map<string, PriceItemRow>(items.map((i) => [i.id, i])), input.cityId);
-    if (!resolved.ok) {
-      throw problem(422, "Unprocessable Content", resolved.reason, resolved.reason === "unknown_price_item" ? "A price-list item is missing or no longer sold." : "A price-list item belongs to another city.");
-    }
+    const { resolved, items } = await this.resolveLines(tx, input.lines, input.cityId);
     if (input.serviceId) {
       if (items.length === 0) throw problem(422, "Unprocessable Content", "quote_service_needs_price_item", "Add at least one price-list line to say which service the quote is for.");
       if (items.some((i) => i.serviceId !== input.serviceId)) throw problem(422, "Unprocessable Content", "price_item_other_service", "A price-list line belongs to a different service than the one chosen.");
     }
-    let money;
-    try {
-      money = computeQuoteMoney({ lines: resolved.lines.map((l) => ({ qty: l.qty, unitPriceMinor: l.unitPriceMinor })), discountMinor: input.discountMinor });
-    } catch (err) {
-      if (err instanceof RangeError) throw problem(422, "Unprocessable Content", "amount_invalid", "The discount is larger than the subtotal, or the total is too large.");
-      throw err;
-    }
+    const money = moneyOf(resolved, input.discountMinor);
+    const discountReason = money.discountMinor > 0 ? (input.discountReason ?? null) : null;
     const row = await tx.quote.create({
       data: {
         companyId: principal.companyId,
@@ -137,12 +164,85 @@ export class QuotesService {
         lines: resolved.lines as unknown as Prisma.InputJsonValue,
         subtotalMinor: money.subtotalMinor,
         discountMinor: money.discountMinor,
+        discountReason,
         taxMinor: money.taxMinor,
         totalMinor: money.totalMinor,
+        addressId: input.addressId ?? null,
       },
     });
-    await this.audit.record({ action: "CREATE", entity: "quote", entityId: row.id, cityId: row.cityId, after: { status: "DRAFT", totalMinor: row.totalMinor, lines: resolved.lines.length } });
+    await this.audit.record({
+      action: "CREATE",
+      entity: "quote",
+      entityId: row.id,
+      cityId: row.cityId,
+      after: { status: "DRAFT", totalMinor: row.totalMinor, lines: resolved.lines.length, discountMinor: row.discountMinor, discountReason: row.discountReason, addressId: row.addressId },
+    });
     return toQuote(row, customer.name, (await this.servicesOf(tx, [row])).get(row.id) ?? null);
+  }
+
+  /**
+   * Changes a DRAFT: lines, discount and its reason, address. Totals are recomputed (a price-list line takes today's list price; lines not
+   * sent keep their snapshot). Anything past DRAFT is 409 `quote_frozen` (the database freeze is the backstop for a race).
+   */
+  async update(id: string, input: UpdateQuoteInput, principal: Principal): Promise<Quote> {
+    const tx = this.db.tx;
+    const current = await tx.quote.findFirst({ where: { id, deletedAt: null } });
+    if (!current) throw notFound();
+    if (current.status !== "DRAFT") throw frozen();
+    if (quoteNeedsManager(principal.role, input)) throw needsManager();
+    if (quoteAddressNeedsManager(principal.role, input.addressId)) throw addressNeedsManager();
+
+    const discountMinor = input.discountMinor ?? current.discountMinor;
+    const discountReason = nextDiscountReason(current.discountReason, input.discountReason, discountMinor);
+    assertDiscountReason(discountMinor, discountReason);
+    if (input.addressId) await this.assertAddressOf(tx, input.addressId, current.customerId, current.cityId);
+
+    const lines = input.lines ? await this.resolveLines(tx, input.lines, current.cityId).then((r) => r.resolved) : { ok: true as const, lines: readLines(current.lines) };
+    const money = moneyOf(lines, discountMinor);
+    const addressId = input.addressId === undefined ? current.addressId : input.addressId;
+
+    const moved = await tx.quote.updateMany({
+      where: { id, status: "DRAFT", deletedAt: null },
+      data: {
+        ...(input.lines ? { lines: lines.lines as unknown as Prisma.InputJsonValue } : {}),
+        subtotalMinor: money.subtotalMinor,
+        discountMinor: money.discountMinor,
+        discountReason,
+        taxMinor: money.taxMinor,
+        totalMinor: money.totalMinor,
+        addressId,
+      },
+    });
+    if (moved.count === 0) throw frozen();
+    await this.audit.record({
+      action: "UPDATE",
+      entity: "quote",
+      entityId: id,
+      cityId: current.cityId,
+      before: { totalMinor: current.totalMinor, lines: readLines(current.lines).length, discountMinor: current.discountMinor, discountReason: current.discountReason, addressId: current.addressId },
+      after: { totalMinor: money.totalMinor, lines: lines.lines.length, discountMinor: money.discountMinor, discountReason, addressId },
+    });
+    return this.get(id);
+  }
+
+  /** The price snapshot of the requested lines, or 422. */
+  private async resolveLines(tx: Tx, lines: CreateQuoteInput["lines"], cityId: string) {
+    const ids = [...new Set(lines.flatMap((l) => ("priceItemId" in l ? [l.priceItemId] : [])))];
+    const items = ids.length ? await tx.priceItem.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, sizeLabel: true, unitPriceMinor: true, active: true, cityId: true, serviceId: true, kind: true } }) : [];
+    const resolved = resolveQuoteLines(lines, new Map<string, PriceItemRow>(items.map((i) => [i.id, i])), cityId);
+    if (!resolved.ok) {
+      throw problem(422, "Unprocessable Content", resolved.reason, resolved.reason === "unknown_price_item" ? "A price-list item is missing or no longer sold." : "A price-list item belongs to another city.");
+    }
+    return { resolved, items };
+  }
+
+  /**
+   * 422 unless the address is a live saved address of this customer in this city. Read under the caller's RLS, so another company's or a
+   * city the caller cannot see is the same answer as an unknown id (no existence leak). The database re-checks on write (FK + trigger).
+   */
+  private async assertAddressOf(tx: Tx, addressId: string, customerId: string, cityId: string): Promise<void> {
+    const a = await tx.address.findFirst({ where: { id: addressId, customerId, cityId, deletedAt: null }, select: { id: true } });
+    if (!a) throw addressNotFound();
   }
 
   /** DRAFT to SENT: stamps the dates, moves an early-stage lead to QUOTED and returns the quote with the customer link token. */

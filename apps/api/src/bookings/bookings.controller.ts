@@ -28,7 +28,7 @@ export class BookingsController {
     content: { "application/problem+json": { schema: zodToOpenApi(ScheduleConflictProblem) } },
   })
   @ApiResponse({ status: 404, ...problemResponse("No such quote in your scope (another city's quote is a 404).") })
-  @ApiResponse({ status: 422, ...problemResponse("`outside_service_area`, `service_required`, `service_not_found`, `address_not_found`, `invalid_slot` or `crew_not_eligible`.") })
+  @ApiResponse({ status: 422, ...problemResponse("`outside_service_area`, `service_required`, `service_not_found`, `address_not_found`, `address_required` (no address sent and the quote has none, or it was deleted), `invalid_slot` or `crew_not_eligible`.") })
   create(@Body({ schema: CreateBookingInput }) body: CreateBookingInput, @CurrentPrincipal() principal: Principal) {
     return this.bookings.create(body, principal);
   }

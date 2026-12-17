@@ -28,6 +28,8 @@ export function toQuote(row: QuoteRow, customerName: string, service: { id: stri
     lines: readLines(row.lines),
     subtotalMinor: row.subtotalMinor,
     discountMinor: row.discountMinor,
+    discountReason: row.discountReason,
+    addressId: row.addressId,
     taxMinor: row.taxMinor,
     totalMinor: row.totalMinor,
     depositMinor: deposit,

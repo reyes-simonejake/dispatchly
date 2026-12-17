@@ -14,6 +14,32 @@ export const QUOTE_DEPOSIT_BPS = 3000;
 
 const qty = z.number().int().min(1).max(999);
 
+/** Owner: backend. A discount reason is 3 to 500 characters (spaces at the ends do not count). Matches CHECK quotes_discount_reason_shape. */
+export const QUOTE_DISCOUNT_REASON_MIN = 3;
+export const QUOTE_DISCOUNT_REASON_MAX = 500;
+/** Owner: backend. What the database contract step writes on discounted quotes made before reasons were required. The UI may show or hide it. */
+export const LEGACY_DISCOUNT_REASON = "Discount recorded before reasons were required";
+
+/** Owner: backend. Why a discount was given. Trimmed, no NUL, 3 to 500 characters. */
+export const DiscountReason = safeText().pipe(
+  z
+    .string()
+    .trim()
+    .min(QUOTE_DISCOUNT_REASON_MIN, "Say why in at least 3 characters.")
+    .max(QUOTE_DISCOUNT_REASON_MAX, "Keep the reason under 500 characters."),
+);
+
+/**
+ * Owner: backend. Pure. The discount and its reason go together: a discount needs a reason, a reason needs a discount. Null when they agree.
+ * The API answers 422 with the returned code; the UI can run the same check before sending.
+ */
+export function discountReasonProblem(discountMinor: number, reason: string | null | undefined): "discount_reason_required" | "discount_reason_without_discount" | null {
+  const has = typeof reason === "string" && reason.trim().length > 0;
+  if (discountMinor > 0 && !has) return "discount_reason_required";
+  if (discountMinor === 0 && has) return "discount_reason_without_discount";
+  return null;
+}
+
 /**
  * Owner: backend. A line of a new quote. EITHER a price-list item (`priceItemId`: the server reads the price, a client price is
  * never trusted) OR a custom line (`description` + `unitPriceMinor`: managers only).
@@ -38,8 +64,30 @@ export const CreateQuoteInput = z.strictObject({
   lines: z.array(QuoteLineInput).min(1, "Add at least one line.").max(QUOTE_MAX_LINES),
   /** Whole-quote discount in minor units (managers only). */
   discountMinor: NonNegativeMoney.default(0),
+  /** Additive. Why the discount was given. Required when `discountMinor > 0`, refused without a discount (422, see `discountReasonProblem`). */
+  discountReason: DiscountReason.optional(),
+  /**
+   * Additive. Where the work will happen: a saved, live address of THIS customer in THIS city (else 422 `address_not_found`, whatever the
+   * reason). Managers only (403 `quote_address_needs_manager`): STAFF cannot list saved addresses (SEC-39). Booking the quote defaults to it.
+   */
+  addressId: Uuid.optional(),
 });
 export type CreateQuoteInput = z.infer<typeof CreateQuoteInput>;
+
+/**
+ * Owner: backend. `PATCH /quotes/:id`: change a DRAFT quote (a sent, accepted, declined or expired quote is 409 `quote_frozen`). Send only
+ * what changes. Totals are recomputed by the server. `discountReason: null` / `addressId: null` clear them; setting the discount to 0
+ * clears the reason by itself. Same role rules as create: a custom line, a discount or an address are for managers.
+ */
+export const UpdateQuoteInput = z
+  .strictObject({
+    lines: z.array(QuoteLineInput).min(1, "Add at least one line.").max(QUOTE_MAX_LINES).optional(),
+    discountMinor: NonNegativeMoney.optional(),
+    discountReason: DiscountReason.nullable().optional(),
+    addressId: Uuid.nullable().optional(),
+  })
+  .refine((v) => Object.values(v).some((x) => x !== undefined), { message: "Send at least one change." });
+export type UpdateQuoteInput = z.infer<typeof UpdateQuoteInput>;
 
 /** Owner: backend. `POST /quotes/:id/send`. */
 export const SendQuoteInput = z.strictObject({
@@ -79,6 +127,16 @@ export const Quote = z.object({
   lines: z.array(QuoteLine).max(QUOTE_MAX_LINES),
   subtotalMinor: NonNegativeMoney,
   discountMinor: NonNegativeMoney,
+  /**
+   * Additive. Why the discount was given (staff only, never on the public page); null without a discount. Older discounted quotes may carry
+   * `LEGACY_DISCOUNT_REASON` once the database contract step runs. Typed optional only so older mock data keeps compiling; the API always sends it.
+   */
+  discountReason: z.string().nullable().optional(),
+  /**
+   * Additive. The saved address the work is quoted for, or null. Only the id: managers read the address itself from
+   * `GET /customers/:id/addresses` (SEC-39). It may point at an address deleted after the quote was written. Always sent by the API.
+   */
+  addressId: Uuid.nullable().optional(),
   taxMinor: NonNegativeMoney,
   totalMinor: NonNegativeMoney,
   depositMinor: NonNegativeMoney,

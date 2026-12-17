@@ -36,7 +36,8 @@ export type NewAddressInput = z.infer<typeof NewAddressInput>;
 /**
  * Owner: backend. `POST /bookings` (managers): book an ACCEPTED quote. Creates the booking (CONFIRMED) and its job (SCHEDULED), copies the
  * service's checklist template, assigns `crewUserIds` (first = crew lead) and marks the lead BOOKED, all or nothing.
- * Exactly one of `addressId` (a saved address of the quote's customer) or `address` (a new one). `endsAt` defaults to the service's usual duration.
+ * At most one of `addressId` (a saved address of the quote's customer) or `address` (a new one). With neither, the quote's own address is used
+ * (422 `address_required` when the quote has none, or it was deleted). `endsAt` defaults to the service's usual duration.
  * Conflicts: 409 `schedule_conflict` unless `override.reason` is sent; an address outside the service area: 422 `outside_service_area` unless `allowOutsideArea`.
  */
 export const CreateBookingInput = z
@@ -51,7 +52,7 @@ export const CreateBookingInput = z
     allowOutsideArea: z.boolean().default(false),
     override: ScheduleOverrideInput.optional(),
   })
-  .refine((b) => (b.addressId === undefined) !== (b.address === undefined), { message: "Send either addressId or address.", path: ["addressId"] })
+  .refine((b) => b.addressId === undefined || b.address === undefined, { message: "Send addressId or address, not both.", path: ["addressId"] })
   .refine((b) => b.endsAt === undefined || (endAfterStart({ startsAt: b.startsAt, endsAt: b.endsAt }) && within12h({ startsAt: b.startsAt, endsAt: b.endsAt })), {
     message: "The end must be after the start, within 12 hours.",
     path: ["endsAt"],
