@@ -1,5 +1,5 @@
 /** The Phase 3 mock must answer in the contract's shapes, and the crew shapes must hold no money or customer data. */
-import { CrewJobDetail, CrewJobView, JobDetail, JobSummary, PublicQuote } from "@dispatchly/shared";
+import { CrewJobDetail, CrewJobView, CustomerAddress, JobDetail, JobSummary, PriceListItem, PublicQuote, Quote } from "@dispatchly/shared";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 function asUuids<T>(value: T): T {
@@ -83,5 +83,33 @@ describe("phase 3 mock follows the contract", () => {
     const firstBusy = list.findIndex((s) => !s.isFree);
     if (firstBusy >= 0) expect(list.slice(firstBusy).every((s) => !s.isFree)).toBe(true);
     for (const s of list) expect(s.explanation.length).toBeGreaterThan(20);
+  });
+
+  it("the price list and saved addresses answer in the contract's shapes", () => {
+    const db = dbMod.getDb();
+    const items = db.services.flatMap((svc) => mod.priceItemsFor(svc.id));
+    expect(items.length).toBeGreaterThan(db.services.length - 1);
+    for (const i of items) PriceListItem.parse(asUuids(i));
+    const withJobs = db.customers.find((c) => db.jobs.some((j) => j.customerName === c.name));
+    const addresses = mod.addressesOf(withJobs!.id);
+    expect(addresses.length).toBeGreaterThan(0);
+    for (const a of addresses) CustomerAddress.parse(asUuids(a));
+    expect(mod.addressesOf("no-such-customer")).toEqual([]);
+  });
+
+  it("staff quotes carry the service and parse as Quote", () => {
+    for (const q of data.getP3().quotes) {
+      const { serviceId, bookedJobId: _b, ...rest } = q;
+      Quote.parse(asUuids({ ...rest, service: { id: serviceId, name: "Cleaning" } }));
+    }
+  });
+
+  it("hands out working windows for the next two weeks, none on Sundays", () => {
+    const windows = mod.demoWorkingWindows();
+    expect(windows.length).toBeGreaterThanOrEqual(12);
+    for (const w of windows) {
+      expect(Date.parse(w.endsAt)).toBeGreaterThan(Date.parse(w.startsAt));
+      expect(new Date(w.startsAt).getDay()).not.toBe(0);
+    }
   });
 });

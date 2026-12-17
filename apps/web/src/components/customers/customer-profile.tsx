@@ -24,6 +24,7 @@ import { invalidate, patchLists, replaceById, undoToast } from "@/lib/optimistic
 import { useSession } from "@/lib/session";
 import { useNow } from "@/lib/use-now";
 import { cn } from "@/lib/utils";
+import { CustomerQuotes } from "@/components/quotes/customer-quotes";
 import { MergeDialog } from "./merge-dialog";
 
 const SUGGESTED = ["Has a dog", "Keys with a neighbour", "Prefers mornings", "Pays in cash", "Ask before moving things"];
@@ -371,6 +372,9 @@ export function CustomerProfile({
           </Link>
         </Button>
       ) : null}
+      <DetailSection title="Quotes">
+        <CustomerQuotes key={customer.id} customer={customer} />
+      </DetailSection>
       {__USE_MOCKS__ ? (
         <DetailSection title="Labels">
           <Tags customer={customer} />

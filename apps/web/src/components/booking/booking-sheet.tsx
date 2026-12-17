@@ -16,6 +16,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatDateTime, formatMoney } from "@/lib/format";
 import { useLookups } from "@/lib/lookups";
@@ -24,16 +25,27 @@ import { useScope, useSession } from "@/lib/session";
 import { CrewSuggestions } from "./crew-suggestions";
 import { ClipboardCheck } from "lucide-react";
 
+/** `addressId` value for "type a new address"; any other non-empty value is a saved address of the customer. */
+const NEW_ADDRESS = "new";
+
 const BookForm = z
   .object({
     quoteId: z.string().min(1, "Choose the quote you are booking."),
-    serviceId: z.string().min(1, "Choose the type of cleaning."),
-    line1: z.string().trim().min(1, "Enter the street address.").max(200),
-    postcode: z.string().trim().min(1, "Enter the postcode.").max(12),
+    /** Empty when the quote already knows its cleaning. */
+    serviceId: z.string(),
+    /** "" until the saved addresses arrive: the newest saved address, or a new one when there are none. */
+    addressId: z.string(),
+    line1: z.string().trim().max(200),
+    postcode: z.string().trim().max(12),
     accessNotes: z.string().trim().max(500).optional(),
     date: z.string().min(1, "Choose a date."),
     start: z.string().min(1, "Choose a start time."),
     end: z.string().min(1, "Choose an end time."),
+  })
+  .superRefine((v, ctx) => {
+    if (v.addressId && v.addressId !== NEW_ADDRESS) return;
+    if (!v.line1) ctx.addIssue({ code: "custom", message: "Enter the street address.", path: ["line1"] });
+    if (!v.postcode) ctx.addIssue({ code: "custom", message: "Enter the postcode.", path: ["postcode"] });
   })
   .refine((v) => new Date(`${v.date}T${v.end}`) > new Date(`${v.date}T${v.start}`), { message: "The end must be after the start.", path: ["end"] })
   .refine((v) => new Date(`${v.date}T${v.end}`).getTime() - new Date(`${v.date}T${v.start}`).getTime() <= 12 * 3_600_000, { message: "A job is at most 12 hours.", path: ["end"] });
@@ -48,7 +60,7 @@ const tomorrow = () => {
  * Book an accepted quote: where, when, and who. The crew list suggests people for exactly that slot and says why.
  * The deposit and price are the quote's own (the API works them out); nothing here recomputes money.
  */
-export function BookingSheet({ open, onOpenChange, initial }: { open: boolean; onOpenChange: (o: boolean) => void; initial?: { date?: string; start?: string; end?: string; userId?: string } }) {
+export function BookingSheet({ open, onOpenChange, initial }: { open: boolean; onOpenChange: (o: boolean) => void; initial?: { date?: string; start?: string; end?: string; userId?: string; quoteId?: string } }) {
   const { persona } = useSession();
   const scope = useScope();
   const lk = useLookups();
@@ -59,11 +71,18 @@ export function BookingSheet({ open, onOpenChange, initial }: { open: boolean; o
   const [outside, setOutside] = useState(false);
   const form = useForm<BookForm>({
     resolver: zodResolver(BookForm),
-    defaultValues: { quoteId: "", serviceId: "", line1: "", postcode: "", accessNotes: "", date: initial?.date ?? tomorrow(), start: initial?.start ?? "09:00", end: initial?.end ?? "11:00" },
+    defaultValues: { quoteId: initial?.quoteId ?? "", serviceId: "", addressId: "", line1: "", postcode: "", accessNotes: "", date: initial?.date ?? tomorrow(), start: initial?.start ?? "09:00", end: initial?.end ?? "11:00" },
   });
   const { errors } = form.formState;
-  const [quoteId, serviceId, date, start, end] = useWatch({ control: form.control, name: ["quoteId", "serviceId", "date", "start", "end"] });
+  const [quoteId, pickedService, addressId, date, start, end] = useWatch({ control: form.control, name: ["quoteId", "serviceId", "addressId", "date", "start", "end"] });
   const quote = quotes.data?.items.find((q) => q.id === quoteId);
+  // The quote knows its cleaning when it was made from the price list; only an all-custom quote asks.
+  const serviceId = quote?.service?.id ?? pickedService;
+  const saved = useQuery({ ...queries.addresses(persona.id, quote?.customerId ?? ""), enabled: open && Boolean(quote) });
+  const addresses = saved.data ?? [];
+  const choice = addressId || (addresses[0]?.id ?? NEW_ADDRESS);
+  const chosenAddress = addresses.find((a) => a.id === choice);
+  const typing = !chosenAddress;
   const startsAt = date && start ? new Date(`${date}T${start}`) : null;
   const endsAt = date && end ? new Date(`${date}T${end}`) : null;
   const slotOk = startsAt && endsAt && !Number.isNaN(startsAt.getTime()) && endsAt > startsAt && endsAt.getTime() - startsAt.getTime() <= 12 * 3_600_000;
@@ -74,8 +93,8 @@ export function BookingSheet({ open, onOpenChange, initial }: { open: boolean; o
         (override) =>
           p3.booking.create({
             quoteId: v.quoteId,
-            serviceId: v.serviceId,
-            address: { line1: v.line1, postcode: v.postcode, ...(v.accessNotes ? { accessNotes: v.accessNotes } : {}) },
+            serviceId,
+            ...(chosenAddress ? { addressId: chosenAddress.id } : { address: { line1: v.line1, postcode: v.postcode, ...(v.accessNotes ? { accessNotes: v.accessNotes } : {}) } }),
             startsAt: new Date(`${v.date}T${v.start}`).toISOString(),
             endsAt: new Date(`${v.date}T${v.end}`).toISOString(),
             crewUserIds: crew,
@@ -107,6 +126,12 @@ export function BookingSheet({ open, onOpenChange, initial }: { open: boolean; o
     onSettled: () => invalidate(queryClient, persona.id, "jobs", "quotes", "dashboard", "schedule"),
   });
 
+  function submit(v: BookForm) {
+    if (!serviceId) return form.setError("serviceId", { message: "Choose the type of cleaning." });
+    setOutside(false);
+    book.mutate({ v, allowOutsideArea: false });
+  }
+
   const noQuotes = quotes.isSuccess && quotes.data.items.length === 0;
   return (
     <FormSheet
@@ -116,10 +141,12 @@ export function BookingSheet({ open, onOpenChange, initial }: { open: boolean; o
       description="Pick a quote the customer has accepted, then where and when. We suggest who is free."
       submitLabel="Book job"
       pending={book.isPending}
-      onSubmit={form.handleSubmit((v) => {
-        setOutside(false);
-        book.mutate({ v, allowOutsideArea: false });
-      })}
+      onSubmit={(e) => {
+        // The form only holds a pick once someone makes one; what is shown (the newest saved address) is what is booked.
+        form.setValue("addressId", choice);
+        return form.handleSubmit(submit)(e);
+      }}
+
     >
       {quotes.isPending ? (
         <div role="status" className="grid gap-3">
@@ -156,25 +183,61 @@ export function BookingSheet({ open, onOpenChange, initial }: { open: boolean; o
               Total {formatMoney(quote.totalMinor)}. Deposit {formatMoney(quote.depositMinor)}, balance {formatMoney(quote.balanceMinor)}.
             </p>
           ) : null}
-          <SelectField control={form.control} name="serviceId" label="Type of cleaning" placeholder="Choose a cleaning" error={errors.serviceId} options={lk.services.map((s) => ({ value: s.id, label: s.name }))} />
-          <Field data-invalid={Boolean(errors.line1)}>
-            <FieldLabel htmlFor="bk-line1">Street address</FieldLabel>
-            <Input id="bk-line1" autoComplete="street-address" aria-invalid={Boolean(errors.line1)} {...form.register("line1")} />
-            <FieldError errors={[errors.line1]} />
-          </Field>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field data-invalid={Boolean(errors.postcode)}>
-              <FieldLabel htmlFor="bk-postcode">Postcode</FieldLabel>
-              <Input id="bk-postcode" inputMode="numeric" autoComplete="postal-code" aria-invalid={Boolean(errors.postcode)} {...form.register("postcode")} />
-              <FieldDescription>We check it against the area this city covers.</FieldDescription>
-              <FieldError errors={[errors.postcode]} />
+          {quote?.service ? (
+            <div className="grid gap-1" data-testid="booking-service">
+              <span className="text-sm font-medium">Type of cleaning</span>
+              <span className="text-sm">{quote.service.name}</span>
+            </div>
+          ) : (
+            <SelectField control={form.control} name="serviceId" label="Type of cleaning" placeholder="Choose a cleaning" error={errors.serviceId} options={lk.services.map((s) => ({ value: s.id, label: s.name }))} />
+          )}
+          {quote && addresses.length > 0 ? (
+            <Field>
+              <FieldLabel htmlFor="bk-address">Where</FieldLabel>
+              <Select value={choice} onValueChange={(v) => form.setValue("addressId", v, { shouldValidate: true })}>
+                <SelectTrigger id="bk-address" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {addresses.map((a) => (
+                    <SelectItem key={a.id} value={a.id}>
+                      {[a.label, a.line1].filter(Boolean).join(": ")}, {a.postcode}
+                    </SelectItem>
+                  ))}
+                  <SelectItem value={NEW_ADDRESS}>A new address</SelectItem>
+                </SelectContent>
+              </Select>
+              {chosenAddress ? (
+                <FieldDescription data-testid="saved-address-note">
+                  {[chosenAddress.line2, chosenAddress.contactName ? `Ask for ${chosenAddress.contactName}` : null, chosenAddress.accessNotes].filter(Boolean).join(". ") || "A saved address of this customer."}
+                </FieldDescription>
+              ) : null}
             </Field>
-            <Field data-invalid={Boolean(errors.accessNotes)}>
-              <FieldLabel htmlFor="bk-access">Getting in (optional)</FieldLabel>
-              <Input id="bk-access" aria-invalid={Boolean(errors.accessNotes)} {...form.register("accessNotes")} />
-              <FieldError errors={[errors.accessNotes]} />
-            </Field>
-          </div>
+          ) : quote && saved.isError ? (
+            <p className="text-xs text-muted-foreground">We couldn’t load their saved addresses, so type the address below.</p>
+          ) : null}
+          {typing ? (
+            <>
+              <Field data-invalid={Boolean(errors.line1)}>
+                <FieldLabel htmlFor="bk-line1">Street address</FieldLabel>
+                <Input id="bk-line1" autoComplete="street-address" aria-invalid={Boolean(errors.line1)} {...form.register("line1")} />
+                <FieldError errors={[errors.line1]} />
+              </Field>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field data-invalid={Boolean(errors.postcode)}>
+                  <FieldLabel htmlFor="bk-postcode">Postcode</FieldLabel>
+                  <Input id="bk-postcode" inputMode="numeric" autoComplete="postal-code" aria-invalid={Boolean(errors.postcode)} {...form.register("postcode")} />
+                  <FieldDescription>We check it against the area this city covers.</FieldDescription>
+                  <FieldError errors={[errors.postcode]} />
+                </Field>
+                <Field data-invalid={Boolean(errors.accessNotes)}>
+                  <FieldLabel htmlFor="bk-access">Getting in (optional)</FieldLabel>
+                  <Input id="bk-access" aria-invalid={Boolean(errors.accessNotes)} {...form.register("accessNotes")} />
+                  <FieldError errors={[errors.accessNotes]} />
+                </Field>
+              </div>
+            </>
+          ) : null}
           {outside ? (
             <Alert data-testid="outside-area">
               <TriangleAlert aria-hidden />
