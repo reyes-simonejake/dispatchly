@@ -84,7 +84,7 @@ describe("quotes", () => {
   it("staff may not discount or use custom lines; managers may", async () => {
     await post("staff1", "/quotes", { cityId: F.cityA, customerId: P.customer, lines: [{ priceItemId: P.price, qty: 1 }], discountMinor: 100 }).expect(403);
     await post("staff1", "/quotes", { cityId: F.cityA, customerId: P.customer, lines: [{ description: "Special", unitPriceMinor: 1000, qty: 1 }] }).expect(403);
-    await post("mgrA", "/quotes", { cityId: F.cityA, customerId: P.customer, lines: [{ priceItemId: P.price, qty: 1 }], discountMinor: 50_000 }).expect(201);
+    await post("mgrA", "/quotes", { cityId: F.cityA, customerId: P.customer, lines: [{ priceItemId: P.price, qty: 1 }], discountMinor: 50_000, discountReason: "Repeat customer" }).expect(201);
   });
   it("manager B cannot create or read in city A; a subcontractor has no quotes", async () => {
     await post("mgrB", "/quotes", { cityId: F.cityA, customerId: P.customer, lines: [{ priceItemId: P.price, qty: 1 }] }).expect(403);
