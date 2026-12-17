@@ -5,8 +5,8 @@
  */
 import { randomInt } from "node:crypto";
 import { expect, request as playwrightRequest, test, type APIRequestContext } from "@playwright/test";
-import { newContext, signIn, USERS } from "../fixtures/real";
-import { body, bookJob, type Caller, closeOwner, finishJob, firstCustomerId, freeRecentStart, inHours, ownerRows, ownerUpdateJob, signInAs } from "../fixtures/jobs";
+import { newContext, signIn, STAFF_A, USERS } from "../fixtures/real";
+import { body, bookJob, type Caller, closeOwner, finishJob, firstCustomerId, freeRecentStart, ownerRows, ownerUpdateJob, signInAs, workingStart } from "../fixtures/jobs";
 
 test.describe.configure({ mode: "serial" });
 
@@ -15,8 +15,8 @@ let manager: Caller;
 let managerB: Caller;
 let sub: Caller;
 let customerId = "";
-/** Far-away, random start: a reopen is checked against the calendar of the crew person like a booking, so the test jobs must not collide with each other or with a rerun. */
-const farStart = () => inHours(24 * randomInt(40, 340) + randomInt(0, 20));
+/** Far-away, random start inside the partner person's working hours (a reopen is checked against them too, PR #78): a reopen is checked against the calendar of the crew person like a booking, so the test jobs must not collide with each other or with a rerun. */
+const farStart = () => workingStart(40, 340);
 const address = () => `${randomInt(100, 999)} Qa Reopen Road`;
 
 async function finishedJob(start: Date = farStart()) {
@@ -76,19 +76,25 @@ test.describe("the API", () => {
   test("a job being cleaned or cancelled cannot be reopened (409)", async () => {
     const running = await bookJob(api, manager, customerId, sub.userId, farStart(), address());
     expect((await sub.post(`/crew/jobs/${running.jobId}/start`)).status()).toBe(200);
-    expect((await manager.post(`/jobs/${running.jobId}/reopen`, { reason: "It is already open" })).status()).toBe(409);
+    const open = await manager.post(`/jobs/${running.jobId}/reopen`, { reason: "It is already open" });
+    expect(open.status(), await body(open)).toBe(409);
+    expect((await open.json()).code).toBe("job_invalid_transition");
     const cancelled = await bookJob(api, manager, customerId, sub.userId, farStart(), address());
     expect((await manager.post(`/jobs/${cancelled.jobId}/cancel`, { reason: "Qa: customer cancelled" })).status()).toBe(200);
-    expect((await manager.post(`/jobs/${cancelled.jobId}/reopen`, { reason: "A cancelled job stays cancelled" })).status()).toBe(409);
+    const closed = await manager.post(`/jobs/${cancelled.jobId}/reopen`, { reason: "A cancelled job stays cancelled" });
+    expect(closed.status(), await body(closed)).toBe(409);
+    expect((await closed.json()).code).toBe("job_closed");
   });
 
-  // BUG (backend), handoffs/2026-12-16-qa-to-backend-reopen-scheduled.md: POST /jobs/:id/reopen on a SCHEDULED job answers 200 and STARTS the job
-  // (SCHEDULED to IN_PROGRESS), although the route is documented "only a DONE job can be reopened" (409). Passes while the bug exists, goes red the
-  // day it is fixed: then change test.fail to test.
-  test.fail("a job that was never started cannot be 'reopened' (409), and the reopen route does not start it", async () => {
+  // Fixed in PR #78 (it used to answer 200 and start the job). The status is checked before any clash, so an override cannot start it either.
+  test("a job that was never started cannot be 'reopened' (409 job_invalid_transition), and the reopen route does not start it, with or without an override", async () => {
     const booked = await bookJob(api, manager, customerId, sub.userId, farStart(), address());
     const r = await manager.post(`/jobs/${booked.jobId}/reopen`, { reason: "Not finished yet" });
     expect(r.status(), await body(r)).toBe(409);
+    expect((await r.json()).code).toBe("job_invalid_transition");
+    const forced = await manager.post(`/jobs/${booked.jobId}/reopen`, { reason: "Not finished yet", override: { reason: "Qa: an override must not start it" } });
+    expect(forced.status(), await body(forced)).toBe(409);
+    expect((await forced.json()).code).toBe("job_invalid_transition");
     expect((await (await manager.get(`/jobs/${booked.jobId}`)).json()).status).toBe("SCHEDULED");
   });
 
@@ -115,6 +121,114 @@ test.describe("the API", () => {
     expect(rows[0]!.reason).toBe(REASON);
     expect(new Date(rows[0]!.before!.completedAt!).getTime()).toBe(new Date(before.completedAt).getTime());
     expect(rows[0]!.before!.onSiteMinutes).toBe(before.onSiteMinutes);
+  });
+});
+
+test.describe("a reopen that clashes with the crew person's other job (PR #78)", () => {
+  /** A finished job whose crew person also has a SCHEDULED job in the same time (booked with a manager override), so reopening it clashes. */
+  async function finishedWithClash(crew: Caller = sub) {
+    const start = farStart();
+    const first = await bookJob(api, manager, customerId, crew.userId, start, address());
+    const other = await bookJob(api, manager, customerId, crew.userId, start, address());
+    await finishJob(crew, first.jobId);
+    expect((await (await manager.get(`/jobs/${first.jobId}`)).json()).status).toBe("DONE");
+    return { jobId: first.jobId, otherJobId: other.jobId };
+  }
+  // Cases 1, 3, 4 and 6 change nothing, so they share one finished job with a clash (the checklist route is rate limited per person).
+  let shared: { jobId: string; otherJobId: string };
+  test.beforeAll(async () => {
+    shared = await finishedWithClash();
+  });
+  const reopenAudit = (jobId: string) => ownerRows<{ reason: string | null; before: { status: string } | null; after: { status: string; overridden?: boolean; overrideReason?: string } | null }>(`SELECT "reason", "before", "after" FROM audit_logs WHERE "entity" = 'job' AND "entityId" = $1 AND "action" = 'OVERRIDE' AND "before"->>'status' = 'DONE'`, jobId);
+  const statusOf = async (jobId: string) => (await (await manager.get(`/jobs/${jobId}`)).json()).status as string;
+
+  test("1. a clash is a 409 schedule_conflict with overrideAllowed, and the job stays DONE", async () => {
+    const { jobId } = shared;
+    const r = await manager.post(`/jobs/${jobId}/reopen`, { reason: "Customer says a room was missed" });
+    expect(r.status(), await body(r)).toBe(409);
+    expect(await r.json()).toMatchObject({ code: "schedule_conflict", overrideAllowed: true });
+    expect(await statusOf(jobId)).toBe("DONE");
+    expect(await reopenAudit(jobId)).toHaveLength(0);
+  });
+
+  test("2. the same request with an override reason reopens it and the audit row holds both reasons", async () => {
+    const { jobId } = await finishedWithClash();
+    const reason = `Customer says a room was missed ${randomInt(1000, 9999)}`;
+    const overrideReason = `Crew is next door, the later visit can wait ${randomInt(1000, 9999)}`;
+    const r = await manager.post(`/jobs/${jobId}/reopen`, { reason, override: { reason: overrideReason } });
+    expect(r.status(), await body(r)).toBe(200);
+    expect((await r.json()).status).toBe("IN_PROGRESS");
+    const rows = await reopenAudit(jobId);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.reason).toBe(reason);
+    expect(rows[0]!.after).toMatchObject({ status: "IN_PROGRESS", overridden: true, overrideReason });
+  });
+
+  test("3. an override with no usable reason is 400 validation_failed (not 422) and nothing changes", async () => {
+    const { jobId } = shared;
+    const attempts: Array<[string, unknown]> = [
+      ["no reason", {}],
+      ["1 character", { reason: "a" }],
+      ["4 characters", { reason: "abcd" }],
+      ["a NUL character", { reason: "Crew is next door\u0000" }],
+      ["501 characters", { reason: "z".repeat(501) }],
+      ["an extra field", { reason: "Crew is next door", force: true }],
+    ];
+    for (const [label, override] of attempts) {
+      const r = await manager.post(`/jobs/${jobId}/reopen`, { reason: "Customer says a room was missed", override });
+      expect(r.status(), `${label}: ${await body(r)}`).toBe(400);
+      expect((await r.json()).code, label).toBe("validation_failed");
+    }
+    expect(await statusOf(jobId)).toBe("DONE");
+    expect(await reopenAudit(jobId)).toHaveLength(0);
+  });
+
+  test("4. the crew cannot reopen, with or without an override (STAFF and SUBCONTRACTOR: 403)", async () => {
+    const { jobId } = shared;
+    const staff = await signInAs(api, STAFF_A["Bea Guevarra"]!);
+    for (const [who, caller] of [["SUBCONTRACTOR", sub], ["STAFF", staff]] as const) {
+      for (const data of [{ reason: "I finished too early" }, { reason: "I finished too early", override: { reason: "I decide myself, thanks" } }]) {
+        const r = await caller.post(`/jobs/${jobId}/reopen`, data);
+        expect(r.status(), `${who} ${JSON.stringify(data)}: ${await body(r)}`).toBe(403);
+      }
+    }
+    expect(await statusOf(jobId)).toBe("DONE");
+  });
+
+  test("5. a SCHEDULED or IN_PROGRESS job is 409 job_invalid_transition and is not started; a CANCELLED one is 409 job_closed", async () => {
+    const scheduled = await bookJob(api, manager, customerId, sub.userId, farStart(), address());
+    const running = await bookJob(api, manager, customerId, sub.userId, farStart(), address());
+    expect((await sub.post(`/crew/jobs/${running.jobId}/start`)).status()).toBe(200);
+    const cancelled = await bookJob(api, manager, customerId, sub.userId, farStart(), address());
+    expect((await manager.post(`/jobs/${cancelled.jobId}/cancel`, { reason: "Qa: customer cancelled" })).status()).toBe(200);
+    for (const [job, code, still] of [[scheduled, "job_invalid_transition", "SCHEDULED"], [running, "job_invalid_transition", "IN_PROGRESS"], [cancelled, "job_closed", "CANCELLED"]] as const) {
+      for (const data of [{ reason: "Trying to reopen it" }, { reason: "Trying to reopen it", override: { reason: "Qa: an override changes nothing here" } }]) {
+        const r = await manager.post(`/jobs/${job.jobId}/reopen`, data);
+        expect(r.status(), `${still}: ${await body(r)}`).toBe(409);
+        expect((await r.json()).code, still).toBe(code);
+      }
+      expect(await statusOf(job.jobId)).toBe(still);
+    }
+  });
+
+  test("6. another city's manager gets 404 and cannot override", async () => {
+    const { jobId } = shared;
+    for (const data of [{ reason: "Not my city to reopen" }, { reason: "Not my city to reopen", override: { reason: "Not my city to override" } }]) {
+      const r = await managerB.post(`/jobs/${jobId}/reopen`, data);
+      expect(r.status(), await body(r)).toBe(404);
+    }
+    expect(await statusOf(jobId)).toBe("DONE");
+    expect(await reopenAudit(jobId)).toHaveLength(0);
+  });
+
+  test("7. with no clash a reopen works without an override, and an unneeded override is ignored (plain audit row, no OVERRIDE)", async () => {
+    // A far-away slot inside working hours where nothing else is booked for this person.
+    const free = await finishedJob();
+    const r = await manager.post(`/jobs/${free.jobId}/reopen`, { reason: "Customer says a room was missed", override: { reason: "Qa: an override that is not needed" } });
+    expect(r.status(), await body(r)).toBe(200);
+    expect((await r.json()).status).toBe("IN_PROGRESS");
+    expect(await reopenAudit(free.jobId)).toHaveLength(0);
+    expect(await auditOf(free.jobId)).toHaveLength(1);
   });
 });
 

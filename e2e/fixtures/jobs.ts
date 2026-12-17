@@ -137,6 +137,26 @@ export async function closeOwner() {
 }
 
 /**
+ * True when a 2 hour job starting at `startMs` is inside the seeded partner team person's hours (Mon, Wed, Fri 08:00 to 16:00, Manila). Since PR #78 a
+ * reopen is checked against working hours like a booking (409 schedule_conflict, OUTSIDE_HOURS), so jobs a test later reopens must start in them.
+ */
+export function inWorkingHours(startMs: number): boolean {
+  const manila = new Date(startMs + 8 * 3_600_000); // Manila has no daylight saving: UTC+8 all year
+  const day = manila.getUTCDay();
+  const hour = manila.getUTCHours() + manila.getUTCMinutes() / 60;
+  return [1, 3, 5].includes(day) && hour >= 8 && hour + 2 <= 16;
+}
+
+/** A random start (a Date) `minDays` to `maxDays` ahead inside the partner person's working hours; see {@link inWorkingHours}. */
+export function workingStart(minDays: number, maxDays: number): Date {
+  for (let i = 0; i < 1000; i++) {
+    const start = Date.now() + randomInt(minDays, maxDays) * 86_400_000 + randomInt(0, 24) * 3_600_000 + randomInt(0, 4) * 900_000;
+    if (inWorkingHours(start)) return new Date(start);
+  }
+  throw new Error("no working-hours start found");
+}
+
+/**
  * A start time within the last 6 days (the jobs board shows the last 7) at which `userId` has no active job within 3 hours either side, found
  * with a read as the owner. A reopen puts a finished job back among the person's active jobs, and the database refuses an overlap (409).
  */
@@ -150,6 +170,7 @@ export async function freeRecentStart(userId: string): Promise<Date> {
   const midnight = Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate());
   for (let i = 0; i < 500; i++) {
     const start = midnight - randomInt(1, 7) * 86_400_000 + randomInt(0, 21) * 3_600_000 + randomInt(0, 4) * 900_000;
+    if (!inWorkingHours(start)) continue;
     if (!busy.some(([from, to]) => start < to && start + 2 * 3_600_000 > from)) return new Date(start);
   }
   throw new Error(`no free slot in the last 6 days for ${userId}`);

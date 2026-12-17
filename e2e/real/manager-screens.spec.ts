@@ -212,6 +212,9 @@ test.describe("the booking sheet", () => {
     await pick(page, sheet.getByRole("combobox", { name: "Accepted quote" }), /1,382\.08/); // 1,234.00 + 12% VAT, worked out by the server
     await expect(sheet.getByTestId("quote-money")).toContainText(/Total ₱1,382\.08/);
     await pick(page, sheet.getByRole("combobox", { name: "Type of cleaning" }), /./);
+    // A customer with saved addresses is offered the newest one first; the street fields only show after "A new address" is chosen.
+    const where = sheet.getByRole("combobox", { name: "Where" });
+    if (await where.isVisible()) await pick(page, where, "A new address");
     await sheet.getByLabel("Street address").fill(line1);
     await sheet.getByLabel("Postcode").fill("1001");
     await sheet.getByLabel("Date").fill(date);

@@ -123,7 +123,13 @@ for (const [label, who, email] of [
       // Reopened by a manager: open again, so shown again. A reopen is checked against the crew person's calendar like any booking, so the finished job
       // goes to its own far-away day first (a rerun on one database would otherwise find an earlier run's job in the same slot).
       await doneAgo(48 * 60 + 5, randomInt(30, 300));
-      const reopened = await manager.post(`/jobs/${jobId}/reopen`, { reason: "Qa: window test reopens the job" });
+      // The far-away day can be off shift for the crew person (409 schedule_conflict, overrideAllowed): a manager reopens it with a reason.
+      const plain = await manager.post(`/jobs/${jobId}/reopen`, { reason: "Qa: window test reopens the job" });
+      let reopened = plain;
+      if (plain.status() === 409) {
+        expect((await plain.json()).code).toBe("schedule_conflict");
+        reopened = await manager.post(`/jobs/${jobId}/reopen`, { reason: "Qa: window test reopens the job", override: { reason: "Qa: far-away test day, off shift" } });
+      }
       expect(reopened.status(), await body(reopened)).toBe(200);
       const back = await expectShown(crew, jobId);
       expect(back.site.closesAt).toBeNull();
