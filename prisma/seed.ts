@@ -130,6 +130,7 @@ const SEED_TOKEN_SECRET = process.env.SEED_TOKEN_SECRET ?? randomBytes(32).toStr
 if (process.env.SEED_TOKEN_SECRET !== undefined && process.env.SEED_TOKEN_SECRET.length < 16) {
   throw new Error("SEED_TOKEN_SECRET must be at least 16 characters");
 }
+const DISCOUNT_REASONS = ["Returning customer", "Referred by a past customer", "Booked two services together", "Off-peak weekday slot"] as const;
 const quoteToken = (n: number | string): string =>
   createHmac("sha256", SEED_TOKEN_SECRET).update(`quote-token:${n}`).digest("base64url");
 
@@ -476,6 +477,7 @@ export async function seed(prisma: PrismaClient): Promise<void> {
       id: quoteId, companyId, cityId: city.id, leadId, customerId: customer.id, currency: CURRENCY,
       status: status === "BOOKED" ? "ACCEPTED" : quoteAt + 14 * DAY < ANCHOR ? "EXPIRED" : "SENT",
       acceptedByName: status === "BOOKED" ? contactName : null, lines, subtotalMinor: subtotal, discountMinor: discount, taxMinor: tax, totalMinor: total,
+      discountReason: discount > 0 ? DISCOUNT_REASONS[Number(n) % DISCOUNT_REASONS.length]! : null, addressId: customer.addressId,
       publicToken: quoteToken(n), validUntil: at(quoteAt + 14 * DAY), sentAt: at(quoteAt),
       acceptedAt: status === "BOOKED" ? at(quoteAt + int(1, 48) * HOUR) : null, createdAt: at(quoteAt), updatedAt: at(quoteAt),
     });
