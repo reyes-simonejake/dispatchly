@@ -6,12 +6,11 @@
  * odd amounts, gaps) but stable between reloads. Times are relative to the seed moment,
  * so "today" always has jobs and the last 60 days give real period-over-period deltas.
  */
-import type { RoutingDecision } from "@dispatchly/shared";
+import { computeInvoiceTotals, type InvoiceDetail, isInvoiceOverdue, type InvoicePaymentInput, type RoutingDecision } from "@dispatchly/shared";
 import type {
   City,
   CompanySettings,
   Customer,
-  Invoice,
   Job,
   Lead,
   Persona,
@@ -40,7 +39,7 @@ export interface MockDb {
   /** Routing log per inquiry id, written when something moves; seeded ones are described on the fly. */
   routing?: Record<string, RoutingDecision[]>;
   jobs: Job[];
-  invoices: Invoice[];
+  invoices: InvoiceDetail[];
   campaigns: CampaignSpend[];
   /** Ids of notifications the user has read. Notifications themselves are derived. */
   readNotifications: string[];
@@ -258,35 +257,88 @@ export function createSeed(now: Date = new Date()): MockDb {
     customer.lastJobAt = done.map((j) => j.startsAt).sort().at(-1) ?? null;
   }
 
-  // Invoices: one per completed job in the past; terms are 14 days.
-  const invoices: Invoice[] = [];
+  // Invoices: one per completed job in the past, in the shape of the Phase 4a contract (lines, payments, VAT from the shared function).
+  // Random draws below are kept exactly as before, so everything seeded after them (leads, campaigns) stays the same.
+  const invoices: InvoiceDetail[] = [];
   const completed = jobs
     .filter((j) => (j.status === "DONE" || j.status === "PAID") && Date.parse(j.startsAt) < ms - 6 * 3600_000)
     .sort((a, b) => a.startsAt.localeCompare(b.startsAt));
   completed.forEach((job, i) => {
     const issued = Math.min(Date.parse(job.endsAt) + int(1, 30) * 3600_000, ms - 2 * 3600_000);
-    const due = issued + 14 * 24 * 3600_000;
-    let status: Invoice["status"];
+    const terms = i % 4 === 0 ? 14 : 7;
+    const due = issued + terms * 24 * 3600_000;
     let paidAt: string | null = null;
+    let isDraft = false;
     if (job.status === "PAID") {
-      status = "PAID";
       paidAt = new Date(Math.min(issued + int(2, 26) * 24 * 3600_000 + int(0, 600) * 60_000, ms - 3600_000)).toISOString();
-    } else if (ms - issued < 3 * 24 * 3600_000 && r() < 0.6) status = "DRAFT";
-    else status = due < ms ? "OVERDUE" : "SENT";
-    // Numbering skips two: real books are never perfectly sequential.
-    const number = `INV-${String(2190 + i + (i > 30 ? 2 : 0))}`;
+    } else if (ms - issued < 3 * 24 * 3600_000 && r() < 0.6) isDraft = true;
+    if (!isDraft && !paidAt && due < ms && i % 3 === 0) int(2, 6);
+
+    const serviceName = services.find((s) => s.id === job.serviceId)?.name ?? "Cleaning";
+    const price = job.priceMinor ?? 0;
+    const extra = price > 300_000 && i % 3 === 0 ? 45_000 : 0;
+    const lines: InvoiceDetail["lines"] = [
+      { id: `inv-${i + 1}-line-1`, priceItemId: null, description: serviceName, quantity: 1, unitPriceMinor: price - extra, lineTotalMinor: price - extra, sort: 0 },
+      ...(extra ? [{ id: `inv-${i + 1}-line-2`, priceItemId: null, description: "Inside the fridge", quantity: 1, unitPriceMinor: extra, lineTotalMinor: extra, sort: 1 }] : []),
+    ];
+    const subtotal = lines.reduce((sum, l) => sum + l.lineTotalMinor, 0);
+    const discountMinor = i % 7 === 3 ? Math.round((subtotal * 0.05) / 100) * 100 : 0;
+    const base = computeInvoiceTotals({ lines: lines.map((l) => ({ quantity: l.quantity, unitPriceMinor: l.unitPriceMinor })), discountMinor });
+
+    const payments: InvoiceDetail["payments"] = [];
+    const methods = ["BANK_TRANSFER", "CASH", "CARD", "BANK_TRANSFER"] as const;
+    const payment = (n: number, kind: "DEPOSIT" | "PAYMENT", amountMinor: number, at: string): InvoicePaymentInput & InvoiceDetail["payments"][number] => ({
+      id: `inv-${i + 1}-pay-${n}`,
+      invoiceId: `inv-${i + 1}`,
+      quoteId: null,
+      kind,
+      status: "SUCCEEDED",
+      method: methods[i % methods.length] ?? "CASH",
+      currency: "PHP",
+      amountMinor,
+      refundedMinor: 0,
+      paidAt: at,
+      createdAt: at,
+    });
+    const voided = !isDraft && !paidAt && i % 13 === 5;
+    if (paidAt) payments.push(payment(1, "PAYMENT", base.totalMinor, paidAt));
+    else if (!isDraft && !voided && i % 5 === 2) payments.push(payment(1, "DEPOSIT", Math.max(100, Math.round((base.totalMinor * 0.3) / 100) * 100), new Date(issued).toISOString()));
+    const t = computeInvoiceTotals({ lines: lines.map((l) => ({ quantity: l.quantity, unitPriceMinor: l.unitPriceMinor })), discountMinor, payments });
+    const status: InvoiceDetail["status"] = isDraft ? "DRAFT" : voided ? "VOID" : t.paidMinor >= t.totalMinor ? "PAID" : t.paidMinor > 0 ? "PART_PAID" : "SENT";
+    const issuedAt = isDraft ? null : new Date(issued).toISOString();
+    const dueAt = isDraft ? null : new Date(due).toISOString();
+    const customerId = customers.find((c) => c.name === job.customerName)?.id ?? `cus-of-${job.id}`;
     invoices.push({
       id: `inv-${i + 1}`,
-      number,
+      // Numbering skips two: real books are never perfectly sequential. Same format as the database: INV- and six digits.
+      number: `INV-${String(123 + i + (i > 30 ? 2 : 0)).padStart(6, "0")}`,
       customerName: job.customerName,
+      customerId,
       cityId: job.cityId,
       status,
-      totalMinor: Math.round((job.priceMinor ?? 0) * 1.12), // incl. 12% VAT
-      issuedAt: new Date(issued).toISOString(),
-      dueAt: new Date(due).toISOString(),
-      paidAt,
+      isOverdue: isInvoiceOverdue({ status, dueAt, totalMinor: t.totalMinor, paidMinor: t.paidMinor }, new Date(ms)),
+      currency: "PHP",
+      subtotalMinor: t.subtotalMinor,
+      discountMinor: t.discountMinor,
+      taxMinor: t.taxMinor,
+      totalMinor: t.totalMinor,
+      paidMinor: t.paidMinor,
+      amountDueMinor: t.amountDueMinor,
+      creditMinor: t.creditMinor,
+      vatRateBps: t.vatRateBps,
+      issuedAt,
+      dueAt,
+      paidAt: status === "PAID" ? paidAt : null,
       jobReference: job.reference,
-      lastReminderAt: status === "OVERDUE" && i % 3 === 0 ? days(-int(2, 6)) : null,
+      jobId: job.id,
+      quoteId: null,
+      lastReminderAt: null,
+      discountReason: discountMinor > 0 ? "Loyal customer, third clean this year." : null,
+      lines,
+      payments,
+      voidedAt: voided ? new Date(issued + 24 * 3600_000).toISOString() : null,
+      voidReason: voided ? "The customer moved the cleaning to another date, so this is re-issued." : null,
+      createdAt: new Date(issued).toISOString(),
     });
   });
 
@@ -366,6 +418,36 @@ export function createEmptySeed(now: Date = new Date()): MockDb {
   return { ...base, leads: [], customers: [], jobs: [], invoices: [], campaigns: [], readNotifications: [] };
 }
 
+function hostileInvoice(
+  inv: InvoiceDetail,
+  o: { customerName: string; number: string; unitPriceMinor: number; lineName: string; overdueDays: number; now: Date },
+): void {
+  const lines = [{ id: `${inv.id}-line-1`, priceItemId: null, description: o.lineName, quantity: 1, unitPriceMinor: o.unitPriceMinor, lineTotalMinor: o.unitPriceMinor, sort: 0 }];
+  const t = computeInvoiceTotals({ lines: [{ quantity: 1, unitPriceMinor: o.unitPriceMinor }] });
+  const dueAt = new Date(o.now.getTime() - o.overdueDays * 86_400_000).toISOString();
+  Object.assign(inv, {
+    customerName: o.customerName,
+    number: o.number,
+    status: "SENT",
+    isOverdue: true,
+    subtotalMinor: t.subtotalMinor,
+    discountMinor: 0,
+    discountReason: null,
+    taxMinor: t.taxMinor,
+    totalMinor: t.totalMinor,
+    paidMinor: 0,
+    amountDueMinor: t.amountDueMinor,
+    creditMinor: 0,
+    lines,
+    payments: [],
+    paidAt: null,
+    voidedAt: null,
+    voidReason: null,
+    issuedAt: new Date(o.now.getTime() - (o.overdueDays + 7) * 86_400_000).toISOString(),
+    dueAt,
+  });
+}
+
 const LONG_NAME = "Maria Cristina Fernandez-Villanueva de la Concepcion-Montemayor y Aquino-Santos";
 const LONG_WORD = "Supercalifragilisticexpialidocious".repeat(4);
 
@@ -390,8 +472,9 @@ export function createHostileSeed(now: Date = new Date()): MockDb {
     if (i === 2) Object.assign(j, { assigneeId: null, address: "", status: "SCHEDULED", startsAt: new Date(now.getTime() + 11 * 86_400_000 - 7_200_000).toISOString(), endsAt: new Date(now.getTime() + 11 * 86_400_000 - 3_600_000).toISOString() });
   });
   db.invoices.forEach((inv, i) => {
-    if (i === 0) Object.assign(inv, { customerName: LONG_NAME, number: "INV-LIVE-1796634312807", totalMinor: 987_654_321_000, status: "OVERDUE", paidAt: null, dueAt: new Date(now.getTime() - 50 * 86_400_000).toISOString() });
-    if (i === 1) Object.assign(inv, { customerName: LONG_WORD, totalMinor: 0, status: "OVERDUE", paidAt: null, dueAt: new Date(now.getTime() - 49 * 86_400_000).toISOString() });
+    // The first two invoices are sent and long overdue; amounts are kept consistent (lines, VAT, total) so the detail adds up.
+    if (i === 0) hostileInvoice(inv, { customerName: LONG_NAME, number: "INV-LIVE-1796634312807", unitPriceMinor: 1_900_000_000, lineName: `${LONG_WORD} deep cleaning of a very large house`, overdueDays: 50, now });
+    if (i === 1) hostileInvoice(inv, { customerName: LONG_WORD, number: inv.number, unitPriceMinor: 0, lineName: "A line with no charge", overdueDays: 49, now });
   });
   return db;
 }

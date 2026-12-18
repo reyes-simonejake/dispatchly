@@ -1,10 +1,11 @@
-import { JobStatus, LeadStatus } from "@dispatchly/shared";
+import { isInvoiceOverdue, JobStatus, LeadStatus } from "@dispatchly/shared";
 import { delay, http, HttpResponse } from "msw";
 import { z } from "zod";
 import { AddCustomerForm, AddLeadForm, AddStaffForm, CompanySettingsInput } from "@/api/schemas";
 import type { AppNotification, DashboardRange, DashboardSummary, Job, Lead, LeadEvent, MockScenario } from "@/api/types";
 import { contractHandlers } from "./contract";
 import { demoWorkingWindows, phase3Handlers } from "./phase3";
+import { phase4Handlers } from "./phase4";
 import { resetP3 } from "./phase3-data";
 import { getDb, resetDb, save } from "./db";
 import { type Ctx, guarded, inScope, MANAGERS, problem } from "./guard";
@@ -134,8 +135,8 @@ function buildNotifications(ctx: Ctx): AppNotification[] {
   for (const l of db.leads.filter((l) => isOpenLead(l) && inScope(ctx, l.cityId) && Date.parse(l.slaDueAt) < now)) {
     items.push({ id: `sla-${l.id}`, kind: "SLA_BREACH", title: `${l.customerName} is waiting for a reply`, body: "They’ve waited more than 15 minutes. Call or message them now.", at: l.slaDueAt, href: `/leads?open=${l.id}`, read: false });
   }
-  for (const i of db.invoices.filter((i) => i.status === "OVERDUE" && inScope(ctx, i.cityId)).slice(-4)) {
-    items.push({ id: `inv-${i.id}`, kind: "INVOICE_OVERDUE", title: `${i.customerName} is late paying`, body: `Invoice ${i.number} was due on ${new Date(i.dueAt).toLocaleDateString("en-PH", { day: "numeric", month: "short" })}.`, at: i.dueAt, href: `/invoices?open=${i.id}`, read: false });
+  for (const i of db.invoices.filter((i) => isInvoiceOverdue(i, new Date(now)) && i.dueAt !== null && inScope(ctx, i.cityId)).slice(-4)) {
+    items.push({ id: `inv-${i.id}`, kind: "INVOICE_OVERDUE", title: `${i.customerName} is late paying`, body: `Invoice ${i.number} was due on ${new Date(i.dueAt ?? now).toLocaleDateString("en-PH", { day: "numeric", month: "short" })}.`, at: i.dueAt ?? new Date(now).toISOString(), href: `/invoices?open=${i.id}`, read: false });
   }
   for (const j of db.jobs.filter((j) => j.status === "DONE" && inScope(ctx, j.cityId) && Date.parse(j.endsAt) > now - DAY && Date.parse(j.endsAt) < now)) {
     items.push({ id: `done-${j.id}`, kind: "JOB_DONE", title: `Job done for ${j.customerName}`, body: `${j.reference} is finished. You can send the bill now.`, at: j.endsAt, href: `/jobs?open=${j.id}`, read: false });
@@ -158,7 +159,6 @@ function logLead(lead: Lead, kind: LeadEvent["kind"], text: string, by: string |
 
 const StatusPatch = z.object({ status: JobStatus });
 const Schedule = z.object({ startsAt: z.string().datetime(), endsAt: z.string().datetime(), assigneeId: z.string() });
-const Payment = z.object({ amountMinor: z.number().int().positive() });
 const Reply = z.object({ message: z.string().trim().min(1).max(1000) });
 const Tags = z.object({ tags: z.array(z.string().trim().min(1).max(24)).max(12) });
 const Note = z.object({ body: z.string().trim().min(1).max(1000) });
@@ -175,7 +175,6 @@ const CreateJob = z.object({
   endsAt: z.string().optional(),
   priceMinor: z.number().int().positive(),
 });
-const CreateInvoice = z.object({ customerName: z.string().min(2), cityId: z.string(), totalMinor: z.number().int().positive(), termsDays: z.number().int(), send: z.boolean() });
 
 function list<T>(scenario: MockScenario, rows: T[]) {
   return HttpResponse.json(scenario === "empty" ? [] : rows);
@@ -184,6 +183,7 @@ function list<T>(scenario: MockScenario, rows: T[]) {
 export const handlers = [
   ...contractHandlers,
   ...phase3Handlers,
+  ...phase4Handlers,
 
   // Personas are public in the demo: the role switcher needs them before "login".
   http.get("/api/demo/personas", async () => {
@@ -406,118 +406,6 @@ export const handlers = [
       member.active = body.data.active;
       save();
       return HttpResponse.json(member);
-    }),
-  ),
-
-  http.get(
-    "/api/invoices",
-    guarded(["ADMIN", "CITY_MANAGER", "SUBCONTRACTOR"], (ctx) => {
-      // Subcontractor self-billing invoices are a Phase 4 entity; none exist yet.
-      if (ctx.persona.role === "SUBCONTRACTOR") return HttpResponse.json([]);
-      return list(ctx.scenario, getDb().invoices.filter((i) => inScope(ctx, i.cityId)));
-    }),
-  ),
-
-  http.post(
-    "/api/invoices",
-    guarded(MANAGERS, async (ctx, request) => {
-      const parsed = CreateInvoice.safeParse(await request.json());
-      if (!parsed.success) return problem(400, "Some details are missing. Check the form and try again.");
-      if (ctx.persona.cityId && ctx.persona.cityId !== parsed.data.cityId) return problem(403, "You can only bill customers in your own city.");
-      const db = getDb();
-      const now = Date.now();
-      const last = db.invoices.map((i) => Number.parseInt(i.number.slice(4), 10)).reduce((a, b) => Math.max(a, b), 2190);
-      const invoice = {
-        id: `inv-${db.invoices.length + 1}-${now.toString(36)}`,
-        number: `INV-${last + 1}`,
-        customerName: parsed.data.customerName,
-        cityId: parsed.data.cityId,
-        status: parsed.data.send ? ("SENT" as const) : ("DRAFT" as const),
-        totalMinor: parsed.data.totalMinor,
-        issuedAt: new Date(now).toISOString(),
-        dueAt: new Date(now + parsed.data.termsDays * DAY).toISOString(),
-        paidAt: null,
-        jobReference: null,
-        lastReminderAt: null,
-      };
-      db.invoices.push(invoice);
-      save();
-      return HttpResponse.json(invoice, { status: 201 });
-    }),
-  ),
-
-  http.post(
-    "/api/invoices/remind",
-    guarded(MANAGERS, async (ctx, request) => {
-      const parsed = Ids.safeParse(await request.json());
-      if (!parsed.success) return problem(400, "Pick at least one invoice first.");
-      const now = new Date().toISOString();
-      const targets = getDb().invoices.filter((i) => parsed.data.ids.includes(i.id) && inScope(ctx, i.cityId) && (i.status === "SENT" || i.status === "OVERDUE"));
-      for (const i of targets) i.lastReminderAt = now;
-      save();
-      return HttpResponse.json({ updated: targets.length, skipped: parsed.data.ids.length - targets.length });
-    }),
-  ),
-
-  http.post(
-    "/api/invoices/:id/paid",
-    guarded(MANAGERS, (ctx, _request, params) => {
-      const invoice = getDb().invoices.find((i) => i.id === params.id && inScope(ctx, i.cityId));
-      if (!invoice) return problem(404, "We couldn’t find that invoice. Someone may have removed it.");
-      invoice.status = "PAID";
-      invoice.paidAt = new Date().toISOString();
-      invoice.paidMinor = invoice.totalMinor;
-      save();
-      return HttpResponse.json(invoice);
-    }),
-  ),
-
-  http.post(
-    "/api/invoices/:id/payments",
-    guarded(MANAGERS, async (ctx, request, params) => {
-      const parsed = Payment.safeParse(await request.json());
-      if (!parsed.success) return problem(400, "Enter how much they paid.");
-      const invoice = getDb().invoices.find((i) => i.id === params.id && inScope(ctx, i.cityId));
-      if (!invoice) return problem(404, "We couldn’t find that invoice. Someone may have removed it.");
-      if (invoice.status === "PAID" || invoice.status === "DRAFT") return problem(409, "This invoice can’t take a payment right now.");
-      const left = invoice.totalMinor - (invoice.paidMinor ?? 0);
-      if (parsed.data.amountMinor > left) return problem(400, "That’s more than they still owe.");
-      invoice.paidMinor = (invoice.paidMinor ?? 0) + parsed.data.amountMinor;
-      if (invoice.paidMinor >= invoice.totalMinor) {
-        invoice.status = "PAID";
-        invoice.paidAt = new Date().toISOString();
-      }
-      save();
-      return HttpResponse.json(invoice);
-    }),
-  ),
-
-  // Undo for a payment: removes the last amount recorded (mock only).
-  http.post(
-    "/api/invoices/:id/payments/undo",
-    guarded(MANAGERS, async (ctx, request, params) => {
-      const parsed = Payment.safeParse(await request.json());
-      const invoice = getDb().invoices.find((i) => i.id === params.id && inScope(ctx, i.cityId));
-      if (!parsed.success || !invoice) return problem(404, "We couldn’t find that payment.");
-      invoice.paidMinor = Math.max(0, (invoice.paidMinor ?? (invoice.status === "PAID" ? invoice.totalMinor : 0)) - parsed.data.amountMinor);
-      if (invoice.paidMinor < invoice.totalMinor && invoice.status === "PAID") {
-        invoice.status = Date.parse(invoice.dueAt) < Date.now() ? "OVERDUE" : "SENT";
-        invoice.paidAt = null;
-      }
-      save();
-      return HttpResponse.json(invoice);
-    }),
-  ),
-
-  http.post(
-    "/api/invoices/:id/send",
-    guarded(MANAGERS, (ctx, _request, params) => {
-      const invoice = getDb().invoices.find((i) => i.id === params.id && inScope(ctx, i.cityId));
-      if (!invoice || invoice.status !== "DRAFT") return problem(404, "That invoice has already been sent.");
-      invoice.status = "SENT";
-      invoice.issuedAt = new Date().toISOString();
-      save();
-      return HttpResponse.json(invoice);
     }),
   ),
 

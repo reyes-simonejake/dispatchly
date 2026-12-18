@@ -114,7 +114,7 @@ export function timelineOf(db: MockDb, c: Customer): TimelineItem[] {
     items.push({ id: `job-${j.id}`, kind: "JOB", at: j.startsAt, title: `Job ${j.reference} ${words(j.status)}`, text: service(j.serviceId), by: nameOf(db, j.assigneeId), ref: { type: "job", id: j.id } });
   }
   for (const i of db.invoices.filter((i) => i.customerName === c.name)) {
-    items.push({ id: `inv-${i.id}`, kind: "INVOICE", at: i.issuedAt, title: `Invoice ${i.number} ${words(i.status)}`, text: null, by: null, ref: { type: "invoice", id: i.id } });
+    items.push({ id: `inv-${i.id}`, kind: "INVOICE", at: i.issuedAt ?? i.createdAt, title: `Invoice ${i.number} ${words(i.status)}`, text: null, by: null, ref: { type: "invoice", id: i.id } });
   }
   return items.sort((a, b) => b.at.localeCompare(a.at));
 }
@@ -324,6 +324,7 @@ export const contractHandlers = [
       }
       for (const i of db.invoices.filter((i) => i.customerName === duplicate.name)) {
         i.customerName = survivor.name;
+        i.customerId = survivor.id;
         moved.invoices += 1;
       }
       moved.notes = duplicate.notes?.length ?? 0;
