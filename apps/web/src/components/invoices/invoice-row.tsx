@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 import { standingLine } from "./shared";
 
 /**
- * One invoice in the dark list. The amount is the anchor on the right; the customer, the number and where it
+ * One invoice in the dark list. The amount is the anchor on the right; the number, the customer and where it
  * stands read down the left. A late invoice says so in plain words, set heavier and led by an icon, so it is
  * found by the words and the shape, never by an edge marker or by colour alone.
  */
@@ -36,8 +36,8 @@ export function InvoiceRow({ invoice, now, active, onOpen }: { invoice: Invoice;
           <PersonAvatar name={invoice.customerName} size="lg" />
         </span>
         <span className="grid min-w-0 gap-1">
-          <Truncate className="text-sm leading-tight font-medium">{invoice.customerName}</Truncate>
-          <Truncate className="text-xs leading-tight text-muted-foreground nums">{invoice.number}</Truncate>
+          <Truncate className="text-sm leading-tight font-medium nums">{invoice.number}</Truncate>
+          <Truncate className="text-xs leading-tight text-muted-foreground">{invoice.customerName}</Truncate>
           <span className={cn("flex min-w-0 items-center gap-1 text-xs leading-tight nums", late ? "font-medium" : "text-muted-foreground")}>
             {late ? <AlertCircle aria-hidden className="size-3.5 shrink-0" /> : null}
             <span className="truncate">{standingLine(invoice, now)}</span>
