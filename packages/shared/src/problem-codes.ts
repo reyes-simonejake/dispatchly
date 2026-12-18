@@ -55,3 +55,35 @@ export const Phase3ProblemCode = z.enum([
   "storage_unavailable",
 ]);
 export type Phase3ProblemCode = z.infer<typeof Phase3ProblemCode>;
+
+/**
+ * Owner: backend. Problem `code`s added in Phase 4 (money). 4a = invoices, 4b = payments and webhooks. Status in front of each.
+ * Codes for 4b are listed now so the UI can map them once; the endpoints that send them land in 4b.
+ */
+export const Phase4ProblemCode = z.enum([
+  /** 409. An invoice is made from a DONE (or PAID) job only. */
+  "job_not_done",
+  /** 409. The job already has an invoice that is not VOID (one live invoice per job). Carries the existing invoice id in `detail`. */
+  "job_has_invoice",
+  /** 422. The job has no accepted quote, so there are no prices to copy: send `lines` (managers only). */
+  "job_has_no_quote",
+  /** 422. `lines` were sent for a job that has an accepted quote: the invoice copies the quote, it is never retyped. */
+  "invoice_lines_from_quote",
+  /** 409. The invoice is no longer a DRAFT: lines, discount and totals are frozen (only payments and status change). */
+  "invoice_frozen",
+  /** 409. The status change is not allowed from the current status (e.g. sending a VOID invoice). */
+  "invoice_invalid_transition",
+  /** 409. A VOID needs nothing paid: refund the payments first. */
+  "invoice_has_payments",
+  /** 409. The invoice cannot take a payment (DRAFT, VOID, or nothing left to pay). */
+  "invoice_not_payable",
+  /** 422. The payment is more than what is left to pay. */
+  "payment_exceeds_balance",
+  /** 422. The refund is more than what is left of the payment. */
+  "refund_exceeds_payment",
+  /** 400. 4b. The webhook signature is missing or wrong. No detail is given. */
+  "webhook_signature_invalid",
+  /** 503. 4b. The payment provider is not reachable or not configured (test keys only). */
+  "payments_unavailable",
+]);
+export type Phase4ProblemCode = z.infer<typeof Phase4ProblemCode>;
