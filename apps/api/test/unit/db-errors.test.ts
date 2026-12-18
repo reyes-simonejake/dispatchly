@@ -28,7 +28,9 @@ describe("mapDatabaseError: SQLSTATE 23514 check_violation", () => {
       title: "Unprocessable Content",
       detail: "The values break a business rule.",
       code: "invoices_total_matches",
+      logAsError: true, // a money CHECK refused an API-computed value: an API bug, logged
     });
+    expect(mapDatabaseError(unknown(checkMsg("leads_owner_and_due")))).not.toHaveProperty("logAsError");
     expect(mapDatabaseError(unknown(checkMsg("leads_owner_and_due")))?.code).toBe("leads_owner_and_due");
   });
 

@@ -19,6 +19,7 @@ import { ReferenceModule } from "./reference/reference.module.js";
 import { QueueModule } from "./queue/queue.module.js";
 import { RoutingModule } from "./routing/routing.module.js";
 import { BookingsModule } from "./bookings/bookings.module.js";
+import { InvoicesModule } from "./invoices/invoices.module.js";
 import { JobsModule } from "./jobs/jobs.module.js";
 import { PhotosModule } from "./photos/photos.module.js";
 import { PricingModule } from "./pricing/pricing.module.js";
@@ -31,7 +32,7 @@ import { SchedulingModule } from "./scheduling/scheduling.module.js";
  * Guards are global and deny by default; routes opt out with @Public().
  */
 @Module({
-  imports: [ConfigModule, RateLimitModule, DbModule, AuthModule, HealthModule, RoutingModule, QueueModule, IntakeModule, LeadsModule, CustomersModule, ReferenceModule, SchedulingModule, PricingModule, QuotesModule, BookingsModule, JobsModule, PhotosModule],
+  imports: [ConfigModule, RateLimitModule, DbModule, AuthModule, HealthModule, RoutingModule, QueueModule, IntakeModule, LeadsModule, CustomersModule, ReferenceModule, SchedulingModule, PricingModule, QuotesModule, BookingsModule, JobsModule, PhotosModule, InvoicesModule],
   providers: [
     { provide: APP_GUARD, useClass: IpRateLimitGuard },
     { provide: APP_GUARD, useClass: JwtAuthGuard },

@@ -30,3 +30,13 @@ it("documents the Phase 3 routes and keeps the local photo store out of the cont
   expect(paths.some((p) => p.startsWith("/storage/local"))).toBe(false);
   expect(JSON.stringify(res.body)).toContain("schedule_conflict");
 });
+
+it("documents the Phase 4a invoice routes, with no delete and no edit", async () => {
+  const res = await request(app.getHttpServer()).get("/docs/openapi.json").expect(200);
+  for (const p of ["/invoices", "/invoices/{id}", "/invoices/{id}/send", "/invoices/{id}/void"]) expect(Object.keys(res.body.paths), p).toContain(p);
+  expect(Object.keys(res.body.paths["/invoices"]).sort()).toEqual(["get", "post"]);
+  expect(Object.keys(res.body.paths["/invoices/{id}"])).toEqual(["get"]);
+  const text = JSON.stringify(res.body.paths["/invoices"]);
+  for (const code of ["job_not_done", "job_has_invoice", "invoice_lines_from_quote", "job_has_no_quote"]) expect(text, code).toContain(code);
+  expect(JSON.stringify(res.body.paths["/invoices/{id}/void"])).toContain("invoice_has_payments");
+});

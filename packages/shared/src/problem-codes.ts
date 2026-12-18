@@ -81,6 +81,12 @@ export const Phase4ProblemCode = z.enum([
   "payment_exceeds_balance",
   /** 422. The refund is more than what is left of the payment. */
   "refund_exceeds_payment",
+  /** 409. 4b. The payment was not received, or is already refunded in full: nothing to refund (database backstop). */
+  "payment_not_refundable",
+  /** 409. 4b. The payment or refund is settled (or already attached to its invoice) and cannot change like that. */
+  "payment_state_conflict",
+  /** 409. Invoices, lines, payments and refunds are legal records and are never deleted (void the invoice instead). No route deletes one. */
+  "legal_record_kept",
   /** 400. 4b. The webhook signature is missing or wrong. No detail is given. */
   "webhook_signature_invalid",
   /** 503. 4b. The payment provider is not reachable or not configured (test keys only). */
