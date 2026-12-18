@@ -58,6 +58,11 @@ export async function cleanup(owner: PrismaClient): Promise<void> {
   // Phase 3: job-side tables (some append-only) go first, with triggers off; then bookings, quotes and the price list.
   await owner.$transaction([
     owner.$executeRaw`SET LOCAL session_replication_role = replica`,
+    // Phase 4a: invoices, lines, payments and refunds are legal records (no DELETE for the app; a trigger refuses the owner). Fixture rows only.
+    owner.$executeRaw`DELETE FROM "refunds" WHERE "companyId" IN (${F.company}::uuid, ${F.otherCompany}::uuid)`,
+    owner.$executeRaw`DELETE FROM "payments" WHERE "companyId" IN (${F.company}::uuid, ${F.otherCompany}::uuid)`,
+    owner.$executeRaw`DELETE FROM "invoice_lines" WHERE "companyId" IN (${F.company}::uuid, ${F.otherCompany}::uuid)`,
+    owner.$executeRaw`DELETE FROM "invoices" WHERE "companyId" IN (${F.company}::uuid, ${F.otherCompany}::uuid)`,
     owner.$executeRaw`DELETE FROM "job_photos" WHERE "companyId" IN (${F.company}::uuid, ${F.otherCompany}::uuid)`,
     owner.$executeRaw`DELETE FROM "job_status_events" WHERE "companyId" IN (${F.company}::uuid, ${F.otherCompany}::uuid)`,
     owner.$executeRaw`DELETE FROM "schedule_overrides" WHERE "companyId" IN (${F.company}::uuid, ${F.otherCompany}::uuid)`,
