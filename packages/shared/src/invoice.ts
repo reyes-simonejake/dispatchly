@@ -127,14 +127,20 @@ export function computeInvoiceTotals(input: {
     paidMinor += paymentNetMinor(p);
     if (paidMinor > MAX_MONEY_MINOR) throw new RangeError("paid amount exceeds the maximum amount");
   }
-  const diff = totals.totalMinor - paidMinor;
-  return {
-    ...totals,
-    vatRateBps,
-    paidMinor,
-    amountDueMinor: diff > 0 ? diff : 0,
-    creditMinor: diff < 0 ? -diff : 0,
-  };
+  return { ...totals, vatRateBps, paidMinor, ...invoiceAmountDue(totals.totalMinor, paidMinor) };
+}
+
+/**
+ * Owner: backend. Pure. THE split of total and paid into what is still owed and what was paid on top; `computeInvoiceTotals` uses it.
+ * The invoice LIST uses it directly on the stored `totalMinor` and `paidMinor` (the database proves at COMMIT that the total matches the
+ * lines and the paid amount matches the payments), so a list of N invoices costs no extra query for lines or payments.
+ *   amountDue = max(0, total − paid);  credit = max(0, paid − total). Throws RangeError on a fraction, a negative or an amount above MAX_MONEY_MINOR.
+ */
+export function invoiceAmountDue(totalMinor: number, paidMinor: number): { amountDueMinor: number; creditMinor: number } {
+  assertMinor("totalMinor", totalMinor, 0);
+  assertMinor("paidMinor", paidMinor, 0);
+  const diff = totalMinor - paidMinor;
+  return { amountDueMinor: diff > 0 ? diff : 0, creditMinor: diff < 0 ? -diff : 0 };
 }
 
 /**
@@ -257,8 +263,14 @@ export const InvoiceDetail = Invoice.extend({
   vatRateBps: z.number().int().min(0).max(10_000),
   /** Copied from the quote with the discount; null without a discount. Staff-only, never on a customer-facing page. */
   discountReason: z.string().nullable(),
+  /** From computeInvoiceTotals over the stored lines and payments (always equal to the list's value for the same invoice). */
   amountDueMinor: NonNegativeMoney,
   creditMinor: NonNegativeMoney,
+  /**
+   * The company's display name for the printed copy (the issuer). Nothing else about the company is returned. The API ALWAYS sends it;
+   * optional in the schema only so client-side builders written before it keep compiling (required in a later, announced change).
+   */
+  companyName: z.string().optional(),
   lines: z.array(InvoiceLine).max(INVOICE_MAX_LINES),
   payments: z.array(Payment).max(INVOICE_MAX_PAYMENTS),
   voidedAt: IsoDateTime.nullable(),
@@ -306,8 +318,22 @@ export const VoidInvoiceInput = z.strictObject({
 });
 export type VoidInvoiceInput = z.infer<typeof VoidInvoiceInput>;
 
-/** Owner: backend. `GET /invoices`. City-scoped by the server whatever `cityId` says. `overdue=true` = sent, unpaid, past due. */
+/** Owner: backend. Longest invoice search the API accepts (after trimming). Longer is 400, never cut silently. */
+export const INVOICE_SEARCH_MAX = 100;
+
+/**
+ * Owner: backend. `GET /invoices?q=`: matches the invoice number, the customer's name or the job reference, ignoring case, anywhere in the
+ * text. Every character is literal (`%`, `_` and `\` are not wildcards). Spaces at the ends are ignored; an empty or all-space `q` is the
+ * same as no `q`. NUL or more than INVOICE_SEARCH_MAX characters is 400.
+ */
+export const InvoiceSearch = safeText()
+  .max(INVOICE_SEARCH_MAX * 2, `Keep the search under ${INVOICE_SEARCH_MAX} characters.`)
+  .pipe(z.string().trim().max(INVOICE_SEARCH_MAX, `Keep the search under ${INVOICE_SEARCH_MAX} characters.`))
+  .transform((v) => (v === "" ? undefined : v));
+
+/** Owner: backend. `GET /invoices`. City-scoped by the server whatever `cityId` says. `overdue=true` = sent, unpaid, past due. `q` combines with every other filter. */
 export const InvoiceListQuery = z.object({
+  q: InvoiceSearch.optional(),
   page: z.coerce.number().int().min(1).max(MAX_PAGE).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(25),
   status: InvoiceStatus.optional(),
