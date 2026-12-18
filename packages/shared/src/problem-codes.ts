@@ -95,3 +95,19 @@ export const Phase4ProblemCode = z.enum([
   "payments_unavailable",
 ]);
 export type Phase4ProblemCode = z.infer<typeof Phase4ProblemCode>;
+
+/**
+ * Owner: backend. Problem `code`s added in Phase 4b (payments, webhooks, reconciliation). Status in front of each. Listed before the
+ * endpoints land (see docs/PAYMENTS.md) so the UI can map them once. The 4b codes already in Phase4ProblemCode are not repeated.
+ */
+export const Phase4bProblemCode = z.enum([
+  /** 428. A money-moving POST (pay link, manual payment, refund) needs an `Idempotency-Key` header. */
+  "idempotency_key_required",
+  /** 422. This `Idempotency-Key` was already used with a different request body. Use a new key for a new request. */
+  "idempotency_key_reused",
+  /** 422. A manual payment's `receivedAt` is in the future. */
+  "received_at_in_future",
+  /** 400. Webhook only: the event is signed but does not have the fields we need (API version drift). No detail is given. */
+  "webhook_event_unsupported",
+]);
+export type Phase4bProblemCode = z.infer<typeof Phase4bProblemCode>;

@@ -10,6 +10,7 @@ export * from "./common.js";
 export * from "./enums.js";
 export * from "./money.js";
 export * from "./invoice.js";
+export * from "./payments.js";
 export * from "./leads.js";
 export * from "./entities.js";
 export * from "./auth.js";
