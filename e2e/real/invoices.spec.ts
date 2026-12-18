@@ -377,6 +377,116 @@ test.describe("the seed and the list rules", () => {
   });
 });
 
+test.describe("search (?q=) and the amount still owed (PR #98)", () => {
+  const search = (who: Caller, q: string, extra = "") => who.get(`/invoices?${new URLSearchParams({ q, pageSize: "100" }).toString()}${extra}`);
+  type Row = { id: string; number: string; customerName: string; jobReference: string | null; status: string; totalMinor: number; paidMinor: number; amountDueMinor?: number; cityId: string };
+  const listOf = async (r: Awaited<ReturnType<Caller["get"]>>) => {
+    expect(r.status(), await body(r)).toBe(200);
+    return (await r.json()) as { items: Row[]; total: number };
+  };
+  let sample: Row;
+  test.beforeAll(async () => {
+    const all = await listOf(await manager.get("/invoices?pageSize=100&status=PAID"));
+    sample = all.items.find((i) => i.jobReference && i.customerName.length > 4)!;
+  });
+
+  test("it finds an invoice by part of its number in any case, by customer name and by job reference, and every hit really contains the text", async () => {
+    const part = sample.number.slice(4).replace(/^0+/, "");
+    for (const q of [sample.number, sample.number.toLowerCase(), part]) {
+      const r = await listOf(await search(manager, q));
+      expect(r.items.map((i) => i.id), q).toContain(sample.id);
+      for (const i of r.items) expect([i.number, i.customerName, i.jobReference ?? ""].join("\n").toLowerCase(), `${q} in ${i.number}`).toContain(q.toLowerCase());
+    }
+    for (const q of [sample.customerName, sample.customerName.toUpperCase(), sample.jobReference!]) {
+      const r = await listOf(await search(manager, q));
+      expect(r.items.map((i) => i.id), q).toContain(sample.id);
+      expect(r.total).toBe(r.items.length);
+    }
+    expect((await listOf(await search(manager, "zzz-no-such-invoice"))).total).toBe(0);
+  });
+
+  test("%, _, backslash, quotes and SQL-looking text are literal: they match nothing instead of everything, and nothing breaks", async () => {
+    const everything = (await listOf(await manager.get("/invoices?pageSize=100"))).total;
+    expect(everything).toBeGreaterThan(5);
+    for (const q of ["%", "%%", "_", "____", "\\", "'", '"', "' OR '1'='1", "'; DROP TABLE invoices; --", "%INV%", "INV_0", "a%"]) {
+      const r = await listOf(await search(manager, q));
+      expect(r.total, `q=${q}`).toBe(0);
+      expect(r.items, `q=${q}`).toEqual([]);
+    }
+    expect((await listOf(await manager.get("/invoices?pageSize=100"))).total).toBe(everything);
+  });
+
+  test("the limit is 100 characters: 100 is fine and finds nothing, 101 and a NUL are 400, blank and spaces mean no filter", async () => {
+    expect((await listOf(await search(manager, "x".repeat(100)))).total).toBe(0);
+    for (const q of ["x".repeat(101), "x".repeat(10_000), "abc\u0000def", "\u0000"]) {
+      const r = await search(manager, q);
+      expect(r.status(), `${q.length} chars: ${await body(r)}`).toBe(400);
+      expect(await r.json()).toMatchObject({ code: "validation_failed" });
+    }
+    const all = (await listOf(await manager.get("/invoices?pageSize=100"))).total;
+    for (const q of ["", "   "]) expect((await listOf(await search(manager, q))).total, JSON.stringify(q)).toBe(all);
+  });
+
+  test("it combines with the status tab, and pages of one search never repeat a row", async () => {
+    const paid = await listOf(await search(manager, "INV-", "&status=PAID"));
+    expect(paid.items.every((i) => i.status === "PAID")).toBe(true);
+    const everyPaid = await listOf(await manager.get("/invoices?pageSize=100&status=PAID"));
+    expect(paid.total).toBe(everyPaid.total);
+    const a = await listOf(await manager.get(`/invoices?${new URLSearchParams({ q: "INV-", pageSize: "5", page: "1" })}`));
+    const b = await listOf(await manager.get(`/invoices?${new URLSearchParams({ q: "INV-", pageSize: "5", page: "2" })}`));
+    expect(a.items).toHaveLength(5);
+    expect(a.items.some((x) => b.items.some((y) => y.id === x.id))).toBe(false);
+    expect(a.total).toBe(b.total);
+  });
+
+  test("another city's manager finds nothing by number, name or job reference, with or without cityId; the owner and the own manager do find it", async () => {
+    for (const q of [sample.number, sample.customerName, sample.jobReference!]) {
+      for (const extra of ["", `&cityId=${CITY.santaAurelia}`, `&cityId=${CITY.portMarisol}`]) {
+        const r = await listOf(await search(managerB, q, extra));
+        expect(r.items.some((i) => i.id === sample.id), `${q}${extra}`).toBe(false);
+      }
+    }
+    const admin = await signInAs(api, USERS.admin);
+    expect((await listOf(await search(admin, sample.number))).items.map((i) => i.id)).toContain(sample.id);
+    expect((await listOf(await search(manager, sample.number))).items.map((i) => i.id)).toContain(sample.id);
+  });
+
+  test("STAFF and the partner team get 403 on /invoices with any q", async () => {
+    for (const who of [staff, sub]) for (const q of [sample.number, "%", "x".repeat(500)]) expect((await search(who, q)).status(), q.slice(0, 12)).toBe(403);
+  });
+
+  test("every list item carries amountDueMinor = max(0, total - paid): a draft owes its total, a part-paid one its balance, a paid one nothing", async () => {
+    const all = await listOf(await manager.get("/invoices?pageSize=100"));
+    const kinds = new Set<string>();
+    for (const i of all.items) {
+      expect(i.amountDueMinor, i.number).toBe(Math.max(0, i.totalMinor - i.paidMinor));
+      if (i.status === "PART_PAID") {
+        kinds.add("part");
+        expect(i.amountDueMinor).toBeGreaterThan(0);
+        expect(i.amountDueMinor).toBeLessThan(i.totalMinor);
+      }
+      if (i.status === "PAID") {
+        kinds.add("paid");
+        expect(i.amountDueMinor).toBe(0);
+      }
+    }
+    expect([...kinds].sort()).toEqual(["paid", "part"]);
+    // The list and the detail say the same.
+    const part = all.items.find((i) => i.status === "PART_PAID")!;
+    expect((await detailOf(part.id)).amountDueMinor).toBe(part.amountDueMinor);
+    const { invoice } = await draftFor();
+    const row = (await listOf(await manager.get(`/invoices?jobId=${invoice.jobId}`))).items[0]!;
+    expect(row.amountDueMinor).toBe(invoice.totalMinor);
+  });
+
+  test("the printed copy gets the company's display name from the API, and no other company detail", async () => {
+    const d = (await detailOf(sample.id)) as Detail & Record<string, unknown>;
+    expect(typeof d.companyName).toBe("string");
+    expect((d.companyName as string).length).toBeGreaterThan(0);
+    expect(Object.keys(d).filter((k) => /^company/i.test(k))).toEqual(["companyName"]);
+  });
+});
+
 test.describe("on screen (manager, real API)", () => {
   test("job sheet: Create invoice makes a draft and opens it; the copy for the customer leaves out the discount reason; Send then Void with a reason; Open INV- replaces the button", async ({ browser }) => {
     const { jobId } = await finishedJob({ discountMinor: 20_000 });

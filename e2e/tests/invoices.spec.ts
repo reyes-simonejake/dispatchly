@@ -165,6 +165,41 @@ test.describe("the list: tiles, tabs, search, paging, overdue first", () => {
   });
 });
 
+test.describe("the polished list (search box, rows, summary)", () => {
+  test("the search box says 'Search invoices…' and keeps its accessible name; a search with no hit says 'No invoices match', never 'No invoices yet'", async ({ page }) => {
+    await openList(page);
+    const box = page.getByRole("searchbox", { name: "Search by number, name or job" });
+    await expect(box).toHaveAttribute("placeholder", "Search invoices…");
+    await expect(box).toHaveAttribute("maxlength", "100");
+    await box.fill("zzz-no-such-invoice");
+    await expect(main(page).getByText("No invoices match")).toBeVisible();
+    await expect(main(page).getByText("No invoices yet")).toHaveCount(0);
+  });
+
+  test("an overdue row says how late it is and the status it had before, but not the word Overdue, and no row has an avatar", async ({ page }) => {
+    await openList(page);
+    await tiles(page).getByRole("button", { name: /^Overdue/ }).click();
+    await expect(rows(page).first()).toBeVisible();
+    for (const r of await rows(page).all()) {
+      const name = (await r.getByRole("button").getAttribute("aria-label")) ?? (await r.getByRole("button").innerText());
+      await expect(r.getByRole("button")).toHaveAccessibleName(/\d+ days? late/);
+      await expect(r.getByRole("button")).toHaveAccessibleName(/Sent|Part paid/);
+      expect(name).not.toMatch(/Overdue/);
+      await expect(r.getByRole("img")).toHaveCount(await r.getByLabel(/% paid$/).count());
+    }
+  });
+
+  test("the summary shows an amount in every cell, and only Overdue keeps a count", async ({ page }) => {
+    await openList(page);
+    const { items } = await allInvoices(page);
+    const overdue = items.filter((i) => i.isOverdue).length;
+    const cells = tiles(page).getByRole("button");
+    await expect(cells).toHaveCount(4);
+    for (const c of await cells.all()) await expect(c).toContainText(/₱\s?[\d,.]+|Nothing/);
+    await expect(tiles(page).getByRole("button", { name: /^Overdue/ }).getByText(String(overdue), { exact: true })).toBeVisible();
+  });
+});
+
 test.describe("no coloured side stripe on overdue rows", () => {
   test("no row or its contents draws a left or right border, so an overdue invoice is told by its words, not a stripe", async ({ page }) => {
     await openList(page);
