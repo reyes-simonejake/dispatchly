@@ -1,12 +1,11 @@
 import { request } from "./client";
-import type { AddCustomerForm, AddLeadForm, AddStaffForm, CompanySettingsInput, CreateInvoiceInput, CreateJobInput } from "./schemas";
+import type { AddCustomerForm, AddLeadForm, AddStaffForm, CompanySettingsInput, CreateJobInput } from "./schemas";
 import type {
   AppNotification,
   CompanySettings,
   Customer,
   DashboardRange,
   DashboardSummary,
-  Invoice,
   Job,
   JobStatus,
   Lead,
@@ -71,15 +70,6 @@ export const api = {
     create: (input: AddStaffForm) => request<StaffMember>("/api/staff", post(input)),
     setActive: (id: string, active: boolean) =>
       request<StaffMember>(`/api/staff/${encodeURIComponent(id)}/active`, { method: "PATCH", body: JSON.stringify({ active }) }),
-  },
-  invoices: {
-    list: (cityId: Scope, { signal }: Opts = {}) => request<Invoice[]>(`/api/invoices${qs({ cityId })}`, { signal }),
-    create: (input: CreateInvoiceInput) => request<Invoice>("/api/invoices", post(input)),
-    remind: (ids: string[]) => request<{ updated: number; skipped: number }>("/api/invoices/remind", post({ ids })),
-    markPaid: (id: string) => request<Invoice>(`/api/invoices/${encodeURIComponent(id)}/paid`, { method: "POST" }),
-    send: (id: string) => request<Invoice>(`/api/invoices/${encodeURIComponent(id)}/send`, { method: "POST" }),
-    recordPayment: (id: string, amountMinor: number) => request<Invoice>(`/api/invoices/${encodeURIComponent(id)}/payments`, post({ amountMinor })),
-    undoPayment: (id: string, amountMinor: number) => request<Invoice>(`/api/invoices/${encodeURIComponent(id)}/payments/undo`, post({ amountMinor })),
   },
   jobs: {
     list: (cityId: Scope, range?: { from: string; to: string }, { signal }: Opts = {}) =>

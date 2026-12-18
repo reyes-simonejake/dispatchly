@@ -651,19 +651,51 @@
   }
 }
 
-/* Print: only the invoice preview page, full width, no app chrome. */
+/* Print: only the invoice paper, on A4, with no app chrome. `body.printing-invoice` is set while the preview is open. */
+@page {
+  size: A4;
+  margin: 16mm;
+}
 @media print {
-  body * {
-    visibility: hidden;
+  html:has(body.printing-invoice),
+  body.printing-invoice {
+    background: #fff !important;
+    height: auto !important;
+    overflow: visible !important;
+    padding: 0 !important;
   }
-  [data-print-area],
-  [data-print-area] * {
-    visibility: visible;
+  body.printing-invoice #root,
+  body.printing-invoice [data-slot="dialog-overlay"],
+  body.printing-invoice [data-sonner-toaster] {
+    display: none !important;
   }
-  [data-print-area] {
-    position: fixed;
-    inset: 0;
-    box-shadow: none;
-    border-radius: 0;
+  body.printing-invoice [data-slot="dialog-content"] {
+    position: static !important;
+    inset: auto !important;
+    transform: none !important;
+    /* Tailwind 4 centres the dialog with the individual translate property, not transform. */
+    translate: none !important;
+    scale: none !important;
+    display: block !important;
+    max-height: none !important;
+    width: 100% !important;
+    max-width: none !important;
+    overflow: visible !important;
+    padding: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    border: 0 !important;
+    animation: none !important;
+  }
+  body.printing-invoice [data-print-area] {
+    box-shadow: none !important;
+    border-radius: 0 !important;
+    background: #fff !important;
+    padding: 0 !important;
+    color: #000;
+    break-inside: auto;
+  }
+  body.printing-invoice [data-print-area] tr {
+    break-inside: avoid;
   }
 }

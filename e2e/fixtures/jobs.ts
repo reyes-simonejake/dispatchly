@@ -143,7 +143,8 @@ export async function closeOwner() {
 export function inWorkingHours(startMs: number): boolean {
   const manila = new Date(startMs + 8 * 3_600_000); // Manila has no daylight saving: UTC+8 all year
   const day = manila.getUTCDay();
-  const hour = manila.getUTCHours() + manila.getUTCMinutes() / 60;
+  // Seconds and milliseconds count: a 14:00:03 start ends at 16:00:03, which is outside the shift (it flaked as OUTSIDE_HOURS).
+  const hour = manila.getUTCHours() + manila.getUTCMinutes() / 60 + manila.getUTCSeconds() / 3600 + manila.getUTCMilliseconds() / 3_600_000;
   return [1, 3, 5].includes(day) && hour >= 8 && hour + 2 <= 16;
 }
 

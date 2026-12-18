@@ -1,6 +1,7 @@
-import { queryOptions } from "@tanstack/react-query";
+import { keepPreviousData, queryOptions } from "@tanstack/react-query";
 import { crm, referenceFromApi } from "./crm";
 import { p3 } from "./phase3";
+import { p4 } from "./phase4";
 import { api, type Scope } from "./index";
 import type { DashboardRange } from "./types";
 
@@ -62,8 +63,23 @@ export const queries = {
     queryOptions({ queryKey: [personaId, "customers", "timeline", id], queryFn: ({ signal }) => crm.customers.timeline(id, { signal }) }),
   staff: (s: QueryScope) =>
     queryOptions({ queryKey: [s.personaId, "staff", scopeKey(s)], queryFn: ({ signal }) => api.staff.list(s.cityId, { signal }) }),
-  invoices: (s: QueryScope) =>
-    queryOptions({ queryKey: [s.personaId, "invoices", scopeKey(s)], queryFn: ({ signal }) => api.invoices.list(s.cityId, { signal }), refetchInterval: 60_000 }),
+  /** Every invoice in scope (up to 500, newest first): the Invoices screen and the overdue to-do. Managers only. */
+  invoices: (s: QueryScope, q = "") => {
+    // The server's search: at most 100 characters, no NUL; blank means no search. The previous list stays on screen while the next one loads.
+    const term = q.split("\u0000").join("").trim().slice(0, 100);
+    return queryOptions({
+      queryKey: [s.personaId, "invoices", "list", scopeKey(s), term],
+      queryFn: ({ signal }) => p4.invoices.list({ cityId: s.cityId, q: term || undefined }, { signal }),
+      placeholderData: keepPreviousData,
+      refetchInterval: 60_000,
+    });
+  },
+  /** One invoice with its lines and payments. */
+  invoice: (personaId: string, invoiceId: string) =>
+    queryOptions({ queryKey: [personaId, "invoices", "detail", invoiceId], queryFn: ({ signal }) => p4.invoices.get(invoiceId, { signal }) }),
+  /** The invoices of one job (a voided one can be followed by a new one). */
+  jobInvoices: (personaId: string, jobId: string) =>
+    queryOptions({ queryKey: [personaId, "invoices", "job", jobId], queryFn: ({ signal }) => p4.invoices.list({ jobId }, { signal }) }),
   jobs: (s: QueryScope, range?: { from: string; to: string }) =>
     queryOptions({
       queryKey: [s.personaId, "jobs", { ...scopeKey(s), range: range ?? "all" }],

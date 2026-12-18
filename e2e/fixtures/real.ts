@@ -31,6 +31,8 @@ export const COMPANY_SLUG = "lumbayan-demo";
 export const PASSWORD = process.env.SEED_PASSWORD ?? "demo-password";
 
 export const USERS = {
+  /** The owner: sees every city. */
+  admin: "rommel.guevarra.1@example.test",
   /** City manager of Santa Aurelia. */
   managerA: "gina.fajardo.2@example.test",
   /** City manager of Port Marisol: must never see Santa Aurelia records. */

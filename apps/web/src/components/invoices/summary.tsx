@@ -1,194 +1,100 @@
-import { BellRing, ChevronRight } from "lucide-react";
-import type { ReactNode } from "react";
-import type { Invoice } from "@/api/types";
-import { InfoTip } from "@/components/common/info-tip";
-import { Button } from "@/components/ui/button";
-import { formatMoney } from "@/lib/format";
-import type { Lookups } from "@/lib/lookups";
+import type { Invoice } from "@dispatchly/shared";
+import { formatInteger, formatMoney, formatMoneyWhole } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { Money } from "./money";
-import { balanceOf, DAY, daysBetween, type Seg } from "./shared";
+import { DAY, inSeg, type Seg } from "./shared";
 
-/** "8 customers": opens the list filtered to exactly these invoices. */
-function CustomersLink({ names, onShow }: { names: string[]; onShow: () => void }) {
-  const count = new Set(names).size;
-  if (count === 0) return <span className="text-sm text-muted-foreground">No customers</span>;
+const COMPACT = new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP", notation: "compact", maximumFractionDigits: 1 });
+/** Whole pesos, or "₱315.5K" once the figure would not fit a quarter of a phone. */
+const short = (minor: number) => (Math.abs(minor) >= 10_000_000 ? COMPACT.format(minor / 100) : formatMoneyWhole(minor));
+
+/** What is still owed on one invoice. The list sends it; the subtraction is only for a server that has not yet. */
+const owed = (i: Invoice) => i.amountDueMinor ?? Math.max(0, i.totalMinor - i.paidMinor);
+
+interface Cell {
+  seg: Seg;
+  /** What the eye reads on a phone. */
+  label: string;
+  /** The rest of the name: always spoken, shown from 640px up. */
+  rest?: string;
+  amount: number;
+  /** One quiet line under the amount. */
+  note: React.ReactNode;
+}
+
+function Segment({ cell, active, onShow }: { cell: Cell; active: boolean; onShow: (s: Seg) => void }) {
   return (
     <button
       type="button"
-      onClick={onShow}
-      className="inline-flex h-8 items-center gap-1 self-start pointer-coarse:h-11 rounded-full bg-secondary pr-2 pl-3 text-sm outline-none transition-colors hover:bg-accent focus-visible:ring-3 focus-visible:ring-ring/50 nums [&_svg]:size-4"
+      onClick={() => onShow(cell.seg)}
+      aria-pressed={active}
+      className={cn(
+        "flex min-h-[4.5rem] min-w-0 flex-col items-start justify-between gap-2 rounded-xl px-2 py-2.5 text-left outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50 motion-reduce:transition-none sm:px-3.5",
+        active ? "bg-card shadow-xs ring-1 ring-border" : "hover:bg-card/60",
+      )}
     >
-      {count} {count === 1 ? "customer" : "customers"}
-      <ChevronRight aria-hidden />
+      <span className="text-xs leading-none text-muted-foreground">
+        {cell.label}
+        {cell.rest ? <span className="sr-only sm:not-sr-only">{cell.rest}</span> : null}
+      </span>
+      <span className="flex w-full min-w-0 flex-col items-start gap-1">
+        <span title={formatMoney(cell.amount)} className="max-w-full truncate text-sm leading-none font-medium nums sm:text-base">
+          {short(cell.amount)}
+        </span>
+        <span className="max-w-full truncate text-[11px] leading-none text-muted-foreground nums sm:text-xs">{cell.note}</span>
+      </span>
     </button>
   );
 }
 
-interface Bucket {
-  label: string;
-  minor: number;
-  names: string[];
-  fill: string;
-}
-
-/** Segmented progress bar (one segment per bucket, widths by amount, 2px gaps) and a legend. */
-function BucketBar({ buckets, label }: { buckets: Bucket[]; label: string }) {
-  const total = buckets.reduce((s, b) => s + b.minor, 0);
+/**
+ * One compact summary. The big figure is what customers still owe you; the four shortcuts split it up (late, not due yet)
+ * and add what the tabs below do not show: drafts waiting to be sent and what was paid. The tabs carry the counts, so here it is money.
+ */
+export function Summary({ invoices, now, seg, onShow }: { invoices: Invoice[]; now: number; seg: Seg; onShow: (s: Seg) => void }) {
+  const sum = (list: Invoice[]) => list.reduce((s, i) => s + owed(i), 0);
+  const of = (s: Seg) => invoices.filter((i) => inSeg(i, s));
+  const overdue = of("overdue");
+  const waiting = of("open").filter((i) => !i.isOverdue);
+  const drafts = of("draft");
+  const paid30 = invoices.filter((i) => i.status === "PAID" && i.paidAt !== null && now - Date.parse(i.paidAt) <= 30 * DAY);
+  const late = sum(overdue);
+  const notDue = sum(waiting);
+  const total = late + notDue;
+  const oldest = overdue.reduce((d, i) => (i.dueAt === null ? d : Math.max(d, Math.ceil((now - Date.parse(i.dueAt)) / DAY))), 0);
+  const cells: Cell[] = [
+    { seg: "overdue", label: "Overdue", amount: late, note: overdue.length === 0 ? "None" : <><span>{overdue.length}</span> {overdue.length === 1 ? "invoice" : "invoices"}</> },
+    { seg: "open", label: "Waiting", rest: " for payment", amount: notDue, note: "not due yet" },
+    { seg: "draft", label: "Drafts", amount: sum(drafts), note: "not sent" },
+    { seg: "paid", label: "Paid", rest: ", last 30 days", amount: paid30.reduce((s, i) => s + i.totalMinor, 0), note: "received" },
+  ];
+  const cents = String(Math.abs(total % 100)).padStart(2, "0");
   return (
-    <div className="grid gap-3">
-      <div role="img" aria-label={label} className="flex h-2 gap-0.5 overflow-hidden rounded-full bg-muted">
-        {total > 0
-          ? buckets
-              .filter((b) => b.minor > 0)
-              .map((b) => <span key={b.label} className={cn("h-full first:rounded-l-full last:rounded-r-full", b.fill)} style={{ width: `${(b.minor / total) * 100}%` }} />)
-          : null}
+    <section aria-label="Invoices at a glance" className="surface-card grid gap-3 p-3 sm:p-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)] lg:items-center lg:gap-8 lg:p-5">
+      <div className="grid min-w-0 gap-1.5 px-1.5 pt-1.5 lg:px-2 lg:pt-0">
+        {total === 0 ? (
+          <>
+            <p className="text-[1.75rem] leading-none font-normal tracking-[-0.02em] sm:text-[2rem]">Nothing is owed</p>
+            <p className="text-sm text-muted-foreground">No sent invoice is waiting for payment.</p>
+          </>
+        ) : (
+          <>
+            <p className="text-sm text-muted-foreground">Owed to you</p>
+            <p title={formatMoney(total)} className="flex min-w-0 items-baseline gap-0.5 text-[2.25rem] leading-none font-normal tracking-[-0.03em] nums sm:text-[2.75rem]">
+              <span className="truncate">
+                <span className="text-[0.55em] tracking-normal">₱</span>
+                {formatInteger(Math.trunc(total / 100))}
+              </span>
+              <span className="text-[0.5em] tracking-normal text-muted-foreground">.{cents}</span>
+            </p>
+            <p className="text-sm text-muted-foreground">{late === 0 ? "Nothing is late." : `The oldest is ${oldest} ${oldest === 1 ? "day" : "days"} late.`}</p>
+          </>
+        )}
       </div>
-      <dl className="grid gap-1.5">
-        {buckets.map((b) => (
-          <div key={b.label} className="flex min-w-0 items-center gap-2 text-xs">
-            <dt className="flex min-w-0 flex-1 items-center gap-2 text-muted-foreground">
-              <span aria-hidden className={cn("size-2.5 shrink-0 rounded-[3px]", b.fill)} />
-              <span className="truncate">{b.label}</span>
-            </dt>
-            <dd className="nums">{formatMoney(b.minor).replace(/\.\d\d$/, "")}</dd>
-          </div>
+      <div className="surface-tile grid grid-cols-4 gap-0.5 p-1">
+        {cells.map((c) => (
+          <Segment key={c.seg} cell={c} active={seg === c.seg} onShow={onShow} />
         ))}
-      </dl>
-    </div>
-  );
-}
-
-function SummaryColumn({ label, info, value, children, names, onShow }: { label: string; info: string; value: ReactNode; children: ReactNode; names: string[]; onShow: () => void }) {
-  return (
-    <div className="flex min-w-0 flex-col gap-4">
-      <div className="grid gap-2">
-        <span className="flex items-center gap-1 text-sm text-muted-foreground">
-          {label}
-          <InfoTip label={label}>{info}</InfoTip>
-        </span>
-        <span className="text-[2rem] leading-none font-normal tracking-[-0.02em] whitespace-nowrap">{value}</span>
       </div>
-      {children}
-      <div className="mt-auto">
-        <CustomersLink names={names} onShow={onShow} />
-      </div>
-    </div>
-  );
-}
-
-export function Summary({ invoices, now, onRemindOverdue, reminding, lk, onShow }: { invoices: Invoice[]; now: number; onRemindOverdue: () => void; reminding: boolean; lk: Lookups; onShow: (seg: Seg) => void }) {
-  const overdue = invoices.filter((i) => i.status === "OVERDUE");
-  const due30 = invoices.filter((i) => i.status === "SENT" && Date.parse(i.dueAt) - now <= 30 * DAY);
-  const paid = invoices.filter((i) => i.status === "PAID" && i.paidAt);
-  const paidRecent = paid.filter((i) => now - Date.parse(i.paidAt ?? "") <= 30 * DAY);
-  const sum = (list: Invoice[]) => list.reduce((s, i) => s + i.totalMinor, 0);
-  // Owed amounts count only what is still to pay, so a part payment moves the numbers.
-  const owed = (list: Invoice[]) => list.reduce((s, i) => s + balanceOf(i), 0);
-  const avgDays = paidRecent.length ? Math.round(paidRecent.reduce((s, i) => s + (Date.parse(i.paidAt ?? "") - Date.parse(i.issuedAt)) / DAY, 0) / paidRecent.length) : null;
-  const age = (i: Invoice) => daysBetween(i.dueAt, now);
-  const inDays = (i: Invoice) => -daysBetween(i.dueAt, now);
-  const pick = (list: Invoice[], label: string, fill: string): Bucket => ({ label, minor: owed(list), names: list.map((i) => i.customerName), fill });
-
-  const overdueBuckets = [
-    pick(overdue.filter((i) => age(i) <= 7), "Under a week late", "bg-foreground/30"),
-    pick(overdue.filter((i) => age(i) > 7 && age(i) <= 21), "1–3 weeks late", "bg-foreground"),
-    pick(overdue.filter((i) => age(i) > 21), "Over 3 weeks late", "dot-accent"),
-  ];
-  const dueBuckets = [
-    pick(due30.filter((i) => inDays(i) <= 7), "This week", "bg-foreground"),
-    pick(due30.filter((i) => inDays(i) > 7 && inDays(i) <= 14), "Next week", "bg-foreground/55"),
-    pick(due30.filter((i) => inDays(i) > 14), "Later", "bg-foreground/25"),
-  ];
-
-  // Collected per city: the top city is the one highlighted data point.
-  const byCity = lk.cities
-    .map((c) => ({ id: c.id, name: c.name, minor: sum(paidRecent.filter((i) => i.cityId === c.id)) }))
-    .filter((c) => c.minor > 0)
-    .sort((a, b) => b.minor - a.minor)
-    .slice(0, 3);
-
-  return (
-    <div className="grid gap-4 xl:grid-cols-[minmax(0,2.1fr)_minmax(0,1fr)]">
-      <section aria-label="Money owed" className="surface-card grid gap-8 p-5 sm:grid-cols-3 sm:p-6">
-        <SummaryColumn
-          label="Late payments"
-          info="Money customers should already have paid. Lower is better. The longer it waits, the harder it is to collect, so remind the oldest first."
-          value={<Money minor={owed(overdue)} />}
-          names={overdue.map((i) => i.customerName)}
-          onShow={() => onShow("overdue")}
-        >
-          <BucketBar label={`Overdue by age: ${overdueBuckets.map((b) => `${b.label} ${formatMoney(b.minor)}`).join(", ")}`} buckets={overdueBuckets} />
-        </SummaryColumn>
-        <SummaryColumn
-          label="Coming in soon"
-          info="Bills sent that are due in the next 30 days. Not late yet: this is money you can expect soon."
-          value={<Money minor={owed(due30)} />}
-          names={due30.map((i) => i.customerName)}
-          onShow={() => onShow("sent")}
-        >
-          <BucketBar label={`Due soon: ${dueBuckets.map((b) => `${b.label} ${formatMoney(b.minor)}`).join(", ")}`} buckets={dueBuckets} />
-        </SummaryColumn>
-        <SummaryColumn
-          label="Days to get paid"
-          info="How many days customers usually take to pay after you send the bill. You ask for 14 days; fewer is better."
-          onShow={() => onShow("paid")}
-          value={
-            avgDays === null ? (
-              <span className="text-muted-foreground">No payments yet</span>
-            ) : (
-              <span className="nums">
-                {avgDays}
-                <span className="ml-1 text-[0.5em] text-muted-foreground">days</span>
-              </span>
-            )
-          }
-          names={paidRecent.slice(-5).map((i) => i.customerName)}
-        >
-          <div className="grid gap-2">
-            <div role="img" aria-label={`Average ${avgDays ?? 0} days against 14-day terms`} className="relative h-2 rounded-full bg-muted">
-              <span className={cn("absolute inset-y-0 left-0 rounded-full", (avgDays ?? 0) > 14 ? "dot-accent" : "bg-foreground")} style={{ width: `${Math.min(100, ((avgDays ?? 0) / 30) * 100)}%` }} />
-              <span aria-hidden className="absolute -inset-y-1 w-0.5 rounded-full bg-foreground/40" style={{ left: `${(14 / 30) * 100}%` }} />
-            </div>
-            <div className="relative h-4 text-xs text-muted-foreground">
-              <span className="absolute -translate-x-1/2" style={{ left: `${(14 / 30) * 100}%` }}>
-                14-day terms
-              </span>
-              <span className="absolute right-0">30 d</span>
-            </div>
-          </div>
-        </SummaryColumn>
-      </section>
-      <section aria-label="Collected" className="surface-card flex flex-col gap-5 p-5 sm:p-6">
-        <div className="flex items-start justify-between gap-3">
-          <div className="grid gap-1.5">
-            <span className="flex items-center gap-1 text-sm text-muted-foreground">
-              Paid to you, last 30 days
-              <InfoTip label="Collected">Money customers paid you in the last 30 days, and the cities that paid the most. Higher is better.</InfoTip>
-            </span>
-            <span className="text-[2rem] leading-none font-normal tracking-[-0.02em]">
-              <Money minor={sum(paidRecent)} />
-            </span>
-          </div>
-          <span className="inline-flex h-7 items-center rounded-full bg-secondary px-2.5 text-xs text-muted-foreground nums">{paidRecent.length} paid</span>
-        </div>
-        <div className="grid grid-cols-3 gap-2">
-          {byCity.map((c, i) => (
-            <div key={c.id} className={cn("flex min-w-0 flex-col justify-between gap-5 rounded-xl p-3", i === 0 ? "bg-accent-soft" : "bg-muted")}>
-              <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-                {i === 0 ? <span aria-hidden className="dot-accent size-2 shrink-0 rounded-full" /> : null}
-                <span className="truncate">{c.name}</span>
-              </span>
-              <span className="truncate text-sm font-medium nums">{formatMoney(c.minor).replace(/\.\d\d$/, "")}</span>
-            </div>
-          ))}
-          {byCity.length === 0 ? <p className="col-span-3 text-sm text-muted-foreground">No payments in the last 30 days yet.</p> : null}
-        </div>
-        <Button variant="ink" className="mt-auto self-start" disabled={overdue.length === 0 || reminding} onClick={onRemindOverdue}>
-          <BellRing aria-hidden />
-          Remind all late payers ({overdue.length})
-        </Button>
-      </section>
-    </div>
+    </section>
   );
 }

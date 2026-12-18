@@ -20,6 +20,7 @@ async function api<T>(page: Page, path: string, personaId: string): Promise<{ st
 const DENIED: Array<[PersonaKey, string, string]> = [
   ["sub", "/leads", "Inquiries"],
   ["sub", "/customers", "Customers"],
+  ["sub", "/invoices", "Invoices"],
   ["sub", "/dashboard", "Dashboard"],
   ["aurelia", "/settings", "Settings"],
   ["marisol", "/settings", "Settings"],
@@ -139,16 +140,24 @@ test.describe("city scoping: a manager sees only their own city", () => {
 
   test.describe("API contract (runs against the mock now; point at the real API later)", () => {
     test.use({ persona: "aurelia" });
-    for (const entity of ["customers", "leads", "jobs", "invoices", "staff"] as const) {
+    // Invoices moved to the versioned API (Phase 4a): the path is /api/v1/invoices and the body is { items, total }.
+    const ENTITIES = [
+      { entity: "customers", path: "/api/customers", rows: (b: unknown) => b as Array<{ cityId: string }> },
+      { entity: "leads", path: "/api/leads", rows: (b: unknown) => b as Array<{ cityId: string }> },
+      { entity: "jobs", path: "/api/jobs", rows: (b: unknown) => b as Array<{ cityId: string }> },
+      { entity: "invoices", path: "/api/v1/invoices", rows: (b: unknown) => (b as { items: Array<{ cityId: string }> }).items },
+      { entity: "staff", path: "/api/staff", rows: (b: unknown) => b as Array<{ cityId: string }> },
+    ] as const;
+    for (const { entity, path, rows } of ENTITIES) {
       test(`${entity}: a manager asking for another city still gets only their own`, async ({ page }) => {
         await page.goto("/dashboard");
-        const own = await api<Array<{ cityId: string }>>(page, `/api/${entity}`, PERSONAS.aurelia.id);
-        const forged = await api<Array<{ cityId: string }>>(page, `/api/${entity}?cityId=city-port-marisol`, PERSONAS.aurelia.id);
+        const own = await api<unknown>(page, path, PERSONAS.aurelia.id);
+        const forged = await api<unknown>(page, `${path}?cityId=city-port-marisol`, PERSONAS.aurelia.id);
         expect(own.status).toBe(200);
         expect(forged.status).toBe(200);
-        expect(own.body.length).toBeGreaterThan(0);
-        expect(forged.body).toHaveLength(own.body.length);
-        expect(new Set(forged.body.map((r) => r.cityId))).toEqual(new Set(["city-santa-aurelia"]));
+        expect(rows(own.body).length).toBeGreaterThan(0);
+        expect(rows(forged.body)).toHaveLength(rows(own.body).length);
+        expect(new Set(rows(forged.body).map((r) => r.cityId))).toEqual(new Set(["city-santa-aurelia"]));
       });
     }
 

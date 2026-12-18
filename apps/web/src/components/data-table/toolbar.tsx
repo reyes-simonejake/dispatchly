@@ -138,7 +138,8 @@ export function SegmentTabs({
 }
 
 /** Search box: types into local state, writes to the URL 200ms after typing stops. */
-export function SearchInput({ value, onChange, placeholder }: { value: string; onChange: (v: string) => void; placeholder: string }) {
+/** `label` is what a screen reader hears; `placeholder` is the (possibly shorter) hint in the box. */
+export function SearchInput({ value, onChange, placeholder, label = placeholder, maxLength }: { value: string; onChange: (v: string) => void; placeholder: string; label?: string; maxLength?: number }) {
   const id = useId();
   const [draft, setDraft] = useState(value);
   // Keep the box in step when the URL changes from elsewhere (Back, Clear filters).
@@ -156,7 +157,7 @@ export function SearchInput({ value, onChange, placeholder }: { value: string; o
   return (
     <div className="relative w-full sm:w-64">
       <label htmlFor={id} className="sr-only">
-        {placeholder}
+        {label}
       </label>
       <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
       <input
@@ -175,6 +176,7 @@ export function SearchInput({ value, onChange, placeholder }: { value: string; o
         placeholder={placeholder.endsWith("…") ? placeholder : `${placeholder}…`}
         autoComplete="off"
         spellCheck={false}
+        maxLength={maxLength}
         className="h-9 w-full rounded-lg border border-border bg-card pr-8 pl-9 pointer-coarse:h-11 text-sm outline-none text-ellipsis placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 [&::-webkit-search-cancel-button]:hidden"
       />
       {draft ? null : (

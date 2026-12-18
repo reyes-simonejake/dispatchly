@@ -110,23 +110,8 @@ export interface Job {
   checklistTotal?: number;
 }
 
-export type InvoiceStatus = "DRAFT" | "SENT" | "PAID" | "OVERDUE";
-
-export interface Invoice {
-  id: string;
-  number: string;
-  customerName: string;
-  cityId: string;
-  status: InvoiceStatus;
-  totalMinor: Money;
-  issuedAt: IsoDateTime;
-  dueAt: IsoDateTime;
-  paidAt: IsoDateTime | null;
-  jobReference: string | null;
-  lastReminderAt: IsoDateTime | null;
-  /** Paid so far, for part payments. Missing means nothing paid yet (or all of it, when PAID). */
-  paidMinor?: Money;
-}
+/** Invoices come from the shared contract (Phase 4a): the list row, and the detail with lines and payments. */
+export type { Invoice, InvoiceDetail, InvoiceStatus } from "@dispatchly/shared";
 
 export type StaffKind = "STAFF" | "SUBCONTRACTOR" | "CITY_MANAGER";
 

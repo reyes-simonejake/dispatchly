@@ -54,7 +54,7 @@ const NO_ADDRESS = "none";
 /** 422s from the API about the price list, said in plain words next to the items they are about. */
 const PRICE_LIST_CODES = new Set(["price_item_other_service", "quote_service_needs_price_item"]);
 
-function Stepper({ value, onChange, label }: { value: number; onChange: (n: number) => void; label: string }) {
+export function Stepper({ value, onChange, label }: { value: number; onChange: (n: number) => void; label: string }) {
   const clamp = (n: number) => Math.min(999, Math.max(0, Math.trunc(n)));
   return (
     <div className="flex items-center gap-1" role="group" aria-label={label}>
@@ -75,7 +75,7 @@ function Stepper({ value, onChange, label }: { value: number; onChange: (n: numb
   );
 }
 
-function ItemRow({ item, qty, onChange }: { item: PriceListItem; qty: number; onChange: (n: number) => void }) {
+export function ItemRow({ item, qty, onChange }: { item: PriceListItem; qty: number; onChange: (n: number) => void }) {
   return (
     <li className={cn("grid gap-3 rounded-xl border p-3 transition-colors sm:grid-cols-[1fr_auto] sm:items-center", qty > 0 ? "border-foreground bg-accent-soft" : "border-border bg-card")}>
       <div className="grid min-w-0 gap-0.5">

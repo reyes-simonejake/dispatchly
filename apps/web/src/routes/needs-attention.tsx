@@ -78,7 +78,7 @@ export function NeedsAttentionTable() {
     );
 
   if (items.length === 0) {
-    const nothingYet = leads.data?.length === 0 && invoices.data?.length === 0;
+    const nothingYet = leads.data?.length === 0 && invoices.data?.items.length === 0;
     return nothingYet ? (
       <EmptyState size="panel" icon={CheckCircle2} title="Nothing to do yet" description="When someone asks for a cleaning or a payment runs late, it lands here with what to do next." />
     ) : (
@@ -108,7 +108,7 @@ export function NeedsAttentionTable() {
                 <IdCell>{it.ref}</IdCell>
               </td>
               <td>
-                <TextCell strong primary={it.title} secondary={[it.city, it.action === "Remind" ? it.what : wants(it.what), it.state].join(" · ")} />
+                <TextCell strong primary={it.title} secondary={[it.city, it.action === "Open" ? it.what : wants(it.what), it.state].join(" · ")} />
               </td>
               <td>
                 {/* Solid accent only for the top three; the rest read quieter so the first rows stand out. */}
