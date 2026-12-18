@@ -26,6 +26,8 @@ const ADMIN = "usr-morgan";
 beforeAll(async () => {
   const store = new Map<string, string>();
   vi.stubGlobal("localStorage", { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) });
+  const session = new Map<string, string>();
+  vi.stubGlobal("sessionStorage", { getItem: (k: string) => session.get(k) ?? null, setItem: (k: string, v: string) => void session.set(k, v), removeItem: (k: string) => void session.delete(k) });
   vi.stubGlobal("location", new URL(`${ORIGIN}/`));
   const { PERSONA_HEADER } = await import("@/api/demo-headers");
   expect(PERSONA_HEADER).toBe("x-demo-persona");

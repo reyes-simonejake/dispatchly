@@ -20,7 +20,7 @@ export function InvoicePaper({ invoice, company, city }: { invoice: InvoiceDetai
           <span className="text-xs text-muted-foreground">{city}</span>
         </div>
         <div className="grid min-w-0 justify-items-end gap-1 text-right">
-          <span className="text-2xl tracking-[-0.02em] break-all nums">Invoice {invoice.number}</span>
+          <span className="text-xl tracking-[-0.02em] break-all nums sm:text-2xl">Invoice {invoice.number}</span>
           {stamp ? <span className="rounded-full border border-foreground px-3 py-0.5 text-xs font-medium">{stamp}</span> : null}
         </div>
       </header>
@@ -45,49 +45,53 @@ export function InvoicePaper({ invoice, company, city }: { invoice: InvoiceDetai
           <tr className="border-b border-border text-left text-xs text-muted-foreground">
             <th scope="col" className="pb-2 font-normal">Description</th>
             <th scope="col" className="pb-2 text-right font-normal">Qty</th>
-            <th scope="col" className="pb-2 text-right font-normal">Price</th>
+            <th scope="col" className="hidden pb-2 text-right font-normal sm:table-cell">Price</th>
             <th scope="col" className="pb-2 text-right font-normal">Amount</th>
           </tr>
         </thead>
         <tbody className="nums">
           {invoice.lines.map((l) => (
             <tr key={l.id} className="border-b border-border align-top">
-              <td className="max-w-0 min-w-0 py-3 pr-3 break-words [overflow-wrap:anywhere]">{l.description}</td>
+              <td className="max-w-0 min-w-0 py-3 pr-3 break-words [overflow-wrap:anywhere]">
+                {l.description}
+                {/* No room for a price column on a phone: it moves under the words. */}
+                <span className="block text-xs text-muted-foreground sm:hidden">{formatMoney(l.unitPriceMinor)} each</span>
+              </td>
               <td className="py-3 text-right">{l.quantity}</td>
-              <td className="py-3 pl-3 text-right whitespace-nowrap">{formatMoney(l.unitPriceMinor)}</td>
-              <td className="py-3 pl-3 text-right whitespace-nowrap">{formatMoney(l.lineTotalMinor)}</td>
+              <td className="hidden py-3 pl-3 text-right whitespace-nowrap sm:table-cell">{formatMoney(l.unitPriceMinor)}</td>
+              <td className="py-3 pl-3 text-right break-all sm:whitespace-nowrap sm:break-normal">{formatMoney(l.lineTotalMinor)}</td>
             </tr>
           ))}
         </tbody>
       </table>
-      <dl className="grid gap-1.5 justify-self-end text-sm nums sm:min-w-72">
+      <dl className="grid min-w-0 gap-1.5 justify-self-stretch text-sm nums sm:min-w-72 sm:justify-self-end">
         <div className="flex justify-between gap-6">
           <dt className="text-muted-foreground">Subtotal</dt>
-          <dd>{formatMoney(invoice.subtotalMinor)}</dd>
+          <dd className="min-w-0 text-right break-all">{formatMoney(invoice.subtotalMinor)}</dd>
         </div>
         {invoice.discountMinor > 0 ? (
           <div className="flex justify-between gap-6">
             <dt className="text-muted-foreground">Discount</dt>
-            <dd>−{formatMoney(invoice.discountMinor)}</dd>
+            <dd className="min-w-0 text-right break-all">−{formatMoney(invoice.discountMinor)}</dd>
           </div>
         ) : null}
         <div className="flex justify-between gap-6">
           <dt className="text-muted-foreground">VAT ({invoice.vatRateBps / 100}%)</dt>
-          <dd>{formatMoney(invoice.taxMinor)}</dd>
+          <dd className="min-w-0 text-right break-all">{formatMoney(invoice.taxMinor)}</dd>
         </div>
         <div className="flex justify-between gap-6 border-t border-border pt-2 font-medium">
           <dt>Total</dt>
-          <dd>{formatMoney(invoice.totalMinor)}</dd>
+          <dd className="min-w-0 text-right break-all">{formatMoney(invoice.totalMinor)}</dd>
         </div>
         {invoice.paidMinor > 0 ? (
           <div className="flex justify-between gap-6 text-muted-foreground">
             <dt>Paid so far</dt>
-            <dd>−{formatMoney(invoice.paidMinor)}</dd>
+            <dd className="min-w-0 text-right break-all">−{formatMoney(invoice.paidMinor)}</dd>
           </div>
         ) : null}
         <div className="flex justify-between gap-6 text-lg font-medium">
           <dt>Amount due</dt>
-          <dd>{invoice.status === "VOID" ? "Nothing, it is void" : formatMoney(invoice.amountDueMinor)}</dd>
+          <dd className="min-w-0 text-right break-all">{invoice.status === "VOID" ? "Nothing, it is void" : formatMoney(invoice.amountDueMinor)}</dd>
         </div>
       </dl>
       <footer className="border-t border-border pt-4 text-xs text-muted-foreground">Thank you. Questions about this invoice? Reply to the message it came with.</footer>

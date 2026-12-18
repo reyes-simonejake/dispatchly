@@ -5,7 +5,7 @@ export const DAY = 86_400_000;
 
 /** The tabs on the list. "open" is everything sent that has not been paid in full yet. */
 export type Seg = "all" | "draft" | "open" | "overdue" | "paid" | "void";
-export const SEGS: Seg[] = ["all", "draft", "open", "overdue", "paid", "void"];
+export const SEGS: Seg[] = ["all", "overdue", "open", "draft", "paid", "void"];
 export const SEG_LABEL: Record<Seg, string> = { all: "All", draft: "Drafts", open: "Waiting", overdue: "Overdue", paid: "Paid", void: "Void" };
 export const SEG_TITLE: Record<Seg, string> = { all: "All invoices", draft: "Drafts, not sent yet", open: "Waiting for payment", overdue: "Overdue", paid: "Paid", void: "Voided" };
 

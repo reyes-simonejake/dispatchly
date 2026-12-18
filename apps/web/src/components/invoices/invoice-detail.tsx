@@ -13,6 +13,8 @@ import { formatDay, formatDateTime, formatMoney } from "@/lib/format";
 import type { Lookups } from "@/lib/lookups";
 import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
+import { useNow } from "@/lib/use-now";
+import { standingLine } from "./shared";
 import { SendDialog } from "./send-dialog";
 import { VoidDialog } from "./void-dialog";
 
@@ -57,6 +59,7 @@ export function InvoiceDetailBody({ invoiceId, lk, onPreview, inSheet = false }:
   const query = useQuery(queries.invoice(persona.id, invoiceId));
   const [sending, setSending] = useState(false);
   const [voiding, setVoiding] = useState(false);
+  const now = useNow();
 
   if (query.isPending) {
     return (
@@ -92,6 +95,15 @@ export function InvoiceDetailBody({ invoiceId, lk, onPreview, inSheet = false }:
             <span className="truncate text-xs text-muted-foreground">{lk.city(i.cityId)}</span>
           </span>
         </div>
+      </div>
+
+      {/* The figure the sheet and the side pane agree on: what is still to pay, and where the invoice stands in words. */}
+      <div className="grid gap-1 px-1">
+        <p className="text-sm text-muted-foreground">{i.status === "PAID" ? "Paid" : i.status === "VOID" ? "Voided" : "Still to pay"}</p>
+        <p title={formatMoney(i.status === "PAID" ? i.totalMinor : i.amountDueMinor)} className="text-[2.25rem] leading-none tracking-[-0.03em] break-all nums">
+          {formatMoney(i.status === "PAID" ? i.totalMinor : i.status === "VOID" ? i.totalMinor : i.amountDueMinor)}
+        </p>
+        <p className={cn("text-sm nums", i.isOverdue ? "font-medium" : "text-muted-foreground")}>{standingLine(i, now)}</p>
       </div>
 
       <dl className="grid grid-cols-2 gap-x-3 gap-y-3 px-1 text-sm sm:grid-cols-4">
