@@ -1,4 +1,4 @@
-import { queryOptions } from "@tanstack/react-query";
+import { keepPreviousData, queryOptions } from "@tanstack/react-query";
 import { crm, referenceFromApi } from "./crm";
 import { p3 } from "./phase3";
 import { p4 } from "./phase4";
@@ -64,8 +64,16 @@ export const queries = {
   staff: (s: QueryScope) =>
     queryOptions({ queryKey: [s.personaId, "staff", scopeKey(s)], queryFn: ({ signal }) => api.staff.list(s.cityId, { signal }) }),
   /** Every invoice in scope (up to 500, newest first): the Invoices screen and the overdue to-do. Managers only. */
-  invoices: (s: QueryScope) =>
-    queryOptions({ queryKey: [s.personaId, "invoices", "list", scopeKey(s)], queryFn: ({ signal }) => p4.invoices.list({ cityId: s.cityId }, { signal }), refetchInterval: 60_000 }),
+  invoices: (s: QueryScope, q = "") => {
+    // The server's search: at most 100 characters, no NUL; blank means no search. The previous list stays on screen while the next one loads.
+    const term = q.split("\u0000").join("").trim().slice(0, 100);
+    return queryOptions({
+      queryKey: [s.personaId, "invoices", "list", scopeKey(s), term],
+      queryFn: ({ signal }) => p4.invoices.list({ cityId: s.cityId, q: term || undefined }, { signal }),
+      placeholderData: keepPreviousData,
+      refetchInterval: 60_000,
+    });
+  },
   /** One invoice with its lines and payments. */
   invoice: (personaId: string, invoiceId: string) =>
     queryOptions({ queryKey: [personaId, "invoices", "detail", invoiceId], queryFn: ({ signal }) => p4.invoices.get(invoiceId, { signal }) }),

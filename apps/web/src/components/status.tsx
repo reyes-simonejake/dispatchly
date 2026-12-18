@@ -85,7 +85,7 @@ export const INVOICE_STATUS: Record<InvoiceStatus, Spec> = {
   PAID: { label: "Paid", tone: "done", icon: BadgeCheck },
   VOID: { label: "Void", tone: "closed", icon: CircleSlash },
 };
-const OVERDUE: Spec = { label: "Overdue", tone: "actNow", icon: AlertCircle };
+const OVERDUE: Spec = { label: "Overdue", tone: "normal", icon: AlertCircle };
 
 export const JobStatusLabel = ({ status, className }: { status: JobStatus; className?: string }) => <Status {...JOB_STATUS[status]} className={className} />;
 export const LeadStatusLabel = ({ status }: { status: LeadStatus }) => <Status {...LEAD_STATUS[status]} />;
@@ -94,7 +94,8 @@ export const InvoiceStatusLabel = ({ status, overdue = false, compact = false }:
   <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
     {/* Compact (a phone row): an overdue invoice is just "Overdue", the status behind it is "Sent" or "Part paid" anyway. */}
     {compact && overdue ? null : <Status {...INVOICE_STATUS[status]} />}
-    {overdue ? <Status {...OVERDUE} /> : null}
+    {/* Quiet on purpose: ink, bold, an icon. Lime stays for the one primary action on a screen. */}
+    {overdue ? <Status {...OVERDUE} className="font-semibold" /> : null}
   </span>
 );
 

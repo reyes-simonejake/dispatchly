@@ -2,12 +2,13 @@ import type { Invoice, InvoiceDetail } from "@dispatchly/shared";
 import { useQuery } from "@tanstack/react-query";
 import { Download, ReceiptText } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
+import { useSearchParams } from "react-router";
 import { toast } from "sonner";
 import { queries } from "@/api/queries";
 import { SecondaryActions } from "@/components/header-actions";
 import { SwitchPanel } from "@/components/common/switch-panel";
 import { FilterSelect, SearchInput, SegmentTabs } from "@/components/data-table/toolbar";
-import { matches, useTableUrlState } from "@/components/data-table/url-state";
+import { useTableUrlState } from "@/components/data-table/url-state";
 import { PageRange, Pager } from "@/components/data-table/pager";
 import { DetailSheet } from "@/components/detail-sheet";
 import { InvoiceDetailBody } from "@/components/invoices/invoice-detail";
@@ -38,7 +39,7 @@ const PAGE = 8;
 const STATUS_WORDS: Record<Invoice["status"], string> = { DRAFT: "Draft (not sent)", SENT: "Sent", PART_PAID: "Part paid", PAID: "Paid", VOID: "Void" };
 
 function InvoicesWorkspace({ invoices }: { invoices: Invoice[] }) {
-  const { persona, cityScope } = useSession();
+  const { cityScope } = useSession();
   const lk = useLookups();
   const now = useNow();
   const url = useTableUrlState({ defaultSort: { id: "newest", desc: true } });
@@ -48,10 +49,9 @@ function InvoicesWorkspace({ invoices }: { invoices: Invoice[] }) {
   // Beside the list the first invoice is open by default; on a phone nothing is until you tap one.
   const wide = useMediaQuery("(min-width: 1280px)");
   const [previewing, setPreviewing] = useState<InvoiceDetail | null>(null);
-  // Only the demo can read the company name (the real API has no endpoint for it yet); the paper copy leaves it out otherwise.
-  const settings = useQuery({ ...queries.settings(persona.id), enabled: __USE_MOCKS__ && persona.role === "ADMIN" });
 
-  const searched = useMemo(() => invoices.filter((i) => matches(url.q, i.number, i.customerName, i.jobReference ?? "") && (city === null || i.cityId === city)), [invoices, url.q, city]);
+  // The words in the search box are the server's to match (number, name, job); the city is narrowed here.
+  const searched = useMemo(() => invoices.filter((i) => city === null || i.cityId === city), [invoices, city]);
   const filtered = useMemo(() => searched.filter((i) => inSeg(i, seg)).sort(byNeedsYou), [searched, seg]);
   const counts = (s: Seg) => searched.filter((i) => inSeg(i, s)).length;
 
@@ -66,7 +66,6 @@ function InvoicesWorkspace({ invoices }: { invoices: Invoice[] }) {
     url.setSegment(s);
     document.getElementById("invoice-list")?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
   };
-  const company = settings.data?.companyName ?? null;
 
   function exportCsv() {
     downloadCsv(
@@ -84,7 +83,7 @@ function InvoicesWorkspace({ invoices }: { invoices: Invoice[] }) {
 
       <div className="flex flex-wrap items-center gap-2">
         <div className="min-w-0 flex-1 basis-40 sm:flex-none sm:basis-auto">
-          <SearchInput value={url.q} onChange={url.setQ} placeholder="Search by number, name or job…" />
+          <SearchInput value={url.q} onChange={url.setQ} label="Search by number, name or job" placeholder="Search invoices…" maxLength={100} />
         </div>
         {cityScope === null ? <FilterSelect label="City" value={city} onChange={(v) => url.setFilter("city", v)} anyLabel="All cities" options={lk.cities.map((c) => ({ value: c.id, label: c.name }))} className="w-36 sm:w-44" /> : null}
         {activeFilters > 0 ? (
@@ -159,7 +158,7 @@ function InvoicesWorkspace({ invoices }: { invoices: Invoice[] }) {
         </DetailSheet>
       ) : null}
 
-      <PrintPreview invoice={previewing} company={company} city={previewing ? lk.city(previewing.cityId) : ""} onClose={() => setPreviewing(null)} />
+      <PrintPreview invoice={previewing} company={previewing?.companyName ?? null} city={previewing ? lk.city(previewing.cityId) : ""} onClose={() => setPreviewing(null)} />
     </>
   );
 }
@@ -195,7 +194,9 @@ function InvoicesSkeleton() {
 
 function InvoicesScreen() {
   const scope = useScope();
-  const query = useQuery(queries.invoices(scope));
+  const [params] = useSearchParams();
+  const q = params.get("q") ?? "";
+  const query = useQuery(queries.invoices(scope, q));
   const withHeader = (node: ReactNode) => (
     <>
       <InvoicesHeader />
@@ -206,7 +207,7 @@ function InvoicesScreen() {
     <QueryView
       query={query}
       what="your invoices"
-      isEmpty={(d) => d.items.length === 0}
+      isEmpty={(d) => d.items.length === 0 && q.trim() === ""}
       loading={withHeader(<InvoicesSkeleton />)}
       wrap={withHeader}
       empty={withHeader(

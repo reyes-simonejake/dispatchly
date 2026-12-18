@@ -15,12 +15,12 @@ const qs = (params: Record<string, string | number | boolean | null | undefined>
   return s ? `?${s}` : "";
 };
 
-/** The list is read whole (100 a page) up to a cap, then searched, filtered and paged on screen like the jobs board. */
+/** The list is read whole (100 a page) up to a cap, then filtered by tab and city and paged on screen. Search is the server's (`q`). */
 export const INVOICE_CAP = 500;
 
 export const p4 = {
   invoices: {
-    list: async (params: { cityId?: string | null; customerId?: string; jobId?: string; status?: string; overdue?: boolean }, { signal }: Opts = {}): Promise<Paged<Invoice>> => {
+    list: async (params: { q?: string; cityId?: string | null; customerId?: string; jobId?: string; status?: string; overdue?: boolean }, { signal }: Opts = {}): Promise<Paged<Invoice>> => {
       const page = (n: number) => request<Paged<Invoice>>(contract(`/invoices${qs({ ...params, page: n, pageSize: 100 })}`), { signal });
       const first = await page(1);
       const pages = Math.ceil(Math.min(first.total, INVOICE_CAP) / 100);

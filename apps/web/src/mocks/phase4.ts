@@ -55,6 +55,7 @@ export function listItemOf(inv: InvoiceDetail, now = new Date()): Invoice {
     taxMinor: inv.taxMinor,
     totalMinor: inv.totalMinor,
     paidMinor: inv.paidMinor,
+    amountDueMinor: Math.max(0, inv.totalMinor - inv.paidMinor),
     issuedAt: inv.issuedAt,
     dueAt: inv.dueAt,
     paidAt: inv.paidAt,
@@ -62,7 +63,9 @@ export function listItemOf(inv: InvoiceDetail, now = new Date()): Invoice {
     lastReminderAt: inv.lastReminderAt,
   };
 }
-const detailOf = (inv: InvoiceDetail): InvoiceDetail => ({ ...inv, ...listItemOf(inv) });
+/** The issuer's name for the printed copy: the settings value, or the long one in the hostile data set. */
+const companyOf = () => (getDb().mode === "hostile" ? "Lumbayan Demo Cleaning and Maintenance Services of the Greater Santa Aurelia Metropolitan Area, Incorporated" : getDb().settings.companyName);
+const detailOf = (inv: InvoiceDetail): InvoiceDetail => ({ ...inv, ...listItemOf(inv), companyName: companyOf() });
 
 const NEXT_NUMBER = () => {
   const highest = getDb().invoices.reduce((max, i) => Math.max(max, Number.parseInt(i.number.replace(/\D/g, "").slice(0, 9), 10) || 0), 122);
@@ -84,6 +87,9 @@ export const phase4Handlers = [
       const customerId = q.get("customerId");
       const jobId = q.get("jobId");
       const overdue = q.get("overdue");
+      const search = (q.get("q") ?? "").trim();
+      if (search.length > 100 || search.includes("\u0000")) return HttpResponse.json({ message: "Keep the search under 100 characters." }, { status: 400 });
+      const needle = search.toLowerCase();
       const now = new Date();
       const rows = getDb()
         .invoices.filter(
@@ -92,6 +98,7 @@ export const phase4Handlers = [
             (!status || i.status === status) &&
             (!customerId || i.customerId === customerId) &&
             (!jobId || i.jobId === jobId) &&
+            (!needle || [i.number, i.customerName, i.jobReference ?? ""].some((t) => t.toLowerCase().includes(needle))) &&
             (overdue === null || isInvoiceOverdue(i, now) === (overdue === "true")),
         )
         .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));

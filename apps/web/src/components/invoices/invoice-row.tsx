@@ -1,7 +1,6 @@
 import type { Invoice } from "@dispatchly/shared";
 import { AlertCircle } from "lucide-react";
 import { Truncate } from "@/components/data-table/cells";
-import { PersonAvatar } from "@/components/common/person-avatar";
 import { INVOICE_STATUS, Status } from "@/components/status";
 import { formatMoney, formatMoneyFit } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -29,12 +28,8 @@ export function InvoiceRow({ invoice, now, active, onOpen }: { invoice: Invoice;
         data-invoice-row=""
         onClick={onOpen}
         aria-current={active ? "true" : undefined}
-        className="grid min-h-[4.75rem] w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 rounded-2xl px-3 py-3 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50 min-[400px]:grid-cols-[auto_minmax(0,1fr)_auto]"
+        className="grid min-h-[4.75rem] w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 rounded-2xl px-3 py-3 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
       >
-        {/* On the narrowest phones the avatar gives its room to the name. */}
-        <span className="hidden min-[400px]:block">
-          <PersonAvatar name={invoice.customerName} size="lg" />
-        </span>
         <span className="grid min-w-0 gap-1">
           <Truncate className="text-sm leading-tight font-medium nums">{invoice.number}</Truncate>
           <Truncate className="text-xs leading-tight text-muted-foreground">{invoice.customerName}</Truncate>
@@ -54,7 +49,8 @@ export function InvoiceRow({ invoice, now, active, onOpen }: { invoice: Invoice;
           ) : null}
           <span className="text-xs">
             <span className="sr-only">Status: </span>
-            {late ? <Status tone="normal" label="Overdue" icon={AlertCircle} className="h-auto text-xs font-medium [&_svg]:hidden" /> : <Status {...INVOICE_STATUS[invoice.status]} label={shortLabel(invoice.status)} className="h-auto text-xs" />}
+            {/* A late invoice is told by "N days late" on the left; the word beside the amount is what it was before it went late. */}
+            <Status {...INVOICE_STATUS[invoice.status]} label={shortLabel(invoice.status)} className="h-auto text-xs" />
           </span>
         </span>
       </button>

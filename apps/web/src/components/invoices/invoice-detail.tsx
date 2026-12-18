@@ -4,7 +4,6 @@ import { Ban, Printer, Send } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router";
 import { queries } from "@/api/queries";
-import { PersonAvatar } from "@/components/common/person-avatar";
 import { ErrorState } from "@/components/states/states";
 import { InvoiceStatusLabel } from "@/components/status";
 import { Button } from "@/components/ui/button";
@@ -89,7 +88,6 @@ export function InvoiceDetailBody({ invoiceId, lk, onPreview, inSheet = false }:
           </div>
         </div>
         <div className="flex min-w-0 items-center gap-3">
-          <PersonAvatar name={i.customerName} size="lg" />
           <span className="grid min-w-0 leading-tight">
             <span className="line-clamp-2 text-sm font-medium break-words [overflow-wrap:anywhere]">{i.customerName}</span>
             <span className="truncate text-xs text-muted-foreground">{lk.city(i.cityId)}</span>
