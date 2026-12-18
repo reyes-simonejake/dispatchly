@@ -24,6 +24,26 @@ async function choose(page: Page, field: Locator, option: string | RegExp | numb
   }).toPass({ timeout: 15_000 });
 }
 
+/**
+ * Fills the booking sheet for an address that is outside the covered area, in the one order that cannot race.
+ * Choosing a quote starts a request for its customer's saved addresses; when it answers, the sheet switches "Where" to a saved address and
+ * HIDES the street and postcode fields (and what was typed in them is lost). That, not a re-navigation, is what wiped the form under load
+ * (observation F1): the old tests typed first and retried. So: choose the quote, wait for "Where" (it appears when the addresses arrived),
+ * choose "A new address" on purpose, and only then type.
+ */
+async function fillOutsideAddress(page: Page, sheet: Locator, quote: string | RegExp | number, street: string) {
+  await choose(page, sheet.getByRole("combobox", { name: "Accepted quote" }), quote);
+  // A quote that has a service fixes the type of cleaning (read-only); a quote without one still asks for it.
+  if (await sheet.getByRole("combobox", { name: "Type of cleaning" }).count()) await choose(page, sheet.getByRole("combobox", { name: "Type of cleaning" }), 0);
+  const where = sheet.getByRole("combobox", { name: "Where" });
+  await expect(where, "the quote's customer has saved addresses in the demo data").toBeVisible();
+  await choose(page, where, "A new address");
+  await sheet.getByLabel("Street address").fill(street);
+  await sheet.getByLabel("Postcode").fill("9000");
+  await expect(sheet.getByLabel("Street address")).toHaveValue(street);
+  await expect(sheet.getByLabel("Postcode")).toHaveValue("9000");
+}
+
 /** Opens the booking sheet from the button (a deep link to ?new=1 loses what is typed in the first moments after load: observation F1 in the report). */
 async function openBookingSheet(page: Page) {
   await page.goto("/jobs");
@@ -303,18 +323,13 @@ test.describe("booking a job", () => {
   });
 
   test("an address outside the covered area is flagged and can be booked on purpose", async ({ page }) => {
+    test.slow(); // a sheet, three selects and a submit: about 20 s on a loaded runner with a cold dev server
     const sheet = await openBookingSheet(page);
+    await fillOutsideAddress(page, sheet, 0, "1 Far Away Road");
+    await expect(sheet.getByTestId("quote-money")).toContainText(/Total ₱.*Deposit ₱.*balance ₱/);
+    await sheet.getByRole("button", { name: "Book job" }).click();
     const outside = sheet.getByTestId("outside-area");
-    // The form can be wiped by a re-navigation shortly after load (observation F1 in the report): fill everything again until the submit is accepted.
-    await expect(async () => {
-      await choose(page, sheet.getByRole("combobox", { name: "Type of cleaning" }), 0);
-      await sheet.getByLabel("Street address").fill("1 Far Away Road");
-      await sheet.getByLabel("Postcode").fill("9000");
-      await choose(page, sheet.getByRole("combobox", { name: "Accepted quote" }), 0);
-      await expect(sheet.getByTestId("quote-money")).toContainText(/Total ₱.*Deposit ₱.*balance ₱/);
-      await sheet.getByRole("button", { name: "Book job" }).click();
-      await expect(outside).toBeVisible({ timeout: 3_000 });
-    }).toPass({ timeout: 25_000 });
+    await expect(outside).toBeVisible();
     await expect(outside).toContainText("outside the area we cover");
     await outside.getByRole("button", { name: "Book it anyway" }).click();
     await expect(sheet).toBeHidden();
@@ -323,7 +338,7 @@ test.describe("booking a job", () => {
 
 test.describe("the demo story, mock mode: quote accepted, then booked", () => {
   test("a quote the customer accepts shows up in the booking list and can be booked", async ({ page }) => {
-    test.setTimeout(60_000); // two sheets, a public page and a retried form: over 30 s when every worker is busy
+    test.slow(); // two sheets, a public page and a form: over 30 s when every worker is busy
     let sheet = await openBookingSheet(page);
     await sheet.getByRole("combobox", { name: "Accepted quote" }).click();
     await expect(page.getByRole("option").first()).toBeVisible();
@@ -343,19 +358,10 @@ test.describe("the demo story, mock mode: quote accepted, then booked", () => {
     expect(added, "the accepted quote is now offered for booking").toBeTruthy();
     await page.getByRole("option", { name: added! }).click();
     await expect(sheet.getByTestId("quote-money")).toBeVisible();
+    await fillOutsideAddress(page, sheet, added!, "12 Mabini Street");
+    await sheet.getByRole("button", { name: "Book job" }).click();
     const outside = sheet.getByTestId("outside-area");
-    await expect(async () => {
-      await choose(page, sheet.getByRole("combobox", { name: "Accepted quote" }), added!);
-      // A quote that has a service fixes the type of cleaning (read-only); a quote without one still asks for it.
-      if (await sheet.getByRole("combobox", { name: "Type of cleaning" }).count()) await choose(page, sheet.getByRole("combobox", { name: "Type of cleaning" }), 0);
-      // The street and postcode fields stay hidden while one of the customer's saved addresses is selected: ask for a new address on purpose.
-      const where = sheet.getByRole("combobox", { name: "Where" });
-      if (await where.count()) await choose(page, where, "A new address");
-      await sheet.getByLabel("Street address").fill("12 Mabini Street");
-      await sheet.getByLabel("Postcode").fill("9000");
-      await sheet.getByRole("button", { name: "Book job" }).click();
-      await expect(outside).toBeVisible({ timeout: 3_000 });
-    }).toPass({ timeout: 40_000 });
+    await expect(outside).toBeVisible();
     await outside.getByRole("button", { name: "Book it anyway" }).click();
     await expect(page.getByText(/booked for/)).toBeVisible();
   });

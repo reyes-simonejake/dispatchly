@@ -12,6 +12,6 @@ export function useNeedsYou() {
   const lk = useLookups();
   const leads = useQuery(queries.demoLeads(scope));
   const invoices = useQuery(queries.invoices(scope));
-  const items = leads.data && invoices.data && lk.ready ? buildNeedsYou(leads.data, invoices.data, now, lk) : null;
+  const items = leads.data && invoices.data && lk.ready ? buildNeedsYou(leads.data, invoices.data.items, now, lk) : null;
   return { leads, invoices, items };
 }

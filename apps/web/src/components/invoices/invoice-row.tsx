@@ -1,119 +1,62 @@
-import { BellRing, Check, Link2, Printer } from "lucide-react";
-import type { Invoice } from "@/api/types";
+import type { Invoice } from "@dispatchly/shared";
+import { AlertCircle } from "lucide-react";
 import { Truncate } from "@/components/data-table/cells";
-import { PersonAvatar } from "@/components/common/person-avatar";
-import { InvoiceStatusLabel } from "@/components/status";
-import { Checkbox } from "@/components/ui/checkbox";
-import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
-import { formatDay, formatMoney, formatMoneyFit } from "@/lib/format";
+import { INVOICE_STATUS, Status } from "@/components/status";
+import { formatMoney, formatMoneyFit } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { balanceOf, daysBetween, isOutstanding, paidOf } from "./shared";
+import { standingLine } from "./shared";
 
-export function statusLine(i: Invoice, now: number): string {
-  if (i.status === "PAID") return `Paid ${formatDay(i.paidAt ?? i.dueAt)}`;
-  if (i.status === "DRAFT") return "Not sent yet";
-  const part = paidOf(i) > 0 ? ` · ${formatMoney(balanceOf(i)).replace(/\.\d\d$/, "")} left` : "";
-  const d = -daysBetween(i.dueAt, now);
-  if (d < 0) return `${Math.abs(d)} ${Math.abs(d) === 1 ? "day" : "days"} late${part}`;
-  if (d === 0) return `Due today${part}`;
-  return `Due in ${d} ${d === 1 ? "day" : "days"}${part}`;
-}
-
-export interface RowMenuActions {
-  payInFull: (i: Invoice) => void;
-  remind: (i: Invoice) => void;
-  copyLink: (i: Invoice) => void;
-  preview: (i: Invoice) => void;
-}
-
-/** One invoice in the dark list. Right-click (or Shift+F10) for quick actions; j/k or arrows move. */
-export function InvoiceRow({
-  invoice,
-  now,
-  active,
-  checked,
-  onCheck,
-  onOpen,
-  menu,
-}: {
-  invoice: Invoice;
-  now: number;
-  active: boolean;
-  checked: boolean;
-  onCheck: (v: boolean) => void;
-  onOpen: () => void;
-  menu: RowMenuActions;
-}) {
-  const part = isOutstanding(invoice) && paidOf(invoice) > 0;
+/**
+ * One invoice in the dark list. The amount is the anchor on the right; the number, the customer and where it
+ * stands read down the left. A late invoice says so in plain words, set heavier and led by an icon, so it is
+ * found by the words and the shape, never by an edge marker or by colour alone.
+ */
+export function InvoiceRow({ invoice, now, active, onOpen }: { invoice: Invoice; now: number; active: boolean; onOpen: () => void }) {
+  const part = invoice.status === "PART_PAID" && invoice.totalMinor > 0;
+  const late = invoice.isOverdue;
   return (
-    <ContextMenu>
-      <ContextMenuTrigger asChild>
-        <li
-          className={cn(
-            "group/row flex h-16 items-center gap-2 rounded-2xl px-2 sm:gap-3 sm:px-3 transition-colors",
-            active ? "theme-light bg-[rgb(236_241_247/0.94)] shadow-[inset_1px_1px_0_rgb(255_255_255/0.9)]" : "hover:bg-white/[0.06]",
-          )}
-        >
-          <Checkbox aria-label={`Select ${invoice.number}`} checked={checked} onCheckedChange={(v) => onCheck(v === true)} />
-          <button
-            type="button"
-            data-invoice-row=""
-            onClick={onOpen}
-            onKeyDown={(e) => {
-              if (e.shiftKey && e.key === "F10") {
-                e.preventDefault();
-                const r = e.currentTarget.getBoundingClientRect();
-                e.currentTarget.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: r.left + 48, clientY: r.top + r.height / 2 }));
-              }
-            }}
-            aria-current={active ? "true" : undefined}
-            className="flex min-w-0 flex-1 items-center gap-2 self-stretch sm:gap-3 rounded-lg text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-          >
-            {/* On the narrowest phones the avatar gives its room to the number and name. */}
-            <span className="hidden min-[360px]:contents">
-              <PersonAvatar name={invoice.customerName} size="lg" />
+    <li
+      className={cn(
+        "relative rounded-2xl transition-colors motion-reduce:transition-none",
+        active ? "theme-light bg-[rgb(236_241_247/0.94)] shadow-[inset_1px_1px_0_rgb(255_255_255/0.9)]" : "hover:bg-white/[0.06]",
+        // A hairline between rows, inset so it stops short of the rounded ends; the open row needs none.
+        !active && "after:pointer-events-none after:absolute after:inset-x-3 after:bottom-0 after:h-px after:bg-foreground/[0.08] last:after:hidden",
+      )}
+    >
+      <button
+        type="button"
+        data-invoice-row=""
+        onClick={onOpen}
+        aria-current={active ? "true" : undefined}
+        className="grid min-h-[4.75rem] w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 rounded-2xl px-3 py-3 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+      >
+        <span className="grid min-w-0 gap-1">
+          <Truncate className="text-sm leading-tight font-medium nums">{invoice.number}</Truncate>
+          <Truncate className="text-xs leading-tight text-muted-foreground">{invoice.customerName}</Truncate>
+          <span className={cn("flex min-w-0 items-center gap-1 text-xs leading-tight nums", late ? "font-medium" : "text-muted-foreground")}>
+            {late ? <AlertCircle aria-hidden className="size-3.5 shrink-0" /> : null}
+            <span className="truncate">{standingLine(invoice, now)}</span>
+          </span>
+        </span>
+        <span className="grid min-w-0 content-between justify-items-end gap-2 self-stretch">
+          <span title={formatMoney(invoice.totalMinor)} className={cn("max-w-full truncate text-base leading-tight nums", late ? "font-semibold" : "font-medium")}>
+            {formatMoneyFit(invoice.totalMinor)}
+          </span>
+          {part ? (
+            <span role="img" aria-label={`${Math.round((invoice.paidMinor / invoice.totalMinor) * 100)}% paid`} className="block h-1 w-16 overflow-hidden rounded-full bg-current/15">
+              <span className="block h-full rounded-full bg-current" style={{ width: `${Math.min(100, (invoice.paidMinor / invoice.totalMinor) * 100)}%` }} />
             </span>
-            <span className="grid min-w-0 flex-1 gap-0.5">
-              <Truncate className="text-sm font-medium nums">{`# ${invoice.number}`}</Truncate>
-              <span className="truncate text-xs sm:hidden">{invoice.customerName}</span>
-              <span className="truncate text-xs text-muted-foreground nums">{statusLine(invoice, now)}</span>
-            </span>
-            <span className="hidden w-28 shrink-0 sm:block">
-              <InvoiceStatusLabel status={invoice.status} />
-            </span>
-            <span className="grid shrink-0 justify-items-end sm:w-28 text-sm nums">
-              <span title={formatMoney(invoice.totalMinor)} className="max-w-full truncate">
-                {formatMoneyFit(invoice.totalMinor)}
-              </span>
-              {part ? (
-                <span aria-label={`${Math.round((paidOf(invoice) / invoice.totalMinor) * 100)}% paid`} className="mt-1 block h-1 w-16 overflow-hidden rounded-full bg-current/15">
-                  <span className="block h-full rounded-full bg-current transition-[width] duration-500" style={{ width: `${(paidOf(invoice) / invoice.totalMinor) * 100}%` }} />
-                </span>
-              ) : null}
-            </span>
-          </button>
-        </li>
-      </ContextMenuTrigger>
-      <ContextMenuContent className="w-56">
-        <ContextMenuItem onSelect={onOpen}>Open</ContextMenuItem>
-        <ContextMenuItem onSelect={() => menu.preview(invoice)}>
-          <Printer aria-hidden />
-          Preview and print
-        </ContextMenuItem>
-        <ContextMenuItem disabled={invoice.status === "DRAFT"} onSelect={() => menu.copyLink(invoice)}>
-          <Link2 aria-hidden />
-          Copy payment link
-        </ContextMenuItem>
-        <ContextMenuSeparator />
-        <ContextMenuItem disabled={!isOutstanding(invoice)} onSelect={() => menu.remind(invoice)}>
-          <BellRing aria-hidden />
-          Send reminder
-        </ContextMenuItem>
-        <ContextMenuItem disabled={!isOutstanding(invoice)} onSelect={() => menu.payInFull(invoice)}>
-          <Check aria-hidden />
-          Paid in full ({formatMoney(balanceOf(invoice))})
-        </ContextMenuItem>
-      </ContextMenuContent>
-    </ContextMenu>
+          ) : null}
+          <span className="text-xs">
+            <span className="sr-only">Status: </span>
+            {/* A late invoice is told by "N days late" on the left; the word beside the amount is what it was before it went late. */}
+            <Status {...INVOICE_STATUS[invoice.status]} label={shortLabel(invoice.status)} className="h-auto text-xs" />
+          </span>
+        </span>
+      </button>
+    </li>
   );
 }
+
+/** The list has room for one short word; the full "Draft (not sent)" is on the detail. */
+const shortLabel = (s: Invoice["status"]) => (s === "DRAFT" ? "Draft" : INVOICE_STATUS[s].label);

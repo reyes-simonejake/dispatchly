@@ -1,275 +1,239 @@
-import { zodResolver } from "@hookform/resolvers/zod";
-import { BellRing, Copy, HandCoins, Link2, Printer, Send } from "lucide-react";
+import type { InvoiceDetail, Payment } from "@dispatchly/shared";
+import { useQuery } from "@tanstack/react-query";
+import { Ban, Printer, Send } from "lucide-react";
 import { useState } from "react";
-import { useForm } from "react-hook-form";
-import { toast } from "sonner";
-import { z } from "zod";
-import type { Invoice } from "@/api/types";
-import { AnimatedNumber } from "@/components/common/animated-number";
-import { iconButtonClass } from "@/components/common/icon-button";
-import { MorphIcon } from "@/components/common/morph-icon";
-import { PersonAvatar } from "@/components/common/person-avatar";
+import { Link } from "react-router";
+import { queries } from "@/api/queries";
+import { ErrorState } from "@/components/states/states";
 import { InvoiceStatusLabel } from "@/components/status";
 import { Button } from "@/components/ui/button";
-import { Field, FieldError, FieldLabel } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
-import { Popover, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { formatDay, formatFull, formatMoney, formatMoneyFit, formatWhen, VAT_RATE } from "@/lib/format";
+import { Skeleton } from "@/components/ui/skeleton";
+import { formatDay, formatDateTime, formatMoney } from "@/lib/format";
 import type { Lookups } from "@/lib/lookups";
-import { useFlash } from "@/lib/use-flash";
-import { useNow } from "@/lib/use-now";
+import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
-import { balanceOf, isOutstanding, paidOf, paymentLink } from "./shared";
+import { useNow } from "@/lib/use-now";
+import { standingLine } from "./shared";
+import { SendDialog } from "./send-dialog";
+import { VoidDialog } from "./void-dialog";
 
-export interface DetailActions {
-  remind: (ids: string[], onDone?: () => void) => void;
-  pay: (invoice: Invoice, amountMinor: number, onDone?: () => void) => void;
-  send: (id: string) => void;
-  preview: (invoice: Invoice) => void;
-  pending: boolean;
+const METHOD: Record<Payment["method"], string> = { CARD: "Card", BANK_TRANSFER: "Bank transfer", CASH: "Cash", OTHER: "Other" };
+const PAYMENT_STATE: Partial<Record<Payment["status"], string>> = { PENDING: "Not confirmed yet", FAILED: "Failed", REFUNDED: "Refunded" };
+
+/** Why voiding is not offered, in words, when money has been received. */
+export const VOID_BLOCKED = "Money was received on this invoice. Refund it before voiding.";
+
+interface Step {
+  at: string;
+  label: string;
+  note?: string;
+  key?: boolean;
 }
 
-/** Copy to the clipboard with a toast; the icon turns into a check for a moment. */
-export function useCopy() {
-  const [done, flash] = useFlash();
-  const copy = (text: string, what: string) =>
-    navigator.clipboard.writeText(text).then(
-      () => {
-        flash();
-        toast.success(`Copied the ${what}`, { description: text });
-      },
-      () => toast.error("Your browser didn’t let us copy. Select the text and copy it yourself."),
+/** What happened to this invoice, oldest first, drawn only from what the API returned. */
+function timelineOf(i: InvoiceDetail): Step[] {
+  const steps: Step[] = [{ at: i.createdAt, label: i.jobReference ? `Draft made from job ${i.jobReference}` : "Draft made" }];
+  if (i.issuedAt) steps.push({ at: i.issuedAt, label: "Marked as sent", note: i.dueAt ? `Due ${formatDay(i.dueAt)}` : undefined });
+  for (const p of i.payments) {
+    if (p.status === "SUCCEEDED" || p.status === "REFUNDED") steps.push({ at: p.paidAt ?? p.createdAt, label: `${p.kind === "DEPOSIT" ? "Deposit" : "Payment"} received: ${formatMoney(p.amountMinor)}`, note: METHOD[p.method] });
+  }
+  if (i.isOverdue && i.dueAt) steps.push({ at: i.dueAt, label: "Became overdue", key: true });
+  if (i.status === "PAID" && i.paidAt) steps.push({ at: i.paidAt, label: "Paid in full" });
+  if (i.voidedAt) steps.push({ at: i.voidedAt, label: "Voided", note: i.voidReason ?? undefined, key: true });
+  return steps.sort((a, b) => a.at.localeCompare(b.at));
+}
+
+function Row({ label, value, strong, muted }: { label: string; value: string; strong?: boolean; muted?: boolean }) {
+  return (
+    <div className={cn("flex items-baseline justify-between gap-4 text-sm", strong && "border-t border-border pt-2 text-base font-medium")}>
+      <dt className={cn(!strong && "text-muted-foreground")}>{label}</dt>
+      <dd className={cn("nums", muted && "text-muted-foreground")}>{value}</dd>
+    </div>
+  );
+}
+
+/** The sheet's header already names the invoice, so the body only repeats it on the wide side panel. */
+export function InvoiceDetailBody({ invoiceId, lk, onPreview, inSheet = false }: { invoiceId: string; lk: Lookups; onPreview: (invoice: InvoiceDetail) => void; inSheet?: boolean }) {
+  const { persona } = useSession();
+  const query = useQuery(queries.invoice(persona.id, invoiceId));
+  const [sending, setSending] = useState(false);
+  const [voiding, setVoiding] = useState(false);
+  const now = useNow();
+
+  if (query.isPending) {
+    return (
+      <div role="status" className="grid gap-3">
+        <span className="sr-only">Loading the invoice…</span>
+        <Skeleton className="h-16 rounded-xl" />
+        <Skeleton className="h-40 rounded-xl" />
+        <Skeleton className="h-28 rounded-xl" />
+      </div>
     );
-  return { done, copy };
-}
+  }
+  if (query.isError) return <ErrorState error={query.error} onRetry={() => void query.refetch()} what="this invoice" />;
 
-/** Record a payment: all of what's owed or part of it. Amount in pesos, checked against the balance. */
-function RecordPayment({ invoice, onPay, pending }: { invoice: Invoice; onPay: DetailActions["pay"]; pending: boolean }) {
-  const [open, setOpen] = useState(false);
-  const balance = balanceOf(invoice);
-  const Schema = z.object({
-    amount: z.coerce
-      .number({ error: "Enter an amount in pesos, like 1500." })
-      .positive("The amount must be more than 0.")
-      .max(balance / 100, `They only owe ${formatMoney(balance)}.`),
-  });
-  type Values = z.infer<typeof Schema>;
-  const form = useForm<z.input<typeof Schema>, unknown, Values>({ resolver: zodResolver(Schema), defaultValues: { amount: (balance / 100).toFixed(2) as unknown as number } });
-  const { errors } = form.formState;
-  const set = (minor: number) => form.setValue("amount", (minor / 100).toFixed(2) as unknown as number, { shouldValidate: true });
+  const i = query.data;
+  const canSend = i.status === "DRAFT";
+  const canVoid = i.status !== "VOID";
+  const blocked = i.paidMinor > 0;
+  const steps = timelineOf(i);
   return (
-    <Popover
-      open={open}
-      onOpenChange={(o) => {
-        setOpen(o);
-        if (o) form.reset({ amount: (balance / 100).toFixed(2) as unknown as number });
-      }}
-    >
-      <PopoverTrigger asChild>
-        <Button variant="outline" disabled={pending} className="active:scale-[0.98]">
-          <HandCoins aria-hidden />
-          Record payment
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent align="end" className="w-72">
-        <PopoverHeader>
-          <PopoverTitle>Record a payment</PopoverTitle>
-          <PopoverDescription className="nums">{invoice.customerName} still owes {formatMoney(balance)}.</PopoverDescription>
-        </PopoverHeader>
-        <form
-          noValidate
-          className="grid gap-3"
-          onSubmit={form.handleSubmit(({ amount }) => onPay(invoice, Math.round(amount * 100), () => setOpen(false)))}
-        >
-          <div className="flex gap-2" role="group" aria-label="Quick amounts">
-            <Button type="button" variant="secondary" size="sm" onClick={() => set(balance)}>
-              All of it
-            </Button>
-            <Button type="button" variant="secondary" size="sm" onClick={() => set(Math.round(balance / 2))}>
-              Half
-            </Button>
-          </div>
-          <Field data-invalid={Boolean(errors.amount)}>
-            <FieldLabel htmlFor={`pay-${invoice.id}`}>Amount paid (₱)</FieldLabel>
-            <Input id={`pay-${invoice.id}`} inputMode="decimal" autoFocus aria-invalid={Boolean(errors.amount)} {...form.register("amount")} />
-            <FieldError errors={[errors.amount]} />
-          </Field>
-          <Button type="submit" disabled={pending}>
-            Save payment
-          </Button>
-        </form>
-      </PopoverContent>
-    </Popover>
-  );
-}
-
-function ReminderButton({ invoice, actions }: { invoice: Invoice; actions: DetailActions }) {
-  const [done, flash] = useFlash(2200);
-  return (
-    <Button disabled={actions.pending || done} onClick={() => actions.remind([invoice.id], flash)} className="min-w-40 transition-[background-color,scale] active:scale-[0.98]">
-      <MorphIcon icon={BellRing} done={done} />
-      {done ? "Reminder sent" : "Send reminder"}
-    </Button>
-  );
-}
-
-export function InvoiceDetailBody({ invoice, lk, actions, inSheet = false }: { invoice: Invoice; lk: Lookups; actions: DetailActions; inSheet?: boolean }) {
-  const subtotal = Math.round(invoice.totalMinor / (1 + VAT_RATE));
-  const vat = invoice.totalMinor - subtotal;
-  const paid = paidOf(invoice);
-  const numberCopy = useCopy();
-  const linkCopy = useCopy();
-  const tiles = [
-    { label: "Cleaning work and supplies", minor: subtotal },
-    { label: `VAT at ${Math.round(VAT_RATE * 100)}%`, minor: vat },
-    { label: invoice.jobReference ? `From job ${invoice.jobReference}` : "Manual invoice", minor: invoice.totalMinor },
-  ];
-  const icon = iconButtonClass("md", "bg-card text-foreground hover:bg-accent active:scale-[0.96]");
-  return (
-    <div className="flex h-full flex-col gap-4">
+    <div className="flex flex-col gap-4">
       <div className={cn("flex flex-wrap items-start justify-between gap-4", inSheet && "hidden")}>
-        <div className="grid gap-1">
+        <div className="grid min-w-0 gap-1">
           <span className="text-sm text-muted-foreground">Invoice</span>
-          <div className="flex items-center gap-3">
-            <span className="text-[2rem] leading-none tracking-[-0.02em] nums"># {invoice.number}</span>
-            <InvoiceStatusLabel status={invoice.status} />
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <h2 className="text-[2rem] leading-none tracking-[-0.02em] break-all nums">{i.number}</h2>
+            <InvoiceStatusLabel status={i.status} overdue={i.isOverdue} />
           </div>
         </div>
         <div className="flex min-w-0 items-center gap-3">
-          <PersonAvatar name={invoice.customerName} size="lg" />
           <span className="grid min-w-0 leading-tight">
-            <span className="truncate text-sm font-medium">{invoice.customerName}</span>
-            <span className="truncate text-xs text-muted-foreground">Customer in {lk.city(invoice.cityId)}</span>
+            <span className="line-clamp-2 text-sm font-medium break-words [overflow-wrap:anywhere]">{i.customerName}</span>
+            <span className="truncate text-xs text-muted-foreground">{lk.city(i.cityId)}</span>
           </span>
         </div>
       </div>
-      <div className="@container grid gap-2">
-        <div className="grid gap-2 @md:grid-cols-3">
-          {tiles.map((t) => (
-            <div key={t.label} className="flex min-h-24 min-w-0 flex-col justify-between gap-3 rounded-xl bg-muted p-4">
-              <span title={formatMoney(t.minor)} className="truncate text-xl nums">{formatMoneyFit(t.minor)}</span>
-              <span className="truncate text-xs text-muted-foreground">{t.label}</span>
-            </div>
-          ))}
-        </div>
+
+      {/* The figure the sheet and the side pane agree on: what is still to pay, and where the invoice stands in words. */}
+      <div className="grid gap-1 px-1">
+        <p className="text-sm text-muted-foreground">{i.status === "PAID" ? "Paid" : i.status === "VOID" ? "Voided" : "Still to pay"}</p>
+        <p title={formatMoney(i.status === "PAID" ? i.totalMinor : i.amountDueMinor)} className="text-[2.25rem] leading-none tracking-[-0.03em] break-all nums">
+          {formatMoney(i.status === "PAID" ? i.totalMinor : i.status === "VOID" ? i.totalMinor : i.amountDueMinor)}
+        </p>
+        <p className={cn("text-sm nums", i.isOverdue ? "font-medium" : "text-muted-foreground")}>{standingLine(i, now)}</p>
       </div>
-      <dl className="grid grid-cols-3 gap-2 text-sm">
+
+      <dl className="grid grid-cols-2 gap-x-3 gap-y-3 px-1 text-sm sm:grid-cols-4">
         {[
-          { label: "Sent", value: formatDay(invoice.issuedAt) },
-          { label: "Due", value: formatDay(invoice.dueAt) },
-          {
-            label: invoice.status === "PAID" ? "Paid" : "Last reminder",
-            value: invoice.status === "PAID" ? formatDay(invoice.paidAt ?? invoice.dueAt) : invoice.lastReminderAt ? formatDay(invoice.lastReminderAt) : "None sent",
-          },
+          { label: "Made", value: formatDay(i.createdAt) },
+          { label: "Sent", value: i.issuedAt ? formatDay(i.issuedAt) : "Not sent yet" },
+          { label: "Due", value: i.dueAt ? formatDay(i.dueAt) : i.status === "DRAFT" ? "Set when sent" : "On receipt" },
+          i.voidedAt ? { label: "Voided", value: formatDay(i.voidedAt) } : { label: "Paid", value: i.paidAt ? formatDay(i.paidAt) : "Not yet" },
         ].map((d) => (
-          <div key={d.label} className="grid gap-0.5 px-1">
+          <div key={d.label} className="grid gap-0.5">
             <dt className="text-xs text-muted-foreground">{d.label}</dt>
             <dd className="nums">{d.value}</dd>
           </div>
         ))}
       </dl>
-      <InvoiceActivity invoice={invoice} />
-      <div className="mt-auto grid gap-4 rounded-xl bg-muted p-4">
-        <div className="flex flex-wrap items-end gap-x-8 gap-y-3">
-          {[
-            { label: "Total", minor: invoice.totalMinor },
-            { label: "Paid so far", minor: paid },
-            { label: "Still to pay", minor: balanceOf(invoice) },
-          ].map((t) => (
-            <div key={t.label} className="grid gap-0.5">
-              <span className="text-xs text-muted-foreground">{t.label}</span>
-              <AnimatedNumber value={t.minor} format={(n) => formatMoneyFit(Math.round(n))} className="text-base nums" />
-            </div>
+
+      <section aria-label="What is charged" className="surface-tile overflow-hidden">
+        <table className="w-full text-sm">
+          <caption className="sr-only">Lines on {i.number}</caption>
+          <thead>
+            <tr className="border-b border-border text-left text-xs text-muted-foreground">
+              <th scope="col" className="px-4 py-2.5 font-normal">What</th>
+              <th scope="col" className="w-14 px-2 py-2.5 text-right font-normal">Qty</th>
+              <th scope="col" className="px-4 py-2.5 text-right font-normal">Amount</th>
+            </tr>
+          </thead>
+          <tbody>
+            {i.lines.map((l) => (
+              <tr key={l.id} className="border-b border-border/60 align-top last:border-0">
+                <td className="max-w-0 min-w-0 px-4 py-3">
+                  <span className="line-clamp-3 break-words [overflow-wrap:anywhere]">{l.description}</span>
+                  {l.quantity > 1 ? <span className="block text-xs text-muted-foreground nums">{formatMoney(l.unitPriceMinor)} each</span> : null}
+                </td>
+                <td className="px-2 py-3 text-right nums">{l.quantity}</td>
+                <td className="px-4 py-3 text-right whitespace-nowrap nums">{formatMoney(l.lineTotalMinor)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <dl aria-label="Invoice totals" className="grid gap-1.5 border-t border-border p-4">
+          <Row label="Subtotal" value={formatMoney(i.subtotalMinor)} />
+          {i.discountMinor > 0 ? <Row label="Discount" value={`−${formatMoney(i.discountMinor)}`} /> : null}
+          <Row label={`VAT (${i.vatRateBps / 100}%)`} value={formatMoney(i.taxMinor)} />
+          <Row label="Total" value={formatMoney(i.totalMinor)} strong />
+          {i.paidMinor > 0 ? <Row label="Paid so far" value={`−${formatMoney(i.paidMinor)}`} muted /> : null}
+          {i.status === "VOID" ? <Row label="Amount due" value="Nothing, it is void" strong /> : <Row label="Amount due" value={formatMoney(i.amountDueMinor)} strong />}
+          {i.creditMinor > 0 ? <Row label="Paid over the total" value={formatMoney(i.creditMinor)} muted /> : null}
+        </dl>
+        {i.discountMinor > 0 && i.discountReason ? (
+          <p className="border-t border-border px-4 py-3 text-xs text-muted-foreground">
+            <span className="font-medium text-foreground">Why the discount:</span> <span className="break-words [overflow-wrap:anywhere]">{i.discountReason}</span> Only your team sees this. It is left off the customer’s copy.
+          </p>
+        ) : null}
+      </section>
+
+      {i.payments.length > 0 ? (
+        <section aria-label="Payments" className="grid gap-2 px-1">
+          <h3 className="text-sm text-muted-foreground">Payments</h3>
+          <ul className="grid gap-2">
+            {i.payments.map((p) => (
+              <li key={p.id} className="flex items-baseline justify-between gap-3 text-sm">
+                <span className="min-w-0">
+                  <span className="font-medium">{p.kind === "DEPOSIT" ? "Deposit" : "Payment"}</span>
+                  <span className="text-muted-foreground">
+                    {" "}
+                    · {METHOD[p.method]}
+                    {p.paidAt ? `, ${formatDay(p.paidAt)}` : ""}
+                    {PAYMENT_STATE[p.status] ? `, ${PAYMENT_STATE[p.status]?.toLowerCase()}` : ""}
+                  </span>
+                </span>
+                <span className="shrink-0 nums">{formatMoney(p.amountMinor)}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
+      <section aria-label="What happened" className="grid gap-3 px-1">
+        <h3 className="text-sm text-muted-foreground">What happened</h3>
+        <ol className="relative grid gap-3 before:absolute before:top-1.5 before:bottom-1.5 before:left-[3px] before:w-px before:bg-border">
+          {steps.map((s) => (
+            <li key={`${s.label}-${s.at}`} className="relative grid gap-0.5 pl-5 text-sm">
+              <span aria-hidden className={cn("absolute rounded-full", s.key ? "dot-accent top-1 left-[-2px] size-[11px]" : "top-1.5 left-0 size-[7px] bg-foreground")} />
+              <span className="flex items-baseline justify-between gap-4">
+                <span className={cn("min-w-0 break-words", s.key && "font-medium")}>{s.label}</span>
+                <time dateTime={s.at} className="shrink-0 text-xs whitespace-nowrap text-muted-foreground nums">
+                  {formatDateTime(s.at)}
+                </time>
+              </span>
+              {s.note ? <span className="text-xs break-words text-muted-foreground [overflow-wrap:anywhere]">{s.note}</span> : null}
+            </li>
           ))}
-          {paid > 0 && paid < invoice.totalMinor ? (
-            <span role="img" aria-label={`${Math.round((paid / invoice.totalMinor) * 100)}% paid`} className="mb-2 h-1.5 min-w-24 flex-1 overflow-hidden rounded-full bg-foreground/10">
-              <span className="block h-full rounded-full bg-foreground transition-[width] duration-500 ease-(--ease-out-soft)" style={{ width: `${(paid / invoice.totalMinor) * 100}%` }} />
-            </span>
+        </ol>
+      </section>
+
+      {i.jobId ? (
+        <p className="px-1 text-xs text-muted-foreground">
+          From job{" "}
+          <Link to={`/jobs?open=${i.jobId}`} className="text-foreground underline underline-offset-4">
+            {i.jobReference ?? "this job"}
+          </Link>
+          {i.quoteId ? ", copied from the accepted quote." : "."}
+        </p>
+      ) : null}
+
+      <div className="flex flex-wrap items-center gap-2 border-t border-border pt-4">
+        <Button variant="outline" onClick={() => onPreview(i)}>
+          <Printer aria-hidden />
+          Preview and print
+        </Button>
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+          {canVoid ? (
+            <Button variant="outline" disabled={blocked} aria-describedby={blocked ? `void-why-${i.id}` : undefined} onClick={() => setVoiding(true)}>
+              <Ban aria-hidden />
+              Void this invoice
+            </Button>
+          ) : null}
+          {canSend ? (
+            <Button onClick={() => setSending(true)}>
+              <Send aria-hidden />
+              Send invoice
+            </Button>
           ) : null}
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <button type="button" aria-label={`Copy ${invoice.number}`} onClick={() => void numberCopy.copy(invoice.number, "invoice number")} className={icon}>
-                <MorphIcon icon={Copy} done={numberCopy.done} />
-              </button>
-            </TooltipTrigger>
-            <TooltipContent>Copy the invoice number</TooltipContent>
-          </Tooltip>
-          {invoice.status !== "DRAFT" ? (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <button type="button" aria-label="Copy the payment link" onClick={() => void linkCopy.copy(paymentLink(invoice), "payment link")} className={icon}>
-                  <MorphIcon icon={Link2} done={linkCopy.done} />
-                </button>
-              </TooltipTrigger>
-              <TooltipContent>Copy the payment link to send by text or chat</TooltipContent>
-            </Tooltip>
-          ) : null}
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <button type="button" aria-label="Preview and print" onClick={() => actions.preview(invoice)} className={icon}>
-                <Printer aria-hidden />
-              </button>
-            </TooltipTrigger>
-            <TooltipContent>See it as the customer does, and print it</TooltipContent>
-          </Tooltip>
-          <div className="ml-auto flex flex-wrap items-center gap-2">
-            {isOutstanding(invoice) ? <RecordPayment invoice={invoice} onPay={actions.pay} pending={actions.pending} /> : null}
-            {invoice.status === "DRAFT" ? (
-              <Button disabled={actions.pending} onClick={() => actions.send(invoice.id)} className="active:scale-[0.98]">
-                <Send aria-hidden />
-                Send invoice
-              </Button>
-            ) : isOutstanding(invoice) ? (
-              <ReminderButton invoice={invoice} actions={actions} />
-            ) : null}
-          </div>
-        </div>
+        {canVoid && blocked ? (
+          <p id={`void-why-${i.id}`} className="basis-full text-xs text-muted-foreground">
+            {VOID_BLOCKED}
+          </p>
+        ) : null}
       </div>
+      <SendDialog invoice={i} open={sending} onOpenChange={setSending} />
+      <VoidDialog invoice={i} open={voiding} onOpenChange={setVoiding} />
     </div>
-  );
-}
-
-/** Relative time ("Yesterday, 9:29 PM") with the full timestamp on hover and focus. */
-function WhenText({ iso }: { iso: string }) {
-  const now = useNow();
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <time dateTime={iso} tabIndex={0} className="shrink-0 rounded text-xs whitespace-nowrap text-muted-foreground outline-none nums focus-visible:ring-3 focus-visible:ring-ring/50">
-          {formatWhen(iso, now)}
-        </time>
-      </TooltipTrigger>
-      <TooltipContent side="top">{formatFull(iso)}</TooltipContent>
-    </Tooltip>
-  );
-}
-
-/** What happened to this invoice, newest last. A real API would return an event log. */
-function InvoiceActivity({ invoice }: { invoice: Invoice }) {
-  const events: Array<{ at: string; label: string; key: boolean }> = [];
-  if (invoice.jobReference) events.push({ at: invoice.issuedAt, label: `Created from job ${invoice.jobReference}`, key: false });
-  if (invoice.status !== "DRAFT") events.push({ at: invoice.issuedAt, label: `Sent to ${invoice.customerName}`, key: false });
-  if (invoice.status === "OVERDUE" || (invoice.paidAt && invoice.paidAt > invoice.dueAt)) events.push({ at: invoice.dueAt, label: "Payment became late", key: invoice.status === "OVERDUE" });
-  if (invoice.lastReminderAt) events.push({ at: invoice.lastReminderAt, label: "Reminder sent", key: false });
-  if (invoice.status !== "PAID" && (invoice.paidMinor ?? 0) > 0) events.push({ at: invoice.lastReminderAt ?? invoice.issuedAt, label: `Part paid: ${formatMoney(invoice.paidMinor ?? 0)}`, key: false });
-  if (invoice.paidAt) events.push({ at: invoice.paidAt, label: "Paid in full", key: false });
-  if (events.length === 0) events.push({ at: invoice.issuedAt, label: "Written but not sent yet", key: false });
-  events.sort((a, b) => a.at.localeCompare(b.at));
-  return (
-    <section aria-label="Activity" className="grid gap-3 px-1">
-      <h3 className="text-sm text-muted-foreground">Activity</h3>
-      <ol className="relative grid gap-3 before:absolute before:top-1.5 before:bottom-1.5 before:left-[3px] before:w-px before:bg-border">
-        {events.map((e) => (
-          <li key={`${e.label}-${e.at}`} className="relative flex items-baseline justify-between gap-4 pl-5 text-sm animate-in fade-in-0 duration-300">
-            <span aria-hidden className={cn("absolute top-1 left-[-2px] rounded-full", e.key ? "dot-accent size-[11px]" : "top-1.5 left-0 size-[7px] bg-foreground")} />
-            <span className={cn(e.key && "font-medium")}>{e.label}</span>
-            <WhenText iso={e.at} />
-          </li>
-        ))}
-      </ol>
-    </section>
   );
 }

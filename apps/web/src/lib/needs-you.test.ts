@@ -7,7 +7,7 @@ const ago = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
 
 const lead = (id: string, slaDueAt: string, extra: Partial<Lead> = {}) =>
   ({ id, customerName: id, serviceId: "s", cityId: "c", assigneeId: "p", status: "NEW", createdAt: ago(5000), slaDueAt, ...extra }) as Lead;
-const invoice = (id: string, dueAt: string) => ({ id, number: id, customerName: id, cityId: "c", totalMinor: 100_00, status: "OVERDUE", dueAt, lastReminderAt: null }) as Invoice;
+const invoice = (id: string, dueAt: string) => ({ id, number: id, customerName: id, cityId: "c", totalMinor: 100_00, status: "SENT", isOverdue: true, dueAt, lastReminderAt: null }) as Invoice;
 const lk = { city: () => "San Isidoro", service: () => "Office clean", person: (id: string | null) => (id ? "Kiko Abad" : null) };
 
 describe("buildNeedsYou", () => {
@@ -19,7 +19,7 @@ describe("buildNeedsYou", () => {
       lk,
     );
     expect(items.map((i) => i.id)).toEqual(["long-wait", "short-wait", "late-45d", "late-2d", "unowned"]);
-    expect(items.map((i) => i.action)).toEqual(["Reply", "Reply", "Remind", "Remind", "Assign"]);
+    expect(items.map((i) => i.action)).toEqual(["Reply", "Reply", "Open", "Open", "Assign"]);
   });
 
   it("says what each one wants or owes, and where it stands", () => {

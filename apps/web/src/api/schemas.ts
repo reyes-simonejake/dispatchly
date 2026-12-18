@@ -56,18 +56,6 @@ export const NewJobForm = z.object({
 });
 export type NewJobForm = z.infer<typeof NewJobForm>;
 
-export const CreateInvoiceForm = z.object({
-  customerName: z.string().trim().min(2, "Enter who the invoice is for."),
-  cityId: z.string().min(1, "Choose a city."),
-  amount: z.coerce
-    .number({ error: "Enter an amount in pesos, like 3500." })
-    .positive("The amount must be more than 0.")
-    .max(250_000, "For more than ₱250,000, split it into smaller invoices."),
-  termsDays: z.coerce.number().int().min(0).max(60),
-  sendNow: z.boolean(),
-});
-export type CreateInvoiceForm = z.infer<typeof CreateInvoiceForm>;
-
 export const AddCustomerForm = z.object({
   name: z.string().trim().min(2, "Enter the customer's name."),
   phone,
@@ -92,7 +80,6 @@ export const QuickJobForm = NewJobForm.pick({ customerName: true, address: true,
 export type QuickJobForm = z.infer<typeof QuickJobForm>;
 
 export type CreateJobInput = Omit<NewJobForm, "date" | "time" | "price"> & { startsAt: string; priceMinor: number; endsAt?: string };
-export type CreateInvoiceInput = { customerName: string; cityId: string; totalMinor: number; termsDays: number; send: boolean };
 
 /**
  * The public booking form. Same limits as the contract's PublicLeadInput; city and service ids are not

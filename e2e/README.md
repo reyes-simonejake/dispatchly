@@ -25,6 +25,10 @@ tests/flows.spec.ts    mock scenarios, command palette, Today checklist gate, jo
 tests/phase3.spec.ts   Phase 3 on the mock: public quote, board DONE gate, clash and override, crew phone view, photo limits, no pricing for crew
                        (skips itself on a checkout without the Phase 3 web UI)
 tests/a11y.spec.ts     axe on Dashboard, Inquiries, Invoices and Today, light and dark
+tests/invoices.spec.ts Phase 4a invoice screens: tiles, tabs, search, paging, overdue first, create from a finished job (quoted, no quote,
+                       existing), send (0 to 90 days), void, the customer's printed copy, 360px, managers only and city scope
+fixtures/invoices-mock.ts  mock helpers: API calls as a persona, finished jobs for the three create paths, a voided invoice
+fixtures/shared.ts     the contract's own money rule (`computeInvoiceTotals`) imported from source, so tests never carry a second copy
 ```
 `tests/phase3.spec.ts` also covers the reopen-with-a-reason dialog (board and job sheet), real mouse drags on the calendar and the jobs board, and the
 "I'm finished waits for the last tick" regression on the slow-server scenario.
@@ -62,4 +66,5 @@ pnpm --filter @dispatchly/e2e e2e:real
 - `manager-screens.spec.ts`: real mouse drags on the calendar (move, clash, "Choose another time", "Book anyway" with a reason) and the jobs board, a booking from the sheet, and the regression for the sheet being wiped when the job list finishes loading (the list is held back with `page.route`).
 - `fixtures/jobs.ts`: API helpers (sign in, accepted quote, booked job at any time, crew finishing a job) and the owner connection used to move times and read audit rows.
 - Pointer drags use `page.mouse` in several steps (the calendar uses window pointer events, the board uses dnd-kit's PointerSensor with a 6 px activation distance); the calendar test waits for a block to stop sliding before grabbing it.
+- `invoices.spec.ts` (Phase 4a, PR #92 and #97) over HTTP on the real API plus one screen walk: create from a quoted job (lines, discount reason and totals equal the quote and `computeInvoiceTotals`), 409 `job_has_invoice` (names the first) and `job_not_done`, 422 `invoice_lines_from_quote`, send (0, 7 default, 14, 90 days exactly; 91 is 400), void (3 to 500 characters, final, 409 once paid), STAFF and partner team 403, other city 404 (same body as unknown), the seed (part-paid with a deposit, overdue filter, paging bounds) and the screens (Create invoice, preview without the discount reason, Send, Void, `Open INV-`). Every finished job is made from its own address (`ownAddress()`): a job takes about twenty calls and the per-address limit is 240 a minute. A job with no quote cannot be made over the API (every booking has one), so `job_has_no_quote` stays with the backend integration tests.
 - `redis.spec.ts` starts its own Redis and two API replicas behind a small round-robin balancer (no Docker) to check the shared limit, the 503 while Redis is down and the recovery. It skips unless `REDIS_SERVER_BIN` points at a `redis-server` binary. It stops only what it started.
