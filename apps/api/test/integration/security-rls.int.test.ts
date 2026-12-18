@@ -77,9 +77,13 @@ async function rolledBack<T>(context: Parameters<DbContextService["run"]>[0], wo
 async function cleanup() {
   const cos = { in: [ids.co, ids.other] };
   await owner.refreshToken.deleteMany({ where: { companyId: cos } });
-  await owner.payment.deleteMany({ where: { companyId: cos } });
-  await owner.invoiceLine.deleteMany({ where: { companyId: cos } });
-  await owner.invoice.deleteMany({ where: { companyId: cos } });
+  // Invoices, lines and payments are legal records: even the owner needs the explicit opt-in to delete them (test database only).
+  await owner.$transaction([
+    owner.$executeRaw`SET LOCAL dispatchly.allow_legal_delete = 'on'`,
+    owner.payment.deleteMany({ where: { companyId: cos } }),
+    owner.invoiceLine.deleteMany({ where: { companyId: cos } }),
+    owner.invoice.deleteMany({ where: { companyId: cos } }),
+  ]);
   await owner.checklistItem.deleteMany({ where: { companyId: cos } });
   await owner.jobAssignment.deleteMany({ where: { companyId: cos } });
   await owner.job.deleteMany({ where: { companyId: cos } });
@@ -167,18 +171,21 @@ beforeAll(async () => {
     ],
   });
   await owner.checklistItem.create({ data: { id: ids.chkA, companyId: ids.co, cityId: ids.cityA, jobId: ids.jobA, label: "Clean oven" } });
-  await owner.invoice.createMany({
-    data: [
-      { id: ids.invA, companyId: ids.co, cityId: ids.cityA, customerId: ids.custA, jobId: ids.jobA, number: "SEC-1", subtotalMinor: 100_000, totalMinor: 100_000 },
-      { id: ids.invB, companyId: ids.co, cityId: ids.cityB, customerId: ids.custB, jobId: ids.jobB, number: "SEC-2", subtotalMinor: 50_000, totalMinor: 50_000 },
-    ],
-  });
-  await owner.invoiceLine.create({
-    data: { id: ids.lineA, companyId: ids.co, cityId: ids.cityA, invoiceId: ids.invA, description: "Deep clean", quantity: 1, unitPriceMinor: 100_000, lineTotalMinor: 100_000 },
-  });
-  await owner.payment.create({
-    data: { id: ids.payA, companyId: ids.co, cityId: ids.cityA, invoiceId: ids.invA, amountMinor: 100_000, status: "SUCCEEDED" },
-  });
+  // One transaction: the database proves at COMMIT that subtotal = sum of lines and paidMinor = sum of payments.
+  await owner.$transaction([
+    owner.invoice.createMany({
+      data: [
+        { id: ids.invA, companyId: ids.co, cityId: ids.cityA, customerId: ids.custA, jobId: ids.jobA, subtotalMinor: 89_286, taxMinor: 10_714, totalMinor: 100_000, paidMinor: 100_000 },
+        { id: ids.invB, companyId: ids.co, cityId: ids.cityB, customerId: ids.custB, jobId: ids.jobB, subtotalMinor: 0, totalMinor: 0 },
+      ],
+    }),
+    owner.invoiceLine.create({
+      data: { id: ids.lineA, companyId: ids.co, cityId: ids.cityA, invoiceId: ids.invA, description: "Deep clean", quantity: 1, unitPriceMinor: 89_286, lineTotalMinor: 89_286 },
+    }),
+    owner.payment.create({
+      data: { id: ids.payA, companyId: ids.co, cityId: ids.cityA, invoiceId: ids.invA, amountMinor: 100_000, status: "SUCCEEDED", paidAt: new Date() },
+    }),
+  ]);
   await owner.lead.create({
     data: { id: ids.lead, companyId: ids.co, cityId: ids.cityA, serviceId: ids.svc, name: "Sec Lead", phone: "+63 900 000 0002", channel: "DIRECT" },
   });
@@ -199,7 +206,7 @@ describe("SEC-01: money tables and payouts are closed to field roles", () => {
 
   it("STAFF cannot insert an invoice, an invoice line or a payment", async () => {
     const base = { companyId: ids.co, cityId: ids.cityA };
-    const inv = await outcome(db.run(staffA, (tx) => tx.invoice.create({ data: { ...base, customerId: ids.custA, number: "FORGED", subtotalMinor: 1, totalMinor: 1 } })));
+    const inv = await outcome(db.run(staffA, (tx) => tx.invoice.create({ data: { ...base, customerId: ids.custA, subtotalMinor: 0, totalMinor: 0 } })));
     const line = await outcome(db.run(staffA, (tx) => tx.invoiceLine.create({ data: { ...base, invoiceId: ids.invA, description: "x", unitPriceMinor: 1, lineTotalMinor: 1 } })));
     const pay = await outcome(db.run(staffA, (tx) => tx.payment.create({ data: { ...base, invoiceId: ids.invA, amountMinor: 1, status: "SUCCEEDED" } })));
     expect([inv, line, pay]).toEqual([403, 403, 403]);
@@ -446,13 +453,13 @@ describe("SEC-05: foreign keys cannot cross a company or a city", () => {
   });
 
   it("an invoice cannot reference another company's customer or a job in another city", async () => {
-    const base = { companyId: ids.co, number: "X", subtotalMinor: 1, totalMinor: 1 };
+    const base = { companyId: ids.co, subtotalMinor: 0, totalMinor: 0 };
     const results = await Promise.all([
       fk(owner.invoice.create({ data: { ...base, cityId: ids.cityA, customerId: ids.otherCust } })),
       fk(owner.invoice.create({ data: { ...base, cityId: ids.cityA, customerId: ids.custA, jobId: ids.jobB } })),
     ]);
     expect(results.every((r) => r !== "ok")).toBe(true);
-    expect(await owner.invoice.count({ where: { number: "X" } })).toBe(0);
+    expect(await owner.invoice.count({ where: { customerId: ids.otherCust } })).toBe(0);
   });
 
   it("a payment cannot attach to an invoice of another city", async () => {
@@ -525,5 +532,39 @@ describe("SEC-07: the audit trail cannot be forged and routing decisions cannot 
     await owner.leadRoutingDecision.create({ data: { companyId: ids.co, cityId: ids.cityA, leadId, rule: "city+service" } });
     await owner.lead.delete({ where: { id: leadId } });
     expect(await owner.leadRoutingDecision.count({ where: { leadId } })).toBe(0);
+  });
+});
+
+describe("Phase 4a: database-owned invoice rules hold for the API login", () => {
+  const base = { companyId: ids.co, cityId: ids.cityA, customerId: ids.custA, subtotalMinor: 0, totalMinor: 0 };
+
+  it("the database assigns INV- numbers; a supplied number is refused; a rolled-back create burns none", async () => {
+    const first = await rolledBack(admin, async (tx) => (await tx.invoice.create({ data: base, select: { number: true } })).number);
+    const second = await rolledBack(admin, async (tx) => (await tx.invoice.create({ data: base, select: { number: true } })).number);
+    expect(first).toMatch(/^INV-\d{6}$/);
+    expect(second).toBe(first);
+    const forged = await outcome(db.run(admin, (tx) => tx.invoice.create({ data: { ...base, number: "FORGED" } })));
+    expect(forged).not.toBe("ok");
+  });
+
+  it("an invoice whose tax is not 12% of subtotal minus discount is refused, even for ADMIN", async () => {
+    const bad = await outcome(db.run(admin, (tx) => tx.invoice.create({ data: { ...base, subtotalMinor: 100_000, taxMinor: 0, totalMinor: 100_000 } })));
+    expect(bad).not.toBe("ok");
+  });
+
+  it("an invoice whose subtotal does not equal its lines is refused at commit", async () => {
+    const bad = await outcome(db.run(admin, (tx) => tx.invoice.create({ data: { ...base, subtotalMinor: 89_286, taxMinor: 10_714, totalMinor: 100_000 } })));
+    expect(bad).not.toBe("ok");
+  });
+
+  it.each([["ADMIN", admin], ["CITY_MANAGER", mgrA]] as const)("%s cannot hard-delete an invoice, a line or a payment", async (_n, who) => {
+    const results = await Promise.all([
+      outcome(db.run(who, (tx) => tx.payment.deleteMany({ where: { id: ids.payA } }))),
+      outcome(db.run(who, (tx) => tx.invoiceLine.deleteMany({ where: { id: ids.lineA } }))),
+      outcome(db.run(who, (tx) => tx.invoice.deleteMany({ where: { id: ids.invA } }))),
+    ]);
+    expect(results.every((r) => r !== "ok")).toBe(true);
+    expect(await owner.invoice.count({ where: { id: ids.invA } })).toBe(1);
+    expect(await owner.payment.count({ where: { id: ids.payA } })).toBe(1);
   });
 });
