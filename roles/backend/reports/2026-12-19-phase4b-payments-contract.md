@@ -83,3 +83,66 @@ None in this PR. Planned for the 4b API PR, with full detail in the doc:
 - **The design depends on db accepting option C.** If db or security prefer option A, the webhook service changes, but the pure functions do not.
 - **Stripe's minimum charge for PHP is not checked here.** A tiny amount due may be refused by Stripe and surface as 503 `payments_unavailable`. To be checked in the API PR.
 - **Asynchronous payment methods are out of scope.** The link is card only. Their events are handled, but they are not exercised end to end.
+
+## Amendment after the security review (same day)
+
+**Review:** `roles/security/reports/2026-12-19-phase4b-payments-design-review.md` (PR #101). The verdict was MERGE AFTER FIXES, with no Critical or High findings.
+
+I merged origin/main into this branch (normal merge, no force-push). The `payments.ts` contract is unchanged, so no response shape changed.
+
+### Design changes
+These are design text in `docs/PAYMENTS.md` and `handoffs/2026-12-19-backend-to-db-phase4b-payments.md`.
+
+- **SEC-43 (Medium): idempotency replay is now bound to the route, the target and the caller.**
+  - The request hash covers the method, the route template, the path id and the canonical body.
+  - Each row stores `createdById`.
+  - The company, role and city checks on the named target run **before** the key lookup.
+  - The lookup is filtered by company and caller.
+  - A replay is returned only when the hash and the target both match; otherwise it is 422.
+  - Keys are unique per `(companyId, createdById, idempotencyKey)` on payments and refunds.
+  - This applies to pay links, manual payments and refunds.
+- **SEC-44 (Medium): the database now checks the event facts itself.**
+  - `begin` takes the normalized event facts. It stores them on the `webhook_events` row, together with the locked ids and `txid_current()`. The GUC is gone.
+  - `apply` reads that row (same txid, not yet processed) and re-checks every decision against the stored facts. The full table is in §4.
+    - Example: `PAYMENT_SUCCEEDED` is accepted only for CHECKOUT_PAID, with a PENDING card payment, the same amount, PHP, and the same intent.
+    - Any disagreement raises 42501, which becomes 500, which gets logged.
+  - INSERT and UPDATE on `webhook_events` are revoked from `dispatchly_app`.
+  - "Why this is safe" is rewritten.
+- **SEC-45 (Low): the sweeper never runs as SYSTEM.**
+  - "No user context" is now documented as a correctness gate, not a security boundary.
+  - The sweeper runs in no-context transactions through the shared `PaymentEventService`.
+  - A new function, `app_sweep_card_payments(now)`, needs no ids.
+  - The sweeper keeps only `events.list` results that match the session and are not livemode.
+- **SEC-46 (Low): lookups are pinned.**
+  - The refund lookup is pinned to the locked payment, and the kind must match the ref prefix.
+  - The payment lookup filters `method = 'CARD' AND kind = 'PAYMENT'`.
+  - A new `payments.reference` column holds manual bank references. They never go into `providerRef`.
+  - New prefix CHECKs.
+  - Amount and currency are frozen once `providerRef` is set.
+- **SEC-47 (Low): the front door order is fixed.** The rate limiter, then `express.raw`, are mounted on the one route before `setup-app.ts:22`. A 40 KB event test is added to the checklist.
+- **SEC-48 (Low): audit rows are specified** for pay link created, reused and cancelled; manual payment; refund requested and refused; and anomaly resolved.
+
+### Also from the review answers
+- A unique violation inside `apply` becomes NOOP plus a DUPLICATE anomaly, and returns 200.
+- Never log `err.body`, `StripeError.raw` or the signature header.
+- `PAYMENT_RETURN_URL` is validated at boot: https only (http allowed for localhost), no userinfo, query or fragment, and never built from the request. It points at a public thank-you page.
+- The refund `re_` id is stored with a compare-and-set.
+- A Stripe timeout leaves the refund PENDING and returns 202. Only an explicit refusal sets FAILED.
+- Checkout is created without promotion codes, adaptive pricing, automatic tax, adjustable quantity or `customer_email`.
+- The design doc has a new §14 with the 12-item DB and 12-item API acceptance checklists. The QA handoff gains cases 17 to 25.
+
+### Secret scan (CI gitleaks, rule `stripe-access-token`)
+- **Problem:** the `stripeConfigProblems` tests contained literal key-shaped fixtures.
+- **Fix:** they are now built at run time, with `[prefix, mode, "x".repeat(24)].join("_")`. I also added a test that a trailing newline is refused.
+- **Other files:** I checked the docs, handoffs and this report for key-shaped examples. They now use only bare prefixes or `<redacted>` placeholders.
+- **`.gitleaksignore`:** not touched.
+- **Scan results** (`docker run zricethezav/gitleaks:latest detect --no-git`):
+  - Whole worktree: no leaks found.
+  - `packages/shared/src`, `docs` and `handoffs` scanned on their own, so the root `.gitleaksignore` does not apply: no leaks found in each.
+  - Control: the previous `payments.test.ts` (from HEAD before this fix) scanned alone shows **3 leaks**, so the scanner does catch the old fixtures.
+- **History:** the old literals remain in an earlier commit on this branch. History was not rewritten; the coordinator will squash-merge.
+
+### Verified after the amendment
+- `pnpm test`: shared 234 passed, api 551 passed, web 74 passed (74 after merging main).
+- `pnpm typecheck`: clean.
+- `pnpm lint`: 0 errors. The warnings are in files this PR does not touch.
