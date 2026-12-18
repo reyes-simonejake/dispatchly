@@ -38,7 +38,7 @@ const PAGE = 8;
 
 const STATUS_WORDS: Record<Invoice["status"], string> = { DRAFT: "Draft (not sent)", SENT: "Sent", PART_PAID: "Part paid", PAID: "Paid", VOID: "Void" };
 
-function InvoicesWorkspace({ invoices }: { invoices: Invoice[] }) {
+function InvoicesWorkspace({ invoices, everything }: { invoices: Invoice[]; everything: Invoice[] }) {
   const { cityScope } = useSession();
   const lk = useLookups();
   const now = useNow();
@@ -79,7 +79,8 @@ function InvoicesWorkspace({ invoices }: { invoices: Invoice[] }) {
   return (
     <>
       <InvoicesHeader onExport={exportCsv} />
-      <Summary invoices={invoices} now={now} seg={seg} onShow={showSegment} />
+      {/* The summary is about the whole book, so it does not move while you search; only the list below does. */}
+      <Summary invoices={everything} now={now} seg={seg} onShow={showSegment} />
 
       <div className="flex flex-wrap items-center gap-2">
         <div className="min-w-0 flex-1 basis-40 sm:flex-none sm:basis-auto">
@@ -187,7 +188,23 @@ function InvoicesSkeleton() {
       <span className="sr-only">Loading invoices…</span>
       <Skeleton className="h-44 rounded-(--radius-card-size) bg-card lg:h-36" />
       <Skeleton className="h-10 rounded-full bg-card" />
-      <Skeleton className="h-[38rem] rounded-(--radius-card-size) bg-card" />
+      <div className="theme-dark glass-smoke grid gap-1 rounded-(--radius-card-size) p-3 sm:p-6">
+        <Skeleton className="mb-2 h-5 w-32 rounded-md" />
+        <Skeleton className="mb-3 h-9 rounded-full" />
+        {Array.from({ length: 6 }, (_, i) => (
+          <div key={i} className="flex h-[4.75rem] items-center justify-between gap-6 px-3">
+            <div className="grid gap-2">
+              <Skeleton className="h-4 w-28 rounded-md" />
+              <Skeleton className="h-3 w-36 rounded-md" />
+              <Skeleton className="h-3 w-20 rounded-md" />
+            </div>
+            <div className="grid justify-items-end gap-2">
+              <Skeleton className="h-4 w-20 rounded-md" />
+              <Skeleton className="h-3 w-10 rounded-md" />
+            </div>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
@@ -197,6 +214,8 @@ function InvoicesScreen() {
   const [params] = useSearchParams();
   const q = params.get("q") ?? "";
   const query = useQuery(queries.invoices(scope, q));
+  // Same key (so one request) when nothing is typed.
+  const whole = useQuery(queries.invoices(scope));
   const withHeader = (node: ReactNode) => (
     <>
       <InvoicesHeader />
@@ -223,7 +242,7 @@ function InvoicesScreen() {
         />,
       )}
     >
-      {(invoices) => <InvoicesWorkspace invoices={invoices.items} />}
+      {(invoices) => <InvoicesWorkspace invoices={invoices.items} everything={whole.data?.items ?? invoices.items} />}
     </QueryView>
   );
 }
