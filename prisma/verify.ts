@@ -10,7 +10,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { PrismaClient } from "@prisma/client";
-import { computeTotals, LEGACY_DISCOUNT_REASON, VAT_RATE_BPS } from "@dispatchly/shared";
+import { bpsOfMinor, computeInvoiceTotals, computeTotals, invoiceLinesFromQuote, invoiceStatusAfterPayments, LEGACY_DISCOUNT_REASON, PaymentKind, RefundKind, RefundStatus, taxMinor, VAT_RATE_BPS, type QuoteLine } from "@dispatchly/shared";
 import { isLocalTarget } from "./db-reset.ts";
 
 const prisma = new PrismaClient();
@@ -423,8 +423,8 @@ async function main() {
     await exec(tx, `UPDATE job_assignments SET "payoutMinor" = 50000 WHERE "jobId" = $1::uuid AND "userId" = $2::uuid`, fx.jobId, fx.staffId);
     await forceStatus(tx, fx.jobId, jobStatus);
   };
-  const insertPayment = `INSERT INTO payments (id, "companyId", "cityId", "invoiceId", "amountMinor", status, "updatedAt")
-                         VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3::uuid, 10000, 'SUCCEEDED', now())`;
+  const insertPayment = `INSERT INTO payments (id, "companyId", "cityId", "invoiceId", "amountMinor", status, "paidAt", "updatedAt")
+                         VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3::uuid, 10000, 'SUCCEEDED', now(), now())`;
   const FIELD_ROLES = [["STAFF", ctxStaff], ["SUBCONTRACTOR", ctxCrew]] as const;
 
   console.log("\nSEC-01 money tables and payouts");
@@ -441,7 +441,7 @@ async function main() {
         await expectFail(tx, `${role} inserts a payment`, insertPayment, "row-level security", co.id, fx.cityId, fx.invoiceId);
         assert((await exec(tx, `UPDATE invoices SET "subtotalMinor" = 1, "totalMinor" = 1`)) === 0, `${role} rewrote an invoice total`);
         assert((await exec(tx, `UPDATE payments SET status = 'SUCCEEDED'`)) === 0, `${role} changed a payment`);
-        assert((await exec(tx, `DELETE FROM invoice_lines`)) === 0, `${role} deleted invoice lines`);
+        await expectFail(tx, `${role} deletes invoice lines`, `DELETE FROM invoice_lines`, "permission denied"); // no DELETE privilege since Phase 4a
       }
     });
   });
@@ -734,7 +734,7 @@ async function main() {
       await expectFail(tx, "job -> other company's service", job(j!.customerId, j!.addressId, BS), "foreign key");
       await exec(tx, job(j!.customerId, j!.addressId, j!.serviceId)); // the same insert with its own company's rows is fine
       await expectFail(tx, "assignment -> other company's user", `INSERT INTO job_assignments (id, "companyId", "cityId", "jobId", "userId") VALUES (gen_random_uuid(), '${co.id}', '${fx.cityId}', '${fx.jobId}', '${BU}')`, "foreign key");
-      await expectFail(tx, "other company's invoice for this company's job", `INSERT INTO invoices (id, "companyId", "cityId", "customerId", "jobId", number, "subtotalMinor", "totalMinor", "updatedAt") VALUES (gen_random_uuid(), '${B}', '${BC}', '${BCU}', '${fx.jobId}', 'INV-X', 100, 100, now())`, "foreign key");
+      await expectFail(tx, "other company's invoice for this company's job", `INSERT INTO invoices (id, "companyId", "cityId", "customerId", "jobId", "subtotalMinor", "totalMinor", "updatedAt") VALUES (gen_random_uuid(), '${B}', '${BC}', '${BCU}', (SELECT j.id FROM jobs j WHERE NOT EXISTS (SELECT 1 FROM invoices i WHERE i."jobId" = j.id) LIMIT 1), 0, 0, now())`, "foreign key");
       await expectFail(tx, "refresh token -> other company's user", `INSERT INTO refresh_tokens (id, "companyId", "userId", "familyId", "tokenHash", "expiresAt") VALUES (gen_random_uuid(), '${co.id}', '${BU}', gen_random_uuid(), '${"d".repeat(64)}', now() + interval '1 day')`, "foreign key");
     });
   });
@@ -2980,6 +2980,627 @@ async function main() {
       const rows = await q(tx, `SELECT id FROM addresses WHERE id = '${f.own}'`);
       assert(rows.length === 0, "a subcontractor with no job at this address can read it");
     });
+  });
+
+  // ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+  console.log("\nPhase 4a: invoices, lines, payments, refunds (20261218000100_invoices_payments_refunds)");
+  // ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+  const coId = co.id;
+  const sqlLit = (v: unknown) => (v === null || v === undefined ? "NULL" : typeof v === "number" ? String(v) : `'${String(v).replace(/'/g, "''")}'`);
+  const XI = (n: number) => `00000000-0000-4000-8000-0000000a${String(n).padStart(4, "0")}`;
+  const D0 = "2026-01-02T00:00:00Z", D1 = "2099-01-09T00:00:00Z";
+  const fxCity = fx.cityId;
+  const [c1, c2] = await prisma.$queryRawUnsafe<{ id: string }[]>(`SELECT id FROM customers WHERE "cityId" = $1::uuid AND "deletedAt" IS NULL ORDER BY id LIMIT 2`, fxCity);
+  const [qA, qB] = await prisma.$queryRawUnsafe<{ id: string }[]>(
+    `SELECT q.id FROM quotes q WHERE q."cityId" = $1::uuid AND NOT EXISTS (SELECT 1 FROM bookings b WHERE b."quoteId" = q.id) AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i."quoteId" = q.id) ORDER BY q.id LIMIT 2`, fxCity);
+  const [freeJob] = await prisma.$queryRawUnsafe<{ id: string; cityId: string; customerId: string }[]>(
+    `SELECT j.id, j."cityId", j."customerId" FROM jobs j WHERE NOT EXISTS (SELECT 1 FROM invoices i WHERE i."jobId" = j.id) AND j."cityId" = $1::uuid ORDER BY j.id LIMIT 1`, fxCity);
+  assert(c1 && c2 && qA && qB && freeJob, "Phase 4a fixtures: need two customers, two quotes and a job without an invoice in one city");
+  const mgrOther = await userIn("CITY_MANAGER", fx.otherCityId);
+  const ctxMgrOther = { companyId: coId, userId: mgrOther, cityIds: [fx.otherCityId] };
+  const ctxSystem = { companyId: coId };
+
+  type Inv = Partial<{ id: string; cityId: string; customerId: string; jobId: string | null; quoteId: string | null; status: string; sub: number; disc: number; reason: string | null;
+    bps: number; tax: number; total: number; paid: number; issued: string | null; due: string | null; paidAt: string | null; voidedAt: string | null; voidReason: string | null;
+    currency: string; deletedAt: string | null; number: string }>;
+  function invSql(o: Inv = {}) {
+    const status = o.status ?? "DRAFT", sub = o.sub ?? 1000, disc = o.disc ?? 0, bps = o.bps ?? VAT_RATE_BPS;
+    const tax = o.tax ?? taxMinor(sub - disc, bps), total = o.total ?? sub + tax - disc;
+    const sent = ["SENT", "PART_PAID", "PAID"].includes(status);
+    const pick = <K extends keyof Inv>(k: K, d: Inv[K]) => (k in o ? o[k] : d);
+    const cols: [string, unknown][] = [
+      ["id", o.id ?? XI(1)], ["companyId", coId], ["cityId", o.cityId ?? fxCity], ["customerId", o.customerId ?? c1!.id], ["jobId", pick("jobId", null)], ["quoteId", pick("quoteId", null)],
+      ["status", status], ["subtotalMinor", sub], ["discountMinor", disc], ["discountReason", pick("reason", disc > 0 ? "Loyalty discount" : null)], ["vatRateBps", bps],
+      ["taxMinor", tax], ["totalMinor", total], ["paidMinor", o.paid ?? 0], ["issuedAt", pick("issued", sent ? D0 : null)], ["dueAt", pick("due", sent ? D1 : null)],
+      ["paidAt", pick("paidAt", status === "PAID" ? D0 : null)], ["voidedAt", pick("voidedAt", status === "VOID" ? D0 : null)], ["voidReason", pick("voidReason", status === "VOID" ? "Duplicate invoice" : null)],
+      ["currency", o.currency ?? "PHP"], ["deletedAt", pick("deletedAt", null)], ["updatedAt", "2026-01-02T00:00:00Z"],
+    ];
+    if ("number" in o) cols.push(["number", o.number]);
+    return `INSERT INTO invoices (${cols.map(([c]) => `"${c}"`).join(", ")}) VALUES (${cols.map(([c, v]) => (c === "status" ? `${sqlLit(v)}::"InvoiceStatus"` : sqlLit(v))).join(", ")})`;
+  }
+  type Line = Partial<{ id: string; invoiceId: string; sort: number; qty: number; unit: number; total: number; desc: string; priceItemId: string | null; cityId: string }>;
+  function lineSql(o: Line = {}) {
+    const qty = o.qty ?? 1, unit = o.unit ?? 1000;
+    return `INSERT INTO invoice_lines (id, "companyId", "cityId", "invoiceId", "priceItemId", description, quantity, "unitPriceMinor", "lineTotalMinor", sort)
+            VALUES (${sqlLit(o.id ?? XI(100 + (o.sort ?? 0)))}, '${coId}', '${o.cityId ?? fxCity}', '${o.invoiceId ?? XI(1)}', ${sqlLit(o.priceItemId ?? null)}, ${sqlLit(o.desc ?? "Deep clean")}, ${qty}, ${unit}, ${o.total ?? qty * unit}, ${o.sort ?? 0})`;
+  }
+  type Pay = Partial<{ id: string; invoiceId: string | null; quoteId: string | null; kind: string; status: string; amount: number; refunded: number; method: string; paidAt: string | null; providerRef: string | null; currency: string; cityId: string }>;
+  function paySql(o: Pay = {}) {
+    const status = o.status ?? "SUCCEEDED";
+    const cols: [string, unknown][] = [
+      ["id", o.id ?? XI(200)], ["companyId", coId], ["cityId", o.cityId ?? fxCity], ["invoiceId", "invoiceId" in o ? o.invoiceId : XI(1)], ["quoteId", o.quoteId ?? null], ["kind", o.kind ?? "PAYMENT"],
+      ["status", status], ["method", o.method ?? "BANK_TRANSFER"], ["amountMinor", o.amount ?? 500], ["refundedMinor", o.refunded ?? 0],
+      ["providerRef", "providerRef" in o ? o.providerRef : null], ["paidAt", "paidAt" in o ? o.paidAt : ["SUCCEEDED", "REFUNDED"].includes(status) ? D0 : null], ["currency", o.currency ?? "PHP"], ["updatedAt", D0],
+    ];
+    return `INSERT INTO payments (${cols.map(([c]) => `"${c}"`).join(", ")}) VALUES (${cols.map(([c, v]) => (c === "status" ? `${sqlLit(v)}::"PaymentStatus"` : c === "kind" ? `${sqlLit(v)}::"PaymentKind"` : c === "method" ? `${sqlLit(v)}::"PaymentMethod"` : sqlLit(v))).join(", ")})`;
+  }
+  type Ref = Partial<{ id: string; paymentId: string; status: string; amount: number; kind: string; reason: string | null; providerRef: string | null; succeededAt: string | null; cityId: string }>;
+  function refSql(o: Ref = {}) {
+    const status = o.status ?? "PENDING";
+    return `INSERT INTO refunds (id, "companyId", "cityId", "paymentId", kind, status, "amountMinor", reason, "providerRef", "succeededAt")
+            VALUES (${sqlLit(o.id ?? XI(300))}, '${coId}', '${o.cityId ?? fxCity}', '${o.paymentId ?? XI(200)}', '${o.kind ?? "REFUND"}'::"RefundKind", '${status}'::"RefundStatus", ${o.amount ?? 200},
+                    ${"reason" in o ? sqlLit(o.reason) : sqlLit("Customer cancelled")}, ${sqlLit(o.providerRef ?? null)}, ${"succeededAt" in o ? sqlLit(o.succeededAt) : status === "SUCCEEDED" ? sqlLit(D0) : "NULL"})`;
+  }
+  /** A DRAFT invoice (subtotal 1000, one line of 1000) moved to SENT: the way the API creates and sends one. */
+  const sentInvoice = async (tx: Tx, o: Inv = {}) => {
+    await exec(tx, invSql({ ...o, status: "DRAFT" }));
+    await exec(tx, lineSql({ invoiceId: o.id ?? XI(1), unit: o.sub ?? 1000, cityId: o.cityId }));
+    await exec(tx, `UPDATE invoices SET status = 'SENT', "issuedAt" = '${D0}', "dueAt" = '${D1}' WHERE id = '${o.id ?? XI(1)}'`);
+  };
+  const asRole = async (tx: Tx, role: string, ctx: Parameters<typeof as>[2]) => { await exec(tx, "RESET ROLE"); await as(tx, role, ctx); };
+  const okAt = async (tx: Tx, sql: string) => { await exec(tx, "SAVEPOINT okp"); try { await exec(tx, sql); } finally { await exec(tx, "ROLLBACK TO SAVEPOINT okp"); } };
+  /** The statements run, then every deferred constraint is checked now (what COMMIT does). expect = null means it must pass. */
+  const atCommit = async (tx: Tx, label: string, stmts: string[], expect: string | null) => {
+    await exec(tx, "SAVEPOINT atc");
+    let err: unknown;
+    try { for (const s of stmts) await exec(tx, s); await exec(tx, "SET CONSTRAINTS ALL IMMEDIATE"); } catch (e) { err = e; }
+    await exec(tx, "ROLLBACK TO SAVEPOINT atc");
+    await exec(tx, "SET CONSTRAINTS ALL DEFERRED");
+    const text = err ? `${(err as { meta?: { code?: string } }).meta?.code ?? ""} ${(err as Error).message}` : "";
+    if (expect === null) assert(!err, `${label}: expected to pass at commit, got ${text.slice(0, 240)}`);
+    else { assert(err, `${label}: expected "${expect}" at commit but it passed`); assert(text.includes(expect), `${label}: expected "${expect}", got ${text.slice(0, 240)}`); }
+  };
+  /** A second company with a city and a customer, to prove numbers and keys do not cross tenants. */
+  const B4 = "00000000-0000-4000-8000-00000000b4b0", B4C = "00000000-0000-4000-8000-00000000b4b1", B4U = "00000000-0000-4000-8000-00000000b4b2",
+    B4S = "00000000-0000-4000-8000-00000000b4b3", B4P = "00000000-0000-4000-8000-00000000b4b4";
+  const companyB = async (tx: Tx) => {
+    await exec(tx, `INSERT INTO companies (id, name, slug, "updatedAt") VALUES ('${B4}', 'Fourth Co', 'fourth-co-p4', now())`);
+    await exec(tx, `INSERT INTO cities (id, "companyId", name, slug, "updatedAt") VALUES ('${B4C}', '${B4}', 'Fourth City', 'fourth-city', now())`);
+    await exec(tx, `INSERT INTO customers (id, "companyId", "cityId", name, phone, "phoneNorm", "updatedAt") VALUES ('${B4U}', '${B4}', '${B4C}', 'Fourth Customer', '+63 900 000 0004', '+639000000004', now())`);
+  };
+
+  console.log("  schema shape");
+  await check("enums PaymentKind, RefundKind, RefundStatus mirror the shared enums value for value", async () => {
+    for (const [name, shared] of [["PaymentKind", PaymentKind.options], ["RefundKind", RefundKind.options], ["RefundStatus", RefundStatus.options]] as const) {
+      const rows = await prisma.$queryRawUnsafe<{ v: string }[]>(`SELECT e.enumlabel v FROM pg_enum e JOIN pg_type t ON t.oid = e.enumtypid WHERE t.typname = $1 ORDER BY e.enumsortorder`, name);
+      assert(JSON.stringify(rows.map((r) => r.v)) === JSON.stringify(shared), `${name}: ${js(rows)} vs ${js(shared)}`);
+    }
+  });
+  await check("money columns are integer, timestamps are timestamptz, no numeric or float money anywhere on the four tables", async () => {
+    const rows = await prisma.$queryRawUnsafe<{ t: string; c: string; ty: string }[]>(
+      `SELECT table_name t, column_name c, data_type ty FROM information_schema.columns WHERE table_name IN ('invoices','invoice_lines','payments','refunds')
+        AND (column_name ILIKE '%minor' OR data_type IN ('numeric','real','double precision','money'))`);
+    assert(rows.length === 10 && rows.every((r) => r.ty === "integer" && r.c.endsWith("Minor")), js(rows)); // 5 on invoices, 2 on lines, 2 on payments, 1 on refunds
+    const ts = await prisma.$queryRawUnsafe<{ c: string; ty: string }[]>(`SELECT column_name c, data_type ty FROM information_schema.columns WHERE table_name IN ('invoices','payments','refunds','webhook_events') AND column_name ~ 'At$'`);
+    assert(ts.length >= 12 && ts.every((r) => r.ty === "timestamp with time zone"), js(ts));
+  });
+
+  console.log("  invoice number");
+  await check("INV-000123 is assigned by the database: sequential per company, gap-free on rollback, independent per company, never supplied, never changed", async () => {
+    await rolledBack(async (tx) => {
+      const [{ last }] = await q<{ last: number }>(tx, `SELECT "last" FROM company_counters WHERE "companyId" = '${coId}' AND key = 'invoice_number'`) as [{ last: number }];
+      const pad = (n: number) => `INV-${String(n).padStart(6, "0")}`;
+      const num = async (id: string) => (await q<{ number: string }>(tx, `SELECT number FROM invoices WHERE id = '${id}'`))[0]!.number;
+      await exec(tx, invSql({ id: XI(1) })); assert((await num(XI(1))) === pad(last + 1), `first: ${await num(XI(1))}`);
+      await exec(tx, invSql({ id: XI(2) })); assert((await num(XI(2))) === pad(last + 2), "second is the next number");
+      await exec(tx, "SAVEPOINT burn"); await exec(tx, invSql({ id: XI(3) })); await exec(tx, "ROLLBACK TO SAVEPOINT burn");
+      await exec(tx, invSql({ id: XI(4) })); assert((await num(XI(4))) === pad(last + 3), "a rolled-back insert did not use up a number");
+      await expectFail(tx, "supplied number", invSql({ id: XI(5), number: "INV-999999" }), "generated by the database");
+      await expectFail(tx, "supplied number on a DRAFT update", `UPDATE invoices SET number = 'INV-000001' WHERE id = '${XI(1)}'`, "never changes");
+      await companyB(tx);
+      await exec(tx, invSql({ id: XI(6) }).replace(`'${coId}'`, `'${B4}'`).replace(`'${fxCity}'`, `'${B4C}'`).replace(`'${c1!.id}'`, `'${B4U}'`));
+      assert((await num(XI(6))) === "INV-000001", "another company starts at INV-000001 (its own counter)");
+      const dupe = await q<{ n: bigint }>(tx, `SELECT count(*) n FROM (SELECT 1 FROM invoices GROUP BY "companyId", number HAVING count(*) > 1) d`);
+      assert(Number(dupe[0]!.n) === 0, "duplicate invoice numbers inside one company");
+    });
+  });
+
+  console.log("  invoice CHECKs");
+  await check("tax is per invoice, half away from zero, and agrees with taxMinor() and computeInvoiceTotals() (12%, 5%, 0%, 100%, with a discount)", async () => {
+    const cases: [number, number, number][] = [[0, 1200, 0], [1, 1200, 0], [5, 1200, 0], [10, 500, 0], [30, 500, 0], [50, 500, 0], [70, 500, 0], [41667, 1200, 0], [99999, 1200, 0], [12345, 0, 0], [777, 10000, 0], [10000, 1200, 1500], [10001, 500, 1]];
+    await rolledBack(async (tx) => {
+      for (const [sub, bps, disc] of cases) {
+        const t = computeInvoiceTotals({ lines: [{ quantity: 1, unitPriceMinor: sub }], discountMinor: disc, vatRateBps: bps });
+        assert(t.taxMinor === taxMinor(sub - disc, bps), `shared functions disagree at ${sub}/${bps}`);
+        const row = { sub, disc, bps, reason: disc > 0 ? "Promo" : null };
+        await okAt(tx, invSql({ ...row, tax: t.taxMinor, total: t.totalMinor }));
+        for (const delta of [-1, 1]) await expectFail(tx, `tax ${t.taxMinor + delta} at ${sub}/${bps}`, invSql({ ...row, tax: t.taxMinor + delta, total: sub + t.taxMinor + delta - disc }), "invoices_tax_matches");
+      }
+      await expectFail(tx, "total off by one", invSql({ total: 1121 }), "invoices_total_matches");
+    });
+  });
+  await check("discount: reason required when > 0 and null when 0, 3..500 characters, and never above the subtotal", async () => {
+    await rolledBack(async (tx) => {
+      await okAt(tx, invSql({ disc: 100, reason: "Loyal customer" }));
+      await okAt(tx, invSql({ disc: 100, reason: "x".repeat(500) }));
+      await expectFail(tx, "discount, no reason", invSql({ disc: 100, reason: null }), "invoices_discount_reason_matches");
+      await expectFail(tx, "reason, no discount", invSql({ disc: 0, reason: "Because" }), "invoices_discount_reason_matches");
+      await expectFail(tx, "2-character reason", invSql({ disc: 100, reason: "ab" }), "invoices_discount_reason_shape");
+      await expectFail(tx, "blank reason", invSql({ disc: 100, reason: "  a  " }), "invoices_discount_reason_shape");
+      await expectFail(tx, "501-character reason", invSql({ disc: 100, reason: "x".repeat(501) }), "invoices_discount_reason_shape");
+      await expectFail(tx, "discount above subtotal", invSql({ sub: 100, disc: 101, reason: "Too much", tax: 0, total: -1 }), "invoices_discount_bound");
+    });
+  });
+  await check("status vs money: SENT unpaid, PART_PAID strictly between, PAID at least the total (overpayment allowed), VOID unpaid, DRAFT may carry a deposit", async () => {
+    await rolledBack(async (tx) => {
+      const T = 1120;
+      for (const o of [{ status: "SENT" }, { status: "PART_PAID", paid: 500 }, { status: "PART_PAID", paid: T - 1 }, { status: "PAID", paid: T }, { status: "PAID", paid: T + 380 }, { status: "DRAFT", paid: 300 },
+        { status: "VOID" }, { status: "PAID", sub: 0, paid: 0 }] as Inv[]) await okAt(tx, invSql(o));
+      await expectFail(tx, "SENT with money", invSql({ status: "SENT", paid: 1 }), "invoices_status_money");
+      await expectFail(tx, "PART_PAID with nothing", invSql({ status: "PART_PAID", paid: 0 }), "invoices_status_money");
+      await expectFail(tx, "PART_PAID with everything", invSql({ status: "PART_PAID", paid: T }), "invoices_status_money");
+      await expectFail(tx, "PAID short", invSql({ status: "PAID", paid: T - 1 }), "invoices_status_money");
+      await expectFail(tx, "VOID with money", invSql({ status: "VOID", paid: 5 }), "invoices_status_money");
+      await expectFail(tx, "PAID without paidAt", invSql({ status: "PAID", paid: T, paidAt: null }), "invoices_paid_at_matches");
+      await expectFail(tx, "SENT with paidAt", invSql({ status: "SENT", paidAt: D0 }), "invoices_paid_at_matches");
+      await expectFail(tx, "DRAFT with paidAt", invSql({ status: "DRAFT", paidAt: D0 }), "invoices_paid_at_matches");
+      // the pure function agrees with the CHECK for every (paid, total) combination: its status is accepted, the others are refused
+      for (const paid of [0, 1, T - 1, T, T + 1]) {
+        const want = invoiceStatusAfterPayments("SENT", T, paid);
+        for (const st of ["SENT", "PART_PAID", "PAID"]) {
+          const sql = invSql({ status: st, paid, paidAt: st === "PAID" ? D0 : null });
+          if (st === want) await okAt(tx, sql); else await expectFail(tx, `paid ${paid}: ${st} (shared says ${want})`, sql, "invoices_status_money");
+        }
+      }
+    });
+  });
+  await check("issued, void, currency, rate and soft-delete shape: SENT needs issuedAt and dueAt >= issuedAt; VOID needs both void fields; PHP only; never soft-deleted", async () => {
+    await rolledBack(async (tx) => {
+      await expectFail(tx, "SENT without issuedAt", invSql({ status: "SENT", issued: null }), "invoices_issued_shape");
+      await expectFail(tx, "SENT without dueAt", invSql({ status: "SENT", due: null }), "invoices_issued_shape");
+      await expectFail(tx, "due before issued", invSql({ status: "SENT", due: "2026-01-01T00:00:00Z" }), "invoices_issued_shape");
+      await okAt(tx, invSql({ status: "SENT", due: D0 })); // due on receipt
+      await expectFail(tx, "VOID without reason", invSql({ status: "VOID", voidReason: null }), "invoices_void_shape");
+      await expectFail(tx, "VOID without time", invSql({ status: "VOID", voidedAt: null }), "invoices_void_shape");
+      await expectFail(tx, "void reason on a live invoice", invSql({ status: "SENT", voidReason: "Duplicate" }), "invoices_void_shape");
+      await expectFail(tx, "voidedAt on a live invoice", invSql({ status: "SENT", voidedAt: D0 }), "invoices_void_shape");
+      await expectFail(tx, "2-character void reason", invSql({ status: "VOID", voidReason: "ab" }), "invoices_void_reason_shape");
+      await expectFail(tx, "501-character void reason", invSql({ status: "VOID", voidReason: "x".repeat(501) }), "invoices_void_reason_shape");
+      await expectFail(tx, "EUR", invSql({ currency: "EUR" }), "invoices_currency_php");
+      await expectFail(tx, "rate -1", invSql({ bps: -1, tax: 0 }), "invoices_vat_rate_bps");
+      await expectFail(tx, "rate 10001", invSql({ bps: 10001, tax: 1000, total: 2000 }), "invoices_vat_rate_bps");
+      await expectFail(tx, "soft-deleted", invSql({ deletedAt: D0 }), "invoices_not_deleted");
+    });
+  });
+  await check("one live invoice per job: a second is refused (23505 invoices_one_live_per_job); a VOID one frees the job; invoices with no job are unlimited", async () => {
+    await rolledBack(async (tx) => {
+      await exec(tx, invSql({ id: XI(1), jobId: freeJob.id, cityId: freeJob.cityId, customerId: freeJob.customerId }));
+      await expectFail(tx, "second live invoice", invSql({ id: XI(2), jobId: freeJob.id, cityId: freeJob.cityId, customerId: freeJob.customerId }), "23505");
+      await expectFail(tx, "a seeded job already has one", invSql({ id: XI(3), jobId: fx.jobId }), "23505");
+      await exec(tx, `UPDATE invoices SET status = 'VOID', "voidReason" = 'Wrong customer' WHERE id = '${XI(1)}'`);
+      await exec(tx, invSql({ id: XI(2), jobId: freeJob.id, cityId: freeJob.cityId, customerId: freeJob.customerId }));
+      await exec(tx, invSql({ id: XI(4), jobId: null })); await exec(tx, invSql({ id: XI(5), jobId: null }));
+      const [r] = await q<{ n: bigint }>(tx, `SELECT count(*) n FROM invoices WHERE "jobId" = '${freeJob.id}'`);
+      assert(Number(r!.n) === 2, "the void one stays, with its number");
+    });
+  });
+  await check("composite foreign keys: quoteId must be a quote of the same company (23503); a quote or price item in use cannot be deleted (RESTRICT)", async () => {
+    await rolledBack(async (tx) => {
+      await exec(tx, invSql({ id: XI(1), quoteId: qA!.id }));
+      await expectFail(tx, "unknown quote", invSql({ id: XI(2), quoteId: XI(999) }), "invoices_quoteId_companyId_fkey");
+      await exec(tx, paySql({ id: XI(200), invoiceId: null, quoteId: qA!.id, kind: "DEPOSIT", status: "PENDING", paidAt: null }));
+      await expectFail(tx, "payment with an unknown quote", paySql({ id: XI(201), invoiceId: null, quoteId: XI(999), kind: "DEPOSIT", status: "PENDING" }), "payments_quoteId_companyId_fkey");
+      await expectFail(tx, "delete the quote an invoice points at", `DELETE FROM quotes WHERE id = '${qA!.id}'`, "invoices_quoteId_companyId_fkey");
+      await companyB(tx);
+      await exec(tx, `INSERT INTO services (id, "companyId", name, slug, "updatedAt") VALUES ('${B4S}', '${B4}', 'S', 's4', now())`);
+      await exec(tx, `INSERT INTO price_items (id, "companyId", "serviceId", name, "unitPriceMinor", "updatedAt") VALUES ('${B4P}', '${B4}', '${B4S}', 'Other price', 100, now())`);
+      await exec(tx, invSql({ id: XI(3) }));
+      await expectFail(tx, "another company's price item on a line", lineSql({ invoiceId: XI(3), priceItemId: B4P }), "invoice_lines_priceItemId_companyId_fkey");
+      const [pi] = await q<{ id: string }>(tx, `SELECT id FROM price_items WHERE "companyId" = '${coId}' LIMIT 1`);
+      await exec(tx, lineSql({ invoiceId: XI(3), priceItemId: pi!.id }));
+      await expectFail(tx, "delete a price item a line uses", `DELETE FROM price_items WHERE id = '${pi!.id}'`, "invoice_lines_priceItemId_companyId_fkey");
+    });
+  });
+
+  console.log("  invoices_guard");
+  await check("status moves: DRAFT to SENT/PART_PAID/PAID/VOID, SENT to PART_PAID/PAID/VOID, PART_PAID to SENT/PAID, PAID to PART_PAID/SENT, VOID is final (every other pair refused)", async () => {
+    const allowed: Record<string, string[]> = { DRAFT: ["SENT", "PART_PAID", "PAID", "VOID"], SENT: ["PART_PAID", "PAID", "VOID"], PART_PAID: ["SENT", "PAID"], PAID: ["PART_PAID", "SENT"], VOID: [] };
+    const money: Record<string, string> = { SENT: `"paidMinor" = 0, "paidAt" = NULL`, PART_PAID: `"paidMinor" = 500, "paidAt" = NULL`, PAID: `"paidMinor" = 1120`, VOID: `"paidMinor" = 0, "voidReason" = 'Duplicate invoice'`, DRAFT: `"paidMinor" = 0` };
+    const base: Record<string, Inv> = { DRAFT: { due: D1 }, SENT: { status: "SENT" }, PART_PAID: { status: "PART_PAID", paid: 500 }, PAID: { status: "PAID", paid: 1120 }, VOID: { status: "VOID" } };
+    await rolledBack(async (tx) => {
+      for (const from of Object.keys(allowed)) for (const to of Object.keys(allowed)) {
+        if (from === to) continue;
+        await exec(tx, "SAVEPOINT mv");
+        await exec(tx, invSql({ ...base[from], id: XI(1) }));
+        let err: unknown;
+        try { await exec(tx, `UPDATE invoices SET status = '${to}'::"InvoiceStatus", ${money[to]} WHERE id = '${XI(1)}'`); } catch (e) { err = e; }
+        await exec(tx, "ROLLBACK TO SAVEPOINT mv");
+        if (allowed[from]!.includes(to)) assert(!err, `${from} -> ${to} should be allowed: ${String((err as Error)?.message).slice(0, 200)}`);
+        else { assert(err, `${from} -> ${to} should be refused`); assert(String((err as Error).message).includes("cannot move from"), `${from} -> ${to}: ${String((err as Error).message).slice(0, 200)}`); }
+      }
+    });
+  });
+  await check("the guard stamps the times: issuedAt on first send, paidAt on PAID (cleared when a refund takes it back), voidedAt on VOID", async () => {
+    await rolledBack(async (tx) => {
+      const row = async () => (await q<{ issuedAt: Date | null; paidAt: Date | null; voidedAt: Date | null }>(tx, `SELECT "issuedAt", "paidAt", "voidedAt" FROM invoices WHERE id = '${XI(1)}'`))[0]!;
+      await exec(tx, invSql({ id: XI(1) }));
+      await exec(tx, `UPDATE invoices SET status = 'SENT', "dueAt" = '${D1}' WHERE id = '${XI(1)}'`);
+      assert((await row()).issuedAt !== null, "issuedAt was not stamped on the first send");
+      await exec(tx, `UPDATE invoices SET status = 'PAID', "paidMinor" = 1120 WHERE id = '${XI(1)}'`);
+      assert((await row()).paidAt !== null, "paidAt was not stamped on PAID");
+      await exec(tx, `UPDATE invoices SET status = 'PART_PAID', "paidMinor" = 500 WHERE id = '${XI(1)}'`);
+      assert((await row()).paidAt === null, "paidAt stayed after a refund took the invoice below the total");
+      await exec(tx, invSql({ id: XI(2) }));
+      await exec(tx, `UPDATE invoices SET status = 'VOID', "voidReason" = 'Duplicate invoice' WHERE id = '${XI(2)}'`);
+      assert((await q<{ v: Date | null }>(tx, `SELECT "voidedAt" v FROM invoices WHERE id = '${XI(2)}'`))[0]!.v !== null, "voidedAt was not stamped on VOID");
+    });
+  });
+  await check("once SENT: lines, amounts, dates, city, job, quote, currency and number are frozen (UPDATE refused); payments side, reminders and void fields still move; a DRAFT is editable", async () => {
+    await rolledBack(async (tx) => {
+      await exec(tx, invSql({ id: XI(1), quoteId: qA!.id, jobId: freeJob.id, cityId: freeJob.cityId, customerId: freeJob.customerId, status: "SENT" }));
+      const attempts: [string, string][] = [
+        ["subtotalMinor", `"subtotalMinor" = 2000`], ["discountMinor", `"discountMinor" = 100`], ["discountReason", `"discountReason" = 'Edited'`], ["vatRateBps", `"vatRateBps" = 500`],
+        ["taxMinor", `"taxMinor" = 0`], ["totalMinor", `"totalMinor" = 1`], ["issuedAt", `"issuedAt" = '2026-02-01T00:00:00Z'`], ["dueAt", `"dueAt" = '2026-03-01T00:00:00Z'`],
+        ["createdAt", `"createdAt" = '2020-01-01T00:00:00Z'`], ["currency", `"currency" = 'EUR'`], ["cityId", `"cityId" = '${fx.otherCityId}'`], ["jobId", `"jobId" = NULL`], ["quoteId", `"quoteId" = '${qB!.id}'`],
+      ];
+      for (const [col, set] of attempts) await expectFail(tx, `UPDATE ${col} on a SENT invoice`, `UPDATE invoices SET ${set} WHERE id = '${XI(1)}'`, "has been issued");
+      await expectFail(tx, "total rewritten on a SENT invoice", `UPDATE invoices SET "subtotalMinor" = 2000, "taxMinor" = 240, "totalMinor" = 2240 WHERE id = '${XI(1)}'`, "has been issued");
+      await expectFail(tx, "number on a SENT invoice", `UPDATE invoices SET number = 'INV-000001' WHERE id = '${XI(1)}'`, "never changes");
+      await exec(tx, `UPDATE invoices SET "lastReminderAt" = now(), "updatedAt" = now() WHERE id = '${XI(1)}'`);
+      await exec(tx, `UPDATE invoices SET status = 'PART_PAID', "paidMinor" = 500 WHERE id = '${XI(1)}'`);
+      await exec(tx, invSql({ id: XI(2) }));
+      await exec(tx, `UPDATE invoices SET "subtotalMinor" = 2000, "taxMinor" = 240, "totalMinor" = 2240, "discountMinor" = 0, "cityId" = '${fxCity}' WHERE id = '${XI(2)}'`);
+      await exec(tx, `UPDATE invoices SET "customerId" = '${c2!.id}' WHERE id = '${XI(2)}'`);
+    });
+  });
+  await check("customerId: the API (app role) cannot re-point an issued invoice, the owner can, a DRAFT can; app_merge_customers still does (the earlier merge check re-points seeded SENT and PAID invoices)", async () => {
+    await rolledBack(async (tx) => {
+      await exec(tx, invSql({ id: XI(1), status: "SENT" })); await exec(tx, invSql({ id: XI(2), status: "DRAFT" }));
+      await asRole(tx, "CITY_MANAGER", ctxMgr);
+      await expectFail(tx, "manager moves a SENT invoice to another customer", `UPDATE invoices SET "customerId" = '${c2!.id}' WHERE id = '${XI(1)}'`, "customer is frozen");
+      assert((await exec(tx, `UPDATE invoices SET "customerId" = '${c2!.id}' WHERE id = '${XI(2)}'`)) === 1, "a DRAFT's customer should be editable");
+      await exec(tx, "RESET ROLE");
+      assert((await exec(tx, `UPDATE invoices SET "customerId" = '${c2!.id}' WHERE id = '${XI(1)}'`)) === 1, "the owner (definer functions such as the merge) must be able to");
+    });
+  });
+
+  console.log("  no hard delete");
+  await check("DELETE of an invoice, line, payment or refund: permission denied for ADMIN, SYSTEM and CITY_MANAGER; refused for the table owner too unless the transaction opts in; opting in does not help the app role", async () => {
+    await rolledBack(async (tx) => {
+      await exec(tx, invSql({ id: XI(1) })); await exec(tx, lineSql({ invoiceId: XI(1) }));
+      await exec(tx, paySql({ id: XI(200), invoiceId: XI(1) })); await exec(tx, refSql({ id: XI(300) }));
+      for (const [role, ctx] of [["ADMIN", ctxAdmin], ["SYSTEM", ctxSystem], ["CITY_MANAGER", ctxMgr]] as const) {
+        await asRole(tx, role, ctx);
+        for (const t of ["invoices", "invoice_lines", "payments", "refunds"]) await expectFail(tx, `${role} deletes from ${t}`, `DELETE FROM ${t}`, "permission denied");
+      }
+      await exec(tx, "RESET ROLE");
+      for (const t of ["refunds", "payments", "invoice_lines", "invoices"]) await expectFail(tx, `owner deletes from ${t}`, `DELETE FROM ${t} WHERE "companyId" = '${coId}' AND id IN ('${XI(1)}', '${XI(100)}', '${XI(200)}', '${XI(300)}')`, "legal records");
+      await exec(tx, `SET LOCAL dispatchly.allow_legal_delete = 'on'`);
+      await expectFail(tx, "owner opts in but the invoice still has lines", `DELETE FROM invoices WHERE id = '${XI(1)}'`, "update or delete on table");
+      await asRole(tx, "ADMIN", ctxAdmin);
+      await expectFail(tx, "ADMIN opts in", `DELETE FROM payments`, "permission denied");
+      await exec(tx, "RESET ROLE");
+      assert((await exec(tx, `DELETE FROM refunds WHERE id = '${XI(300)}'`)) === 1, "the opt-in should let the owner delete (operators only)");
+    });
+  });
+
+  console.log("  invoice_lines");
+  await check("lines: CHECKs (quantity 1..999, price >= 0, description 1..200 trimmed, sort >= 0), unique (invoiceId, sort), line total = quantity x unit price", async () => {
+    await rolledBack(async (tx) => {
+      await exec(tx, invSql({ id: XI(1) }));
+      await okAt(tx, lineSql({ qty: 999, unit: 1 })); await okAt(tx, lineSql({ desc: "x".repeat(200) })); await okAt(tx, lineSql({ unit: 0 }));
+      await expectFail(tx, "quantity 0", lineSql({ qty: 0, unit: 1000, total: 0 }), "invoice_lines_quantity_range");
+      await expectFail(tx, "quantity 1000", lineSql({ qty: 1000, unit: 1 }), "invoice_lines_quantity_range");
+      await expectFail(tx, "negative price", lineSql({ unit: -1, total: -1 }), "invoice_lines_price_nonneg");
+      await expectFail(tx, "blank description", lineSql({ desc: "   " }), "invoice_lines_description_shape");
+      await expectFail(tx, "201-character description", lineSql({ desc: "x".repeat(201) }), "invoice_lines_description_shape");
+      await expectFail(tx, "negative sort", lineSql({ sort: -1 }), "invoice_lines_sort_nonneg");
+      await expectFail(tx, "line total != qty x price", lineSql({ qty: 2, unit: 1000, total: 1999 }), "invoice_lines_total_matches");
+      await exec(tx, lineSql({ id: XI(100), sort: 0 }));
+      await expectFail(tx, "same sort twice", lineSql({ id: XI(101), sort: 0 }), "23505");
+      await expectFail(tx, "line under another city than its invoice", lineSql({ id: XI(102), sort: 1, cityId: fx.otherCityId }), "foreign key");
+    });
+  });
+  await check("lines are frozen once the invoice leaves DRAFT: insert, update and moving a line onto an issued invoice are refused; a DRAFT's lines are editable", async () => {
+    await rolledBack(async (tx) => {
+      await sentInvoice(tx, { id: XI(1) });
+      await exec(tx, invSql({ id: XI(2) })); await exec(tx, lineSql({ id: XI(110), invoiceId: XI(2), sort: 0 }));
+      await expectFail(tx, "insert on a SENT invoice", lineSql({ id: XI(111), invoiceId: XI(1), sort: 1 }), "has been issued");
+      await expectFail(tx, "update on a SENT invoice", `UPDATE invoice_lines SET description = 'Edited' WHERE "invoiceId" = '${XI(1)}'`, "has been issued");
+      await expectFail(tx, "move a line onto a SENT invoice", `UPDATE invoice_lines SET "invoiceId" = '${XI(1)}', sort = 5 WHERE id = '${XI(110)}'`, "has been issued");
+      await exec(tx, `UPDATE invoice_lines SET description = 'Edited', "unitPriceMinor" = 900, "lineTotalMinor" = 900 WHERE id = '${XI(110)}'`);
+      await exec(tx, lineSql({ id: XI(112), invoiceId: XI(2), sort: 1 }));
+      await asRole(tx, "CITY_MANAGER", ctxMgr);
+      await expectFail(tx, "manager inserts a line on a SENT invoice", lineSql({ id: XI(113), invoiceId: XI(1), sort: 2 }), "has been issued");
+      await expectFail(tx, "manager edits a line of a SENT invoice", `UPDATE invoice_lines SET description = 'Edited' WHERE "invoiceId" = '${XI(1)}'`, "has been issued");
+    });
+  });
+  await check("subtotal = sum of the lines, proven at COMMIT (deferred): no lines, a short line, a changed line, a changed subtotal and a moved line all fail; consistent changes pass", async () => {
+    await rolledBack(async (tx) => {
+      await atCommit(tx, "invoice with no lines", [invSql({ id: XI(1) })], "does not equal the sum of its lines");
+      await atCommit(tx, "line 900 vs subtotal 1000", [invSql({ id: XI(1) }), lineSql({ invoiceId: XI(1), unit: 900 })], "does not equal the sum of its lines");
+      await atCommit(tx, "empty invoice with subtotal 0", [invSql({ id: XI(1), sub: 0 })], null);
+      await atCommit(tx, "two lines adding up", [invSql({ id: XI(1), sub: 1500 }), lineSql({ invoiceId: XI(1), unit: 1000, sort: 0 }), lineSql({ id: XI(101), invoiceId: XI(1), unit: 250, qty: 2, sort: 1 })], null);
+      await exec(tx, invSql({ id: XI(1) })); await exec(tx, lineSql({ invoiceId: XI(1) })); await exec(tx, "SET CONSTRAINTS ALL IMMEDIATE"); await exec(tx, "SET CONSTRAINTS ALL DEFERRED");
+      await atCommit(tx, "line changed alone", [`UPDATE invoice_lines SET "unitPriceMinor" = 800, "lineTotalMinor" = 800 WHERE "invoiceId" = '${XI(1)}'`], "does not equal the sum of its lines");
+      await atCommit(tx, "subtotal changed alone", [`UPDATE invoices SET "subtotalMinor" = 2000, "taxMinor" = 240, "totalMinor" = 2240 WHERE id = '${XI(1)}'`], "does not equal the sum of its lines");
+      await atCommit(tx, "subtotal and line changed together", [`UPDATE invoice_lines SET "unitPriceMinor" = 2000, "lineTotalMinor" = 2000 WHERE "invoiceId" = '${XI(1)}'`, `UPDATE invoices SET "subtotalMinor" = 2000, "taxMinor" = 240, "totalMinor" = 2240 WHERE id = '${XI(1)}'`], null);
+      await atCommit(tx, "line moved to another draft invoice", [invSql({ id: XI(2), sub: 0 }), `UPDATE invoice_lines SET "invoiceId" = '${XI(2)}' WHERE "invoiceId" = '${XI(1)}'`], "does not equal the sum of its lines");
+    });
+  });
+
+  console.log("  payments");
+  await check("payment CHECKs: an invoice, or a DEPOSIT with a quote; PHP; paidAt once received; REFUNDED exactly when refunded in full; pending or failed money is never refunded", async () => {
+    await rolledBack(async (tx) => {
+      await exec(tx, invSql({ id: XI(1) }));
+      await okAt(tx, paySql({ invoiceId: null, quoteId: qA!.id, kind: "DEPOSIT", status: "PENDING", paidAt: null }));
+      await expectFail(tx, "no invoice, not a deposit", paySql({ invoiceId: null, quoteId: qA!.id, kind: "PAYMENT", status: "PENDING" }), "payments_target");
+      await expectFail(tx, "deposit with no quote and no invoice", paySql({ invoiceId: null, kind: "DEPOSIT", status: "PENDING" }), "payments_target");
+      await expectFail(tx, "EUR", paySql({ currency: "EUR" }), "payments_currency_php");
+      await expectFail(tx, "SUCCEEDED without paidAt", paySql({ status: "SUCCEEDED", paidAt: null }), "payments_paid_at");
+      await expectFail(tx, "REFUNDED without paidAt", paySql({ status: "REFUNDED", paidAt: null, refunded: 500 }), "payments_paid_at");
+      await expectFail(tx, "REFUNDED but only part refunded", paySql({ status: "REFUNDED", refunded: 100 }), "payments_refund_state");
+      await expectFail(tx, "SUCCEEDED but fully refunded", paySql({ status: "SUCCEEDED", refunded: 500 }), "payments_refund_state");
+      await expectFail(tx, "PENDING with a refund", paySql({ status: "PENDING", paidAt: null, refunded: 100 }), "payments_refund_state");
+      await expectFail(tx, "FAILED with a refund", paySql({ status: "FAILED", paidAt: null, refunded: 100 }), "payments_refund_state");
+      await expectFail(tx, "refunded above the amount", paySql({ status: "SUCCEEDED", refunded: 501 }), "payments_amounts");
+      await expectFail(tx, "amount 0", paySql({ amount: 0 }), "payments_amounts");
+      await expectFail(tx, "payment filed under another city than its invoice", paySql({ cityId: fx.otherCityId }), "foreign key");
+    });
+  });
+  await check("payments_guard: PENDING to SUCCEEDED or FAILED, SUCCEEDED to REFUNDED, REFUNDED back to SUCCEEDED; FAILED is final; paidAt is stamped and frozen", async () => {
+    await rolledBack(async (tx) => {
+      const mv = async (from: Pick<Pay, "status" | "paidAt" | "refunded">, set: string) => {
+        await exec(tx, "SAVEPOINT pm"); await exec(tx, paySql({ id: XI(201), ...from }));
+        let err: unknown; try { await exec(tx, `UPDATE payments SET ${set} WHERE id = '${XI(201)}'`); } catch (e) { err = e; }
+        await exec(tx, "ROLLBACK TO SAVEPOINT pm"); return err ? String((err as Error).message) : null;
+      };
+      await exec(tx, invSql({ id: XI(1) }));
+      const P = { status: "PENDING", paidAt: null, refunded: 0 }, S = { status: "SUCCEEDED", paidAt: D0, refunded: 0 }, R = { status: "REFUNDED", paidAt: D0, refunded: 500 }, F = { status: "FAILED", paidAt: null, refunded: 0 };
+      assert((await mv(P, `status = 'SUCCEEDED'`)) === null, "PENDING -> SUCCEEDED");
+      assert((await mv(P, `status = 'FAILED'`)) === null, "PENDING -> FAILED");
+      assert((await mv(S, `status = 'REFUNDED', "refundedMinor" = 500`)) === null, "SUCCEEDED -> REFUNDED");
+      assert((await mv(R, `status = 'SUCCEEDED', "refundedMinor" = 0`)) === null, "REFUNDED -> SUCCEEDED (reversed chargeback)");
+      for (const [name, from, to] of [["PENDING -> REFUNDED", P, `status = 'REFUNDED'`], ["SUCCEEDED -> PENDING", S, `status = 'PENDING'`], ["SUCCEEDED -> FAILED", S, `status = 'FAILED'`],
+        ["FAILED -> SUCCEEDED", F, `status = 'SUCCEEDED', "paidAt" = now()`], ["FAILED -> PENDING", F, `status = 'PENDING'`], ["REFUNDED -> PENDING", R, `status = 'PENDING', "refundedMinor" = 0`]] as const) {
+        const e = await mv(from, to); assert(e !== null && e.includes("cannot move from"), `${name} should be refused, got ${e}`);
+      }
+      await exec(tx, paySql({ id: XI(201), status: "PENDING", paidAt: null }));
+      await exec(tx, `UPDATE payments SET status = 'SUCCEEDED' WHERE id = '${XI(201)}'`);
+      assert((await q<{ p: Date | null }>(tx, `SELECT "paidAt" p FROM payments WHERE id = '${XI(201)}'`))[0]!.p !== null, "paidAt was not stamped");
+      await expectFail(tx, "paidAt moved after it was set", `UPDATE payments SET "paidAt" = now() + interval '1 day' WHERE id = '${XI(201)}'`, "paid time is frozen");
+    });
+  });
+  await check("payments_guard: amount, kind, method, currency, quote and provider reference freeze after PENDING; free while PENDING; only a received payment can be refunded", async () => {
+    await rolledBack(async (tx) => {
+      await exec(tx, invSql({ id: XI(1) }));
+      await exec(tx, paySql({ id: XI(201), status: "PENDING", paidAt: null }));
+      await exec(tx, `UPDATE payments SET "amountMinor" = 600, method = 'CASH', "providerRef" = 'pi_x', "quoteId" = '${qA!.id}', kind = 'DEPOSIT' WHERE id = '${XI(201)}'`);
+      await expectFail(tx, "refund a PENDING payment", `UPDATE payments SET "refundedMinor" = 100 WHERE id = '${XI(201)}'`, "was not received");
+      await exec(tx, `UPDATE payments SET status = 'SUCCEEDED' WHERE id = '${XI(201)}'`);
+      for (const set of [`"amountMinor" = 1`, `kind = 'PAYMENT'`, `method = 'CARD'`, `currency = 'USD'`, `"quoteId" = NULL`, `"providerRef" = 'pi_y'`])
+        await expectFail(tx, `UPDATE ${set} on a settled payment`, `UPDATE payments SET ${set} WHERE id = '${XI(201)}'`, "is settled");
+      await expectFail(tx, "change the city", `UPDATE payments SET "cityId" = '${fx.otherCityId}' WHERE id = '${XI(201)}'`, "cannot change company or city");
+    });
+  });
+  await check("a deposit is carried onto its invoice exactly once, and only onto the invoice made from the same quote", async () => {
+    await rolledBack(async (tx) => {
+      await exec(tx, invSql({ id: XI(1), quoteId: qA!.id })); await exec(tx, invSql({ id: XI(2), quoteId: qB!.id })); await exec(tx, invSql({ id: XI(3), quoteId: null }));
+      await exec(tx, paySql({ id: XI(201), invoiceId: null, quoteId: qA!.id, kind: "DEPOSIT", status: "SUCCEEDED", amount: 336 }));
+      await expectFail(tx, "onto the invoice of another quote", `UPDATE payments SET "invoiceId" = '${XI(2)}' WHERE id = '${XI(201)}'`, "own quote");
+      await expectFail(tx, "onto an invoice with no quote", `UPDATE payments SET "invoiceId" = '${XI(3)}' WHERE id = '${XI(201)}'`, "own quote");
+      await exec(tx, `UPDATE payments SET "invoiceId" = '${XI(1)}' WHERE id = '${XI(201)}'`);
+      await expectFail(tx, "move it to another invoice", `UPDATE payments SET "invoiceId" = '${XI(2)}' WHERE id = '${XI(201)}'`, "cannot be moved");
+      await expectFail(tx, "detach it", `UPDATE payments SET "invoiceId" = NULL WHERE id = '${XI(201)}'`, "cannot be moved");
+    });
+  });
+  await check("invoices.paidMinor = sum(amount - refunded) over SUCCEEDED and REFUNDED payments, proven at COMMIT; agrees with computeInvoiceTotals().paidMinor and the status function", async () => {
+    await rolledBack(async (tx) => {
+      const base = [invSql({ id: XI(1) }), lineSql({ invoiceId: XI(1) })];
+      const t = computeInvoiceTotals({ lines: [{ quantity: 1, unitPriceMinor: 1000 }], payments: [{ status: "SUCCEEDED", amountMinor: 500, refundedMinor: 200 }, { status: "PENDING", amountMinor: 700 }, { status: "FAILED", amountMinor: 900 }, { status: "REFUNDED", amountMinor: 300, refundedMinor: 300 }, { status: "SUCCEEDED", amountMinor: 120 }] });
+      assert(t.paidMinor === 420, `shared paidMinor ${t.paidMinor}`);
+      const mix = [paySql({ id: XI(201), status: "SUCCEEDED", amount: 500, refunded: 200 }), refSql({ id: XI(301), paymentId: XI(201), status: "SUCCEEDED", amount: 200 }),
+        paySql({ id: XI(202), status: "PENDING", amount: 700, paidAt: null }), paySql({ id: XI(203), status: "FAILED", amount: 900, paidAt: null }),
+        paySql({ id: XI(204), status: "SUCCEEDED", amount: 300 }), refSql({ id: XI(302), paymentId: XI(204), status: "SUCCEEDED", amount: 300 }),
+        `UPDATE payments SET status = 'REFUNDED', "refundedMinor" = 300 WHERE id = '${XI(204)}'`, paySql({ id: XI(205), status: "SUCCEEDED", amount: 120 })];
+      await atCommit(tx, "paid matches", [...base, ...mix, `UPDATE invoices SET "paidMinor" = ${t.paidMinor} WHERE id = '${XI(1)}'`], null);
+      await atCommit(tx, "paid one centavo off", [...base, ...mix, `UPDATE invoices SET "paidMinor" = ${t.paidMinor + 1} WHERE id = '${XI(1)}'`], "paid amount");
+      await atCommit(tx, "payment with no paidMinor", [...base, paySql({ id: XI(201), status: "SUCCEEDED", amount: 500 })], "does not equal its payments");
+      await atCommit(tx, "paidMinor with no payment", [...base, `UPDATE invoices SET "paidMinor" = 100 WHERE id = '${XI(1)}'`], "does not equal its payments");
+      await atCommit(tx, "a PENDING payment counts for nothing", [...base, paySql({ id: XI(201), status: "PENDING", paidAt: null })], null);
+      await atCommit(tx, "a deposit not yet on an invoice counts for nothing", [...base, paySql({ id: XI(201), invoiceId: null, quoteId: qA!.id, kind: "DEPOSIT" })], null);
+      await atCommit(tx, "a refund is recorded but the invoice paidMinor is not reduced", [...base, paySql({ id: XI(201), status: "SUCCEEDED", amount: 500 }), `UPDATE invoices SET "paidMinor" = 500 WHERE id = '${XI(1)}'`,
+        refSql({ id: XI(301), paymentId: XI(201), status: "SUCCEEDED", amount: 500 }), `UPDATE payments SET status = 'REFUNDED', "refundedMinor" = 500 WHERE id = '${XI(201)}'`], "does not equal its payments");
+      await atCommit(tx, "the same flow with the invoice reduced", [...base, paySql({ id: XI(201), status: "SUCCEEDED", amount: 500 }), `UPDATE invoices SET "paidMinor" = 500 WHERE id = '${XI(1)}'`,
+        refSql({ id: XI(301), paymentId: XI(201), status: "SUCCEEDED", amount: 500 }), `UPDATE payments SET status = 'REFUNDED', "refundedMinor" = 500 WHERE id = '${XI(201)}'`, `UPDATE invoices SET "paidMinor" = 0 WHERE id = '${XI(1)}'`], null);
+    });
+  });
+
+  console.log("  refunds");
+  await check("refund CHECKs and guard: amount > 0, reason 3..500, succeededAt exactly when SUCCEEDED, PENDING to SUCCEEDED or FAILED only, frozen once settled, nothing to refund on a pending payment", async () => {
+    await rolledBack(async (tx) => {
+      await exec(tx, invSql({ id: XI(1) })); await exec(tx, paySql({ id: XI(200), status: "SUCCEEDED", amount: 500 })); await exec(tx, paySql({ id: XI(201), status: "PENDING", paidAt: null }));
+      await okAt(tx, refSql({ reason: null, kind: "CHARGEBACK" }));
+      await expectFail(tx, "amount 0", refSql({ amount: 0 }), "refunds_amount_positive");
+      await expectFail(tx, "2-character reason", refSql({ reason: "ab" }), "refunds_reason_shape");
+      await expectFail(tx, "501-character reason", refSql({ reason: "x".repeat(501) }), "refunds_reason_shape");
+      await expectFail(tx, "SUCCEEDED without succeededAt", refSql({ status: "SUCCEEDED", succeededAt: null }), "refunds_succeeded_at");
+      await expectFail(tx, "PENDING with succeededAt", refSql({ status: "PENDING", succeededAt: D0 }), "refunds_succeeded_at");
+      await expectFail(tx, "refund of a PENDING payment", refSql({ paymentId: XI(201) }), "nothing to refund");
+      await expectFail(tx, "refund filed under another city than its payment", refSql({ cityId: fx.otherCityId }), "foreign key");
+      await exec(tx, refSql({ id: XI(300), providerRef: "re_1" }));
+      await expectFail(tx, "same provider reference twice", refSql({ id: XI(301), providerRef: "re_1" }), "23505");
+      for (const set of [`"amountMinor" = 100`, `reason = 'Edited reason'`, `kind = 'CHARGEBACK'`, `"createdAt" = now() + interval '1 day'`]) await expectFail(tx, `UPDATE ${set}`, `UPDATE refunds SET ${set} WHERE id = '${XI(300)}'`, "legal record");
+      await exec(tx, `UPDATE refunds SET status = 'SUCCEEDED' WHERE id = '${XI(300)}'`);
+      assert((await q<{ s: Date | null }>(tx, `SELECT "succeededAt" s FROM refunds WHERE id = '${XI(300)}'`))[0]!.s !== null, "succeededAt was not stamped");
+      for (const to of ["PENDING", "FAILED"]) await expectFail(tx, `SUCCEEDED -> ${to}`, `UPDATE refunds SET status = '${to}'::"RefundStatus", "succeededAt" = NULL WHERE id = '${XI(300)}'`, "cannot move from");
+      await expectFail(tx, "provider reference after settling", `UPDATE refunds SET "providerRef" = 're_2' WHERE id = '${XI(300)}'`, "settled");
+      await exec(tx, refSql({ id: XI(302) })); await exec(tx, `UPDATE refunds SET status = 'FAILED' WHERE id = '${XI(302)}'`);
+      await expectFail(tx, "FAILED -> SUCCEEDED", `UPDATE refunds SET status = 'SUCCEEDED' WHERE id = '${XI(302)}'`, "cannot move from");
+    });
+  });
+  await check("payments.refundedMinor = sum of SUCCEEDED refunds, proven at COMMIT (a PENDING or FAILED refund counts for nothing; a full refund makes it REFUNDED)", async () => {
+    await rolledBack(async (tx) => {
+      const base = [invSql({ id: XI(1), status: "DRAFT", paid: 300 }), lineSql({ invoiceId: XI(1) }), paySql({ id: XI(200), status: "SUCCEEDED", amount: 500, refunded: 200 })];
+      await atCommit(tx, "refunded 200, one SUCCEEDED refund of 200", [...base, refSql({ id: XI(300), status: "SUCCEEDED", amount: 200 })], null);
+      await atCommit(tx, "refunded 200, no refund row", [...base], "refunded amount");
+      await atCommit(tx, "refunded 200, refund row of 150", [...base, refSql({ id: XI(300), status: "SUCCEEDED", amount: 150 })], "refunded amount");
+      await atCommit(tx, "refunded 200, only a PENDING refund", [...base, refSql({ id: XI(300), status: "PENDING", amount: 200 })], "refunded amount");
+      await atCommit(tx, "two refunds adding up", [...base, refSql({ id: XI(300), status: "SUCCEEDED", amount: 120 }), refSql({ id: XI(301), status: "SUCCEEDED", amount: 80 })], null);
+      await atCommit(tx, "a refund succeeds but the payment is not updated", [invSql({ id: XI(1) }), lineSql({ invoiceId: XI(1) }), paySql({ id: XI(200), status: "SUCCEEDED", amount: 500, refunded: 0 }), `UPDATE invoices SET "paidMinor" = 500 WHERE id = '${XI(1)}'`,
+        refSql({ id: XI(300), status: "PENDING", amount: 500 }), `UPDATE refunds SET status = 'SUCCEEDED' WHERE id = '${XI(300)}'`], "refunded amount");
+      await atCommit(tx, "the whole flow in one transaction: refund 500 of 500", [invSql({ id: XI(1) }), lineSql({ invoiceId: XI(1) }), paySql({ id: XI(200), status: "SUCCEEDED", amount: 500 }), `UPDATE invoices SET "paidMinor" = 500 WHERE id = '${XI(1)}'`,
+        refSql({ id: XI(300), status: "PENDING", amount: 500 }), `UPDATE refunds SET status = 'SUCCEEDED' WHERE id = '${XI(300)}'`, `UPDATE payments SET status = 'REFUNDED', "refundedMinor" = 500 WHERE id = '${XI(200)}'`, `UPDATE invoices SET "paidMinor" = 0 WHERE id = '${XI(1)}'`], null);
+    });
+  });
+  await check("webhook_events: one row per (provider, eventId); only processedAt can be set, once; SYSTEM only", async () => {
+    await rolledBack(async (tx) => {
+      const ins = (id: string) => `INSERT INTO webhook_events (provider, "eventId", type) VALUES ('stripe', '${id}', 'payment_intent.succeeded')`;
+      await exec(tx, ins("evt_1"));
+      await expectFail(tx, "same event twice", ins("evt_1"), "23505");
+      await exec(tx, ins("evt_2")); // a different event is fine
+      await exec(tx, `UPDATE webhook_events SET "processedAt" = now() WHERE "eventId" = 'evt_1'`);
+      await expectFail(tx, "processedAt changed again", `UPDATE webhook_events SET "processedAt" = now() + interval '1 day' WHERE "eventId" = 'evt_1'`, "only processedAt");
+      await expectFail(tx, "type rewritten", `UPDATE webhook_events SET type = 'x' WHERE "eventId" = 'evt_2'`, "only processedAt");
+      await expectFail(tx, "shape", `INSERT INTO webhook_events (provider, "eventId", type) VALUES ('', 'e', 't')`, "webhook_events_shape");
+      await asRole(tx, "SYSTEM", ctxSystem);
+      assert((await q(tx, `SELECT 1 FROM webhook_events`)).length === 2, "SYSTEM should read the events");
+      await exec(tx, ins("evt_3")); await exec(tx, `UPDATE webhook_events SET "processedAt" = now() WHERE "eventId" = 'evt_3'`);
+      await expectFail(tx, "SYSTEM deletes an event", `DELETE FROM webhook_events`, "permission denied");
+      for (const [role, ctx] of [["ADMIN", ctxAdmin], ["CITY_MANAGER", ctxMgr], ["STAFF", ctxStaff], ["SUBCONTRACTOR", ctxCrew]] as const) {
+        await asRole(tx, role, ctx);
+        assert((await q(tx, `SELECT 1 FROM webhook_events`)).length === 0, `${role} read webhook events`);
+        await expectFail(tx, `${role} inserts an event`, ins("evt_9"), "row-level security");
+      }
+    });
+  });
+
+  console.log("  RLS: who sees and writes what");
+  await check("STAFF and SUBCONTRACTOR see no invoice, line, payment or refund and cannot write any of them", async () => {
+    await rolledBack(async (tx) => {
+      await sentInvoice(tx, { id: XI(1) }); await exec(tx, `UPDATE invoices SET status = 'PART_PAID', "paidMinor" = 500 WHERE id = '${XI(1)}'`);
+      await exec(tx, paySql({ id: XI(200), status: "SUCCEEDED", amount: 500 })); await exec(tx, refSql({ id: XI(300) }));
+      for (const [role, ctx] of FIELD_ROLES) {
+        await asRole(tx, role, ctx);
+        for (const t of ["invoices", "invoice_lines", "payments", "refunds"]) assert((await q(tx, `SELECT 1 FROM ${t}`)).length === 0, `${role} reads ${t}`);
+        await expectFail(tx, `${role} inserts an invoice`, invSql({ id: XI(2) }), "row-level security");
+        await expectFail(tx, `${role} inserts a line`, lineSql({ id: XI(120), invoiceId: XI(1), sort: 3 }), "row-level security");
+        await expectFail(tx, `${role} inserts a payment`, paySql({ id: XI(201) }), "row-level security");
+        await expectFail(tx, `${role} inserts a refund`, refSql({ id: XI(301) }), "row-level security");
+        for (const set of [`invoices SET "lastReminderAt" = now()`, `invoice_lines SET description = 'x'`, `payments SET "providerRef" = 'x'`, `refunds SET reason = 'xxx'`]) assert((await exec(tx, `UPDATE ${set}`)) === 0, `${role} updated ${set}`);
+      }
+    });
+  });
+  await check("CITY_MANAGER: reads and writes invoices and lines of its own cities only, reads payments and refunds but cannot create or change them; another city's manager sees nothing", async () => {
+    await rolledBack(async (tx) => {
+      await sentInvoice(tx, { id: XI(1) }); await exec(tx, invSql({ id: XI(5) })); await exec(tx, `UPDATE invoices SET status = 'PART_PAID', "paidMinor" = 500 WHERE id = '${XI(1)}'`);
+      await exec(tx, paySql({ id: XI(200), status: "SUCCEEDED", amount: 500 })); await exec(tx, refSql({ id: XI(300) }));
+      await asRole(tx, "CITY_MANAGER", ctxMgr);
+      for (const t of ["invoices", "invoice_lines", "payments", "refunds"]) assert((await q(tx, `SELECT 1 FROM ${t} WHERE "companyId" = '${coId}' AND "cityId" = '${fxCity}' AND id::text LIKE '00000000-0000-4000-8000-0000000a%'`)).length >= 1, `manager cannot read ${t}`);
+      await exec(tx, invSql({ id: XI(2) })); // numbered by the database even though the app role cannot touch company_counters
+      assert((await q<{ number: string }>(tx, `SELECT number FROM invoices WHERE id = '${XI(2)}'`))[0]!.number.startsWith("INV-"), "manager insert got no number");
+      assert((await exec(tx, `UPDATE invoices SET "lastReminderAt" = now() WHERE id = '${XI(1)}'`)) === 1, "manager updates an invoice of its city");
+      await expectFail(tx, "manager inserts an invoice in another city", invSql({ id: XI(3), cityId: fx.otherCityId }), "row-level security");
+      await expectFail(tx, "manager inserts a payment", paySql({ id: XI(201) }), "row-level security");
+      await expectFail(tx, "manager inserts a refund", refSql({ id: XI(301) }), "row-level security");
+      assert((await exec(tx, `UPDATE payments SET "providerRef" = 'x'`)) === 0, "manager changed a payment");
+      assert((await exec(tx, `UPDATE refunds SET "providerRef" = 'x'`)) === 0, "manager changed a refund");
+      await asRole(tx, "CITY_MANAGER", ctxMgrOther);
+      for (const t of ["invoices", "invoice_lines", "payments", "refunds"]) assert((await q(tx, `SELECT 1 FROM ${t} WHERE id::text LIKE '00000000-0000-4000-8000-0000000a%'`)).length === 0, `another city's manager reads ${t}`);
+      assert((await exec(tx, `UPDATE invoices SET "lastReminderAt" = now() WHERE id = '${XI(1)}'`)) === 0, "another city's manager updated an invoice");
+    });
+  });
+  await check("ADMIN and SYSTEM (all cities) create and update invoices, payments and refunds; neither can delete; a payment of another company cannot be written", async () => {
+    await rolledBack(async (tx) => {
+      await sentInvoice(tx, { id: XI(1) });
+      for (const [role, ctx, n] of [["ADMIN", ctxAdmin, 0], ["SYSTEM", ctxSystem, 10]] as const) {
+        await asRole(tx, role, ctx);
+        await exec(tx, invSql({ id: XI(20 + n), cityId: fx.otherCityId }));
+        await exec(tx, `UPDATE invoices SET "lastReminderAt" = now() WHERE id = '${XI(20 + n)}'`);
+        await exec(tx, paySql({ id: XI(210 + n), invoiceId: XI(1), status: "PENDING", paidAt: null }));
+        await exec(tx, `UPDATE payments SET status = 'FAILED' WHERE id = '${XI(210 + n)}'`);
+        await exec(tx, paySql({ id: XI(230 + n), invoiceId: XI(1), status: "SUCCEEDED", amount: 100 }));
+        await exec(tx, refSql({ id: XI(310 + n), paymentId: XI(230 + n), amount: 100 }));
+        await exec(tx, `UPDATE refunds SET status = 'FAILED' WHERE id = '${XI(310 + n)}'`);
+      }
+      await asRole(tx, "ADMIN", { companyId: "00000000-0000-4000-8000-0000000000ff", userId: adminId });
+      await expectFail(tx, "another company's admin writes a payment here", paySql({ id: XI(250) }), "row-level security");
+      assert((await q(tx, `SELECT 1 FROM invoices WHERE id = '${XI(1)}'`)).length === 0, "another company's admin read an invoice");
+    });
+  });
+
+  console.log("  access paths (EXPLAIN, seq scan disabled)");
+  await check("invoice list by city and newest first, status filter, overdue by due date, lines of an invoice, payments of an invoice, refunds of a payment, deposits of a quote, invoice of a job: all answered from indexes", async () => {
+    await rolledBack(async (tx) => {
+      await exec(tx, "ANALYZE invoices, invoice_lines, payments, refunds"); // fresh statistics: a just-seeded table has none
+      await exec(tx, "SET LOCAL enable_bitmapscan = off"); // 43 rows per city: a bitmap scan plus a sort is cheaper than the index; this proves the index CAN serve the order
+      await exec(tx, "SET LOCAL enable_seqscan = off");
+      const plan = async (sql: string) => (await q<{ "QUERY PLAN": string }>(tx, `EXPLAIN ${sql}`)).map((r) => r["QUERY PLAN"]).join("\n");
+      const cases: [string, string, RegExp][] = [
+        ["list newest first", `SELECT id FROM invoices WHERE "companyId" = '${coId}' AND "cityId" = '${fxCity}' ORDER BY "createdAt" DESC LIMIT 25`, /invoices_companyId_cityId_createdAt_idx/],
+        ["list by status", `SELECT id FROM invoices WHERE "companyId" = '${coId}' AND "cityId" = '${fxCity}' AND status = 'SENT'`, /invoices_companyId_cityId_status_idx|invoices_companyId_status_dueAt_idx|invoices_overdue_city_idx/],
+        ["overdue", `SELECT id FROM invoices WHERE "companyId" = '${coId}' AND "cityId" = '${fxCity}' AND status IN ('SENT','PART_PAID') AND "dueAt" < now() ORDER BY "dueAt"`, /invoices_overdue_city_idx/],
+        ["by job", `SELECT id FROM invoices WHERE "jobId" = '${fx.jobId}' AND status <> 'VOID'`, /invoices_one_live_per_job|invoices_jobId_idx/],
+        ["by customer", `SELECT id FROM invoices WHERE "customerId" = '${c1!.id}'`, /invoices_customerId_idx/],
+        ["by quote", `SELECT id FROM invoices WHERE "quoteId" = '${qA!.id}'`, /invoices_quoteId_idx/],
+        ["lines of an invoice in order", `SELECT * FROM invoice_lines WHERE "invoiceId" = '${fx.invoiceId}' ORDER BY sort`, /invoice_lines_invoiceId_sort_key/],
+        ["payments of an invoice", `SELECT * FROM payments WHERE "invoiceId" = '${fx.invoiceId}' AND status = 'SUCCEEDED'`, /payments_invoiceId_status_idx/],
+        ["deposits of a quote", `SELECT * FROM payments WHERE "quoteId" = '${qA!.id}'`, /payments_quoteId_idx/],
+        ["refunds of a payment", `SELECT * FROM refunds WHERE "paymentId" = '${XI(200)}'`, /refunds_paymentId_idx/],
+        ["refund log by city", `SELECT * FROM refunds WHERE "companyId" = '${coId}' AND "cityId" = '${fxCity}' ORDER BY "createdAt" DESC LIMIT 20`, /refunds_companyId_cityId_createdAt_idx/],
+      ];
+      for (const [name, sql, want] of cases) {
+        const p = await plan(sql);
+        assert(want.test(p) && !/Seq Scan on (invoices|invoice_lines|payments|refunds)/.test(p), `${name}: plan does not use ${want}:\n${p}`);
+      }
+    });
+  });
+
+  console.log("  seed: the invoice demo story");
+  await check("seed: every invoice agrees with computeInvoiceTotals() and invoiceStatusAfterPayments() (subtotal, tax, total, paid, status), and was copied from its accepted quote (lines, discount, reason, VAT)", async () => {
+    const invs = await prisma.$queryRawUnsafe<{ id: string; status: string; subtotalMinor: number; discountMinor: number; discountReason: string | null; vatRateBps: number; taxMinor: number; totalMinor: number; paidMinor: number; quoteId: string | null; qStatus: string | null; qDiscount: number | null; qReason: string | null; qTax: number | null; qTotal: number | null; qLines: unknown }[]>(
+      `SELECT i.id, i.status::text, i."subtotalMinor", i."discountMinor", i."discountReason", i."vatRateBps", i."taxMinor", i."totalMinor", i."paidMinor", i."quoteId",
+              q.status::text "qStatus", q."discountMinor" "qDiscount", q."discountReason" "qReason", q."taxMinor" "qTax", q."totalMinor" "qTotal", q.lines "qLines"
+         FROM invoices i LEFT JOIN quotes q ON q.id = i."quoteId" AND q."companyId" = i."companyId"`);
+    const lines = await prisma.$queryRawUnsafe<{ invoiceId: string; priceItemId: string | null; description: string; quantity: number; unitPriceMinor: number; lineTotalMinor: number; sort: number }[]>(`SELECT * FROM invoice_lines ORDER BY "invoiceId", sort`);
+    const pays = await prisma.$queryRawUnsafe<{ invoiceId: string; status: string; amountMinor: number; refundedMinor: number }[]>(`SELECT "invoiceId", status::text, "amountMinor", "refundedMinor" FROM payments WHERE "invoiceId" IS NOT NULL`);
+    const byInv = <T extends { invoiceId: string }>(rows: T[]) => { const m = new Map<string, T[]>(); for (const r of rows) m.set(r.invoiceId, [...(m.get(r.invoiceId) ?? []), r]); return m; };
+    const L = byInv(lines), P = byInv(pays);
+    assert(invs.length > 50, "no invoices seeded");
+    for (const i of invs) {
+      const ls = L.get(i.id) ?? [];
+      const t = computeInvoiceTotals({ lines: ls.map((l) => ({ quantity: l.quantity, unitPriceMinor: l.unitPriceMinor })), discountMinor: i.discountMinor, vatRateBps: i.vatRateBps, payments: (P.get(i.id) ?? []).map((p) => ({ status: p.status as "SUCCEEDED", amountMinor: p.amountMinor, refundedMinor: p.refundedMinor })) });
+      assert(t.subtotalMinor === i.subtotalMinor && t.taxMinor === i.taxMinor && t.totalMinor === i.totalMinor && t.paidMinor === i.paidMinor, `invoice ${i.id}: stored ${js([i.subtotalMinor, i.taxMinor, i.totalMinor, i.paidMinor])} vs shared ${js([t.subtotalMinor, t.taxMinor, t.totalMinor, t.paidMinor])}`);
+      if (i.status !== "DRAFT") assert(invoiceStatusAfterPayments("SENT", t.totalMinor, t.paidMinor) === i.status, `invoice ${i.id}: status ${i.status} vs ${invoiceStatusAfterPayments("SENT", t.totalMinor, t.paidMinor)}`);
+      assert(i.quoteId && i.qStatus === "ACCEPTED", `invoice ${i.id} has no accepted quote`);
+      assert(i.discountMinor === i.qDiscount && i.discountReason === i.qReason && i.taxMinor === i.qTax && i.totalMinor === i.qTotal && i.vatRateBps === VAT_RATE_BPS, `invoice ${i.id} differs from its quote`);
+      const copy = invoiceLinesFromQuote(i.qLines as QuoteLine[]);
+      assert(js(copy.map((c) => [c.priceItemId, c.description, c.quantity, c.unitPriceMinor, c.lineTotalMinor, c.sort])) === js(ls.map((l) => [l.priceItemId, l.description, l.quantity, l.unitPriceMinor, l.lineTotalMinor, l.sort])), `invoice ${i.id}: lines are not the quote's lines`);
+    }
+  });
+  await check("seed: numbers are INV-000001..N per company with no holes, the counter matches, and the demo story has a DRAFT, a SENT, a PART_PAID (30% deposit, kind DEPOSIT, tied to its quote), a PAID invoice and a DONE job with no invoice yet", async () => {
+    const [n] = await prisma.$queryRawUnsafe<{ n: bigint; distinct: bigint; mx: string; counter: number }[]>(
+      `SELECT count(*) n, count(DISTINCT number) "distinct", max(number) mx, (SELECT "last" FROM company_counters WHERE "companyId" = $1::uuid AND key = 'invoice_number') counter FROM invoices WHERE "companyId" = $1::uuid`, coId);
+    assert(Number(n!.n) === Number(n!.distinct) && n!.mx === `INV-${String(Number(n!.n)).padStart(6, "0")}` && n!.counter === Number(n!.n), js(n));
+    const seq = await prisma.$queryRawUnsafe<{ bad: bigint }[]>(`SELECT count(*) bad FROM (SELECT number, row_number() OVER (ORDER BY number) rn FROM invoices) s WHERE number <> 'INV-' || lpad(rn::text, 6, '0')`);
+    assert(Number(seq[0]!.bad) === 0, "the series has a hole");
+    const st = await prisma.$queryRawUnsafe<{ status: string }[]>(`SELECT DISTINCT status::text FROM invoices`);
+    for (const s of ["DRAFT", "SENT", "PART_PAID", "PAID"]) assert(st.some((r) => r.status === s), `no ${s} invoice in the seed`);
+    const dep = await prisma.$queryRawUnsafe<{ tot: number; amt: number; paid: number; invStatus: string; sameQuote: boolean; pStatus: string }[]>(
+      `SELECT i."totalMinor" tot, p."amountMinor" amt, i."paidMinor" paid, i.status::text "invStatus", (p."quoteId" = i."quoteId") "sameQuote", p.status::text "pStatus"
+         FROM payments p JOIN invoices i ON i.id = p."invoiceId" WHERE p.kind = 'DEPOSIT'`);
+    assert(dep.length >= 1, "no DEPOSIT payment in the seed");
+    for (const r of dep) assert(r.amt === bpsOfMinor(r.tot, 3000) && r.paid === r.amt && r.invStatus === "PART_PAID" && r.sameQuote && r.pStatus === "SUCCEEDED", `deposit story: ${js(r)}`);
+    const [free] = await prisma.$queryRawUnsafe<{ n: bigint }[]>(`SELECT count(*) n FROM jobs j WHERE j.status = 'DONE' AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i."jobId" = j.id)`);
+    assert(Number(free!.n) >= 1, "no finished job is waiting for its invoice");
+  });
+  await check("seed: invoices, lines, payments and refunds are consistent at commit and every deferred check passes (no invoice with a wrong subtotal or paid amount)", async () => {
+    const [r] = await prisma.$queryRawUnsafe<{ lines: bigint; paid: bigint; refunded: bigint; live: bigint }[]>(
+      `SELECT (SELECT count(*) FROM invoices i WHERE i."subtotalMinor" <> coalesce((SELECT sum("lineTotalMinor") FROM invoice_lines l WHERE l."invoiceId" = i.id), 0)) lines,
+              (SELECT count(*) FROM invoices i WHERE i."paidMinor" <> coalesce((SELECT sum("amountMinor" - "refundedMinor") FROM payments p WHERE p."invoiceId" = i.id AND p.status IN ('SUCCEEDED','REFUNDED')), 0)) paid,
+              (SELECT count(*) FROM payments p WHERE p."refundedMinor" <> coalesce((SELECT sum("amountMinor") FROM refunds r WHERE r."paymentId" = p.id AND r.status = 'SUCCEEDED'), 0)) refunded,
+              (SELECT count(*) FROM (SELECT "jobId" FROM invoices WHERE "jobId" IS NOT NULL AND status <> 'VOID' GROUP BY "jobId" HAVING count(*) > 1) d) live`);
+    assert(Number(r!.lines) + Number(r!.paid) + Number(r!.refunded) + Number(r!.live) === 0, js(r));
   });
 
   console.log(`\n${passed} passed, ${failures.length} failed`);

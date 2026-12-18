@@ -10,7 +10,11 @@
  * Scene (one person P, city buffer b): job C is booked. Job B overlaps C and gets a manager override. Job A overlaps B but not C.
  *   session 1: assign P to B (attaches the override because C conflicts), then waits 1.5 s before committing
  *   session 2: 0.3 s later, assign P to A normally (no override)
- * Without a lock, session 2 cannot see B (uncommitted) and the exclusion constraint skips B (it has an override): A and B both commit and
+ * Scene 2 (Phase 4a): six sessions insert an invoice for ONE company at once and each holds its transaction open for 0.3 s. The invoice number
+ * comes from the company_counters row, whose lock serialises them: all six must get distinct, consecutive numbers. The throwaway invoices
+ * are removed afterwards with the owner-only opt-in (SET LOCAL dispatchly.allow_legal_delete) and leave the counter advanced by six.
+ *
+ * Scene 1 detail. Without a lock, session 2 cannot see B (uncommitted) and the exclusion constraint skips B (it has an override): A and B both commit and
  * overlap with no reason on A. With the lock, session 2 waits, then sees B and fails with SQLSTATE 23P01.
  */
 import { PrismaClient } from "@prisma/client";
@@ -78,6 +82,29 @@ async function main() {
     const ok = res[0]!.endsWith("committed") && res[1]!.includes("23P01") && Number(n!.n) === 2 && Number(a3!.n) === 0;
     console.log(ok ? "OK: the second booking was refused; only C and the overridden B remain, A was not booked" : `FAIL: live assignments=${n!.n} (want 2), assignments of A=${a3!.n} (want 0)`);
     process.exitCode = ok ? 0 : 1;
+
+    // ───── scene 2: invoice numbers under concurrency ─────
+    const [cust] = (await sql(prisma, `SELECT id FROM customers WHERE "cityId" = $1::uuid AND "deletedAt" IS NULL ORDER BY id LIMIT 1`, city!.id)) as { id: string }[];
+    const invId = (k: number) => `00000000-0000-4000-8000-0000000e${String(k).padStart(4, "0")}`;
+    const insertInvoice = (k: number) => prisma.$transaction(async (tx) => {
+      await as(tx, "CITY_MANAGER");
+      const [r] = (await sql(tx, `INSERT INTO invoices (id, "companyId", "cityId", "customerId", "subtotalMinor", "totalMinor", "taxMinor", "updatedAt")
+        VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 0, 0, 0, now()) RETURNING number`, invId(k), co!.id, city!.id, cust!.id)) as { number: string }[];
+      await sleep(300);
+      return r!.number;
+    }, { timeout: 30_000 });
+    const numbers = await Promise.all([1, 2, 3, 4, 5, 6].map((k) => insertInvoice(k)));
+    const nums = numbers.map((x) => Number(x.slice(4))).sort((x, y) => x - y);
+    const distinct = new Set(numbers).size === numbers.length;
+    const consecutive = nums.every((x, i) => i === 0 || x === nums[i - 1]! + 1);
+    await prisma.$transaction(async (tx) => {
+      await sql(tx, `SET LOCAL dispatchly.allow_legal_delete = 'on'`);
+      await sql(tx, `DELETE FROM invoices WHERE id = ANY($1::uuid[])`, [1, 2, 3, 4, 5, 6].map(invId));
+    });
+    console.log(`invoice numbers from six concurrent sessions: ${numbers.sort().join(", ")}`);
+    const ok2 = distinct && consecutive;
+    console.log(ok2 ? "OK: six concurrent invoice inserts got six distinct, consecutive numbers" : "FAIL: invoice numbers collided or skipped");
+    if (!ok2) process.exitCode = 1;
   } finally {
     await cleanup();
     await prisma.$disconnect();
