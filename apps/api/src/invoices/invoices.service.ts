@@ -20,6 +20,7 @@ import { ProblemException } from "../common/problem-details.js";
 import { AuditService } from "../db/audit.service.js";
 import { DbContextService, type Tx } from "../db/db-context.service.js";
 import { type PriceItemRow, resolveQuoteLines } from "../quotes/quote-policy.js";
+import { carryQuoteDeposits } from "./carry-deposits.js";
 import { type InvoiceDetailRow, toInvoice, toInvoiceDetail } from "./invoice-mapper.js";
 import {
   canInvoiceJob,
@@ -164,7 +165,7 @@ export class InvoicesService {
         vatRateBps: priced.vatRateBps,
         taxMinor: priced.totals.taxMinor,
         totalMinor: priced.totals.totalMinor,
-        paidMinor: priced.totals.paidMinor,
+        paidMinor: 0, // app_carry_deposits sets it from the carried payments (it refuses an invoice that already shows money paid)
       },
       select: { id: true, number: true },
     }).catch((err: unknown) => {
@@ -181,7 +182,7 @@ export class InvoicesService {
         })),
       });
     }
-    if (priced.depositIds.length > 0) await this.carryDeposits(priced.depositIds, invoice.id);
+    if (priced.depositIds.length > 0) await carryQuoteDeposits(tx, invoice.id, priced.totals.paidMinor);
 
     await this.audit.record({
       action: "CREATE",
@@ -247,18 +248,6 @@ export class InvoicesService {
       throw err;
     }
     return { lines, discountMinor, discountReason: discountMinor > 0 ? (input.discountReason ?? null) : null, vatRateBps: VAT_RATE_BPS, totals, quoteId: null, depositIds: [] };
-  }
-
-  /**
-   * Attach the quote's deposits to the new invoice. Payments are ADMIN/SYSTEM-write (RLS), so a CITY_MANAGER's request does this ONE update
-   * as SYSTEM inside the same transaction (see DbContextService.asSystemInCurrentTransaction). The ids were read under the caller's RLS and
-   * the payments_guard trigger only allows NULL -> the invoice made from the payment's own quote.
-   */
-  private async carryDeposits(paymentIds: string[], invoiceId: string): Promise<void> {
-    const moved = await this.db.asSystemInCurrentTransaction((tx) =>
-      tx.payment.updateMany({ where: { id: { in: paymentIds }, invoiceId: null, kind: "DEPOSIT" }, data: { invoiceId } }),
-    );
-    if (moved.count !== paymentIds.length) throw conflict("state_conflict", "The deposit changed while the invoice was being made. Try again.");
   }
 
   /** DRAFT -> SENT (or PART_PAID / PAID when a carried deposit covers it). The database stamps issuedAt; dueAt is issuedAt + dueInDays. */

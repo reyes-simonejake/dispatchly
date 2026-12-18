@@ -100,32 +100,6 @@ export class DbContextService {
     return this.run(systemContext(companyId), work);
   }
 
-  /**
-   * ONE server-decided step that the caller's role may not write but that must commit or roll back WITH the caller's change, run as SYSTEM
-   * inside the CURRENT transaction, then the caller's session is restored. Today only: carrying a quote's deposit onto the invoice a
-   * CITY_MANAGER generates from that quote (payments are ADMIN/SYSTEM-write by RLS; the payments_guard trigger still only allows NULL ->
-   * the invoice made from the payment's own quote). Never pass client input into `work` unchecked, never write audit rows inside it (the
-   * audit policy needs the real actor), and do not add uses without a security review (a definer function should replace this; db handoff).
-   */
-  async asSystemInCurrentTransaction<T>(work: (tx: Tx) => Promise<T>): Promise<T> {
-    const store = this.als.getStore();
-    if (!store) throw new Error("No DB context");
-    if (store.context.role === "SYSTEM") return work(store.tx);
-    const tx = store.tx;
-    const s = buildSessionSettings(store.context);
-    const restore = () => tx.$executeRaw`SELECT set_config('app.role', ${s.role}, true), set_config('app.user_id', ${s.userId}, true), set_config('app.city_ids', ${s.cityIds}, true)`;
-    await tx.$executeRaw`SELECT set_config('app.role', 'SYSTEM', true), set_config('app.user_id', '', true), set_config('app.city_ids', '', true)`;
-    let result: T;
-    try {
-      result = await work(tx);
-    } catch (err) {
-      await restore().catch(() => undefined); // an aborted transaction rolls back anyway; never leave SYSTEM set while it is still usable
-      throw err;
-    }
-    await restore();
-    return result;
-  }
-
   /** The current request transaction. Throws outside run(): there is no un-scoped database access. */
   get tx(): Tx {
     const store = this.als.getStore();
