@@ -3556,6 +3556,148 @@ async function main() {
     });
   });
 
+  console.log("  SEC-41 / SEC-42: app_carry_deposits and the stricter payments_guard (20261218000200_carry_deposits_definer)");
+  const carry = (id: string = XI(1)) => `SELECT app_carry_deposits('${id}') AS n`;
+  const carried = async (tx: Tx) => (await q<{ id: string }>(tx, `SELECT id FROM payments WHERE "invoiceId" = '${XI(1)}' ORDER BY id`)).map((r) => r.id);
+  const paidOf = async (tx: Tx, id = XI(1)) => (await q<{ p: number }>(tx, `SELECT "paidMinor" p FROM invoices WHERE id = '${id}'`))[0]!.p;
+  /** As the owner: a DRAFT invoice of quote A, and the deposits around it. */
+  const carryFixture = async (tx: Tx) => {
+    await exec(tx, invSql({ id: XI(1), quoteId: qA!.id, status: "DRAFT", sub: 0 }));
+    await exec(tx, paySql({ id: XI(201), invoiceId: null, quoteId: qA!.id, kind: "DEPOSIT", status: "SUCCEEDED", amount: 336 }));
+    await exec(tx, paySql({ id: XI(202), invoiceId: null, quoteId: qA!.id, kind: "DEPOSIT", status: "PENDING", amount: 100, paidAt: null }));
+    await exec(tx, paySql({ id: XI(203), invoiceId: null, quoteId: qA!.id, kind: "DEPOSIT", status: "FAILED", amount: 50, paidAt: null }));
+    await exec(tx, invSql({ id: XI(2), quoteId: qB!.id, status: "DRAFT", sub: 0 }));
+    await exec(tx, paySql({ id: XI(205), invoiceId: null, quoteId: qB!.id, kind: "DEPOSIT", status: "SUCCEEDED", amount: 77 })); // another quote
+    await exec(tx, paySql({ id: XI(206), invoiceId: null, quoteId: qA!.id, kind: "DEPOSIT", status: "SUCCEEDED", amount: 88, cityId: fx.otherCityId })); // same quote, another city
+  };
+  const auditCount = async (tx: Tx) => Number((await q<{ n: bigint }>(tx, `SELECT count(*) n FROM audit_logs`))[0]!.n);
+
+  await check("app_carry_deposits: SECURITY DEFINER, pinned search_path, one uuid argument (no payment ids), EXECUTE for dispatchly_app only", async () => {
+    const [f] = await prisma.$queryRawUnsafe<{ prosecdef: boolean; pronargs: number; args: string; cfg: string[]; ret: string; acl: string[] }[]>(
+      `SELECT prosecdef, pronargs, pg_get_function_identity_arguments(oid) args, proconfig cfg, prorettype::regtype::text ret, proacl::text[] acl FROM pg_proc WHERE proname = 'app_carry_deposits'`);
+    assert(f && f.prosecdef && f.pronargs === 1 && f.args === "p_invoice uuid" && f.ret === "integer", js(f));
+    assert(f.cfg.some((c) => c === "search_path=public, pg_temp"), `search_path not pinned: ${js(f.cfg)}`);
+    const grantees = f.acl.map((a) => a.split("=")[0]!);
+    const owner = f.acl[0]!.split("/")[1]!;
+    assert(grantees.includes("dispatchly_app") && grantees.every((g) => g === "dispatchly_app" || g === owner), `acl ${js(f.acl)}`); // no PUBLIC (empty grantee), no dispatchly_api
+    const [pub] = await prisma.$queryRawUnsafe<{ ok: boolean }[]>(`SELECT has_function_privilege('public', 'app_carry_deposits(uuid)', 'EXECUTE') ok`);
+    assert(pub!.ok === false, "PUBLIC can execute app_carry_deposits");
+  });
+  await check("app_carry_deposits cannot be executed by any role but dispatchly_app (a stranger role, dispatchly_api used directly, and PUBLIC all get 42501)", async () => {
+    await rolledBack(async (tx) => {
+      await carryFixture(tx);
+      await exec(tx, "DROP ROLE IF EXISTS zz_probe_carry"); await exec(tx, "CREATE ROLE zz_probe_carry NOLOGIN");
+      for (const role of ["zz_probe_carry", "dispatchly_api"]) {
+        await exec(tx, "RESET ROLE"); await exec(tx, `SET LOCAL ROLE ${role}`);
+        await expectFail(tx, `${role} calls it`, carry(), "42501");
+      }
+      await exec(tx, "RESET ROLE");
+      assert((await carried(tx)).length === 0, "a refused call moved a payment");
+    });
+  });
+  await check("a CITY_MANAGER of the city, an ADMIN and SYSTEM carry exactly the deposits of the invoice's quote, company and city that are not FAILED; paidMinor is recomputed and holds at COMMIT; no audit row", async () => {
+    for (const [role, ctx] of [["CITY_MANAGER", ctxMgr], ["ADMIN", ctxAdmin], ["SYSTEM", ctxSystem]] as const) {
+      await rolledBack(async (tx) => {
+        await carryFixture(tx);
+        const audits = await auditCount(tx);
+        await asRole(tx, role, ctx);
+        const [r] = await q<{ n: number }>(tx, carry());
+        assert(r!.n === 2, `${role}: carried ${r!.n}, wanted 2 (SUCCEEDED and PENDING)`);
+        await exec(tx, "RESET ROLE");
+        assert(js(await carried(tx)) === js([XI(201), XI(202)]), `${role}: carried ${js(await carried(tx))}`);
+        assert((await paidOf(tx)) === 336, `${role}: paidMinor ${await paidOf(tx)}`);
+        const left = await q<{ id: string }>(tx, `SELECT id FROM payments WHERE "invoiceId" IS NULL AND id::text LIKE '00000000-0000-4000-8000-0000000a02%' ORDER BY id`);
+        assert(js(left.map((x) => x.id)) === js([XI(203), XI(205), XI(206)]), `${role}: left behind ${js(left)}`); // FAILED, other quote, other city
+        assert((await auditCount(tx)) === audits, `${role}: the function wrote an audit row`);
+        await exec(tx, "SET CONSTRAINTS ALL IMMEDIATE"); // what COMMIT does: the paid-sum and status/money checks hold
+      });
+    }
+  });
+  await check("a carry that moves only a PENDING deposit leaves paidMinor 0 and a second call carries nothing (idempotent); after a SUCCEEDED deposit is carried a second call is refused", async () => {
+    await rolledBack(async (tx) => {
+      await exec(tx, invSql({ id: XI(1), quoteId: qA!.id }));
+      await exec(tx, paySql({ id: XI(202), invoiceId: null, quoteId: qA!.id, kind: "DEPOSIT", status: "PENDING", amount: 100, paidAt: null }));
+      await asRole(tx, "CITY_MANAGER", ctxMgr);
+      assert((await q<{ n: number }>(tx, carry()))[0]!.n === 1, "first call should carry the pending deposit");
+      assert((await q<{ n: number }>(tx, carry()))[0]!.n === 0, "second call should carry nothing");
+      await exec(tx, "RESET ROLE"); assert((await paidOf(tx)) === 0 && js(await carried(tx)) === js([XI(202)]), "state after the second call");
+    });
+    await rolledBack(async (tx) => {
+      await carryFixture(tx);
+      await asRole(tx, "CITY_MANAGER", ctxMgr);
+      await q(tx, carry());
+      await expectFail(tx, "second carry after money arrived", carry(), "nothing paid yet");
+    });
+  });
+  await check("app_carry_deposits refuses (42501, one identical message): STAFF, SUBCONTRACTOR, no session, a manager of another city, another company's session, an unknown or other company's invoice", async () => {
+    await rolledBack(async (tx) => {
+      await carryFixture(tx);
+      await companyB(tx);
+      const BINV = XI(40);
+      await exec(tx, `INSERT INTO invoices (id, "companyId", "cityId", "customerId", status, "subtotalMinor", "totalMinor", "updatedAt") VALUES ('${BINV}', '${B4}', '${B4C}', '${B4U}', 'DRAFT', 0, 0, now())`);
+      const attempts: [string, () => Promise<void>, string][] = [
+        ["STAFF", () => asRole(tx, "STAFF", ctxStaff), XI(1)],
+        ["SUBCONTRACTOR", () => asRole(tx, "SUBCONTRACTOR", ctxCrew), XI(1)],
+        ["no session", () => noSession(tx), XI(1)],
+        ["manager of another city", () => asRole(tx, "CITY_MANAGER", ctxMgrOther), XI(1)],
+        ["session of another company", () => asRole(tx, "ADMIN", { companyId: B4 }), XI(1)],
+        ["unknown invoice", () => asRole(tx, "ADMIN", ctxAdmin), XI(999)],
+        ["another company's invoice", () => asRole(tx, "ADMIN", ctxAdmin), BINV],
+        ["another company's invoice, as SYSTEM", () => asRole(tx, "SYSTEM", ctxSystem), BINV],
+      ];
+      for (const [label, setup, id] of attempts) {
+        await setup();
+        await expectFail(tx, label, carry(id), "42501");
+        await expectFail(tx, `${label} (message)`, carry(id), "not allowed");
+      }
+      await exec(tx, "RESET ROLE");
+      assert((await carried(tx)).length === 0 && (await paidOf(tx)) === 0, "a refused call changed data");
+    });
+  });
+  await check("app_carry_deposits refuses an invoice that is SENT, VOID, has no quote, or already shows a paid amount, and moves nothing", async () => {
+    const setups: [string, (tx: Tx) => Promise<void>, string][] = [
+      ["SENT", async (tx) => { await sentInvoice(tx, { id: XI(1), quoteId: qA!.id }); }, "not a DRAFT"],
+      ["VOID", async (tx) => { await exec(tx, invSql({ id: XI(1), quoteId: qA!.id, status: "VOID" })); }, "not a DRAFT"],
+      ["no quote", async (tx) => { await exec(tx, invSql({ id: XI(1), quoteId: null })); }, "not a DRAFT"],
+      ["paid amount", async (tx) => { await exec(tx, invSql({ id: XI(1), quoteId: qA!.id, paid: 10 })); await exec(tx, paySql({ id: XI(299), invoiceId: XI(1), quoteId: qA!.id, kind: "DEPOSIT", amount: 10 })); }, "not a DRAFT"],
+    ];
+    for (const [label, setup, expect] of setups) {
+      await rolledBack(async (tx) => {
+        await setup(tx);
+        await exec(tx, paySql({ id: XI(201), invoiceId: null, quoteId: qA!.id, kind: "DEPOSIT", status: "SUCCEEDED", amount: 336 }));
+        for (const [role, ctx] of [["CITY_MANAGER", ctxMgr], ["ADMIN", ctxAdmin], ["SYSTEM", ctxSystem]] as const) {
+          await asRole(tx, role, ctx);
+          await expectFail(tx, `${label} as ${role}`, carry(), expect);
+        }
+        await exec(tx, "RESET ROLE");
+        assert((await q(tx, `SELECT 1 FROM payments WHERE id = '${XI(201)}' AND "invoiceId" IS NULL`)).length === 1, `${label}: the deposit moved`);
+      });
+    }
+  });
+  await check("payments_guard (SEC-42, the P9 attack): a FAILED or PENDING deposit cannot be attached to a VOID invoice, nor a SENT one, even as ADMIN or SYSTEM; a FAILED one never; another city never", async () => {
+    for (const [role, ctx] of [["ADMIN", ctxAdmin], ["SYSTEM", ctxSystem]] as const) {
+      await rolledBack(async (tx) => {
+        await exec(tx, invSql({ id: XI(1), quoteId: qA!.id, status: "VOID" }));
+        await sentInvoice(tx, { id: XI(2), quoteId: qA!.id });
+        await exec(tx, invSql({ id: XI(3), quoteId: qA!.id, status: "DRAFT" }));
+        await exec(tx, paySql({ id: XI(201), invoiceId: null, quoteId: qA!.id, kind: "DEPOSIT", status: "FAILED", amount: 50, paidAt: null }));
+        await exec(tx, paySql({ id: XI(202), invoiceId: null, quoteId: qA!.id, kind: "DEPOSIT", status: "PENDING", amount: 100, paidAt: null }));
+        await exec(tx, paySql({ id: XI(203), invoiceId: null, quoteId: qA!.id, kind: "DEPOSIT", status: "SUCCEEDED", amount: 336 }));
+        await exec(tx, paySql({ id: XI(206), invoiceId: null, quoteId: qA!.id, kind: "DEPOSIT", status: "PENDING", amount: 88, paidAt: null, cityId: fx.otherCityId }));
+        await asRole(tx, role, ctx);
+        const to = (p: number, inv: number) => `UPDATE payments SET "invoiceId" = '${XI(inv)}' WHERE id = '${XI(p)}'`;
+        await expectFail(tx, `${role}: FAILED deposit onto a VOID invoice`, to(201, 1), "failed");
+        await expectFail(tx, `${role}: PENDING deposit onto a VOID invoice`, to(202, 1), "DRAFT invoice");
+        await expectFail(tx, `${role}: SUCCEEDED deposit onto a VOID invoice`, to(203, 1), "DRAFT invoice");
+        await expectFail(tx, `${role}: PENDING deposit onto a SENT invoice`, to(202, 2), "DRAFT invoice");
+        await expectFail(tx, `${role}: FAILED deposit onto the DRAFT invoice`, to(201, 3), "failed");
+        await expectFail(tx, `${role}: deposit of another city onto the DRAFT invoice`, to(206, 3), "another city");
+        assert((await exec(tx, to(202, 3))) === 1, `${role}: a PENDING deposit of the same quote and city onto a DRAFT invoice must still work`);
+        assert((await exec(tx, to(203, 3))) === 1, `${role}: so must a SUCCEEDED one`);
+      });
+    }
+  });
+
   console.log("  seed: the invoice demo story");
   await check("seed: every invoice agrees with computeInvoiceTotals() and invoiceStatusAfterPayments() (subtotal, tax, total, paid, status), and was copied from its accepted quote (lines, discount, reason, VAT)", async () => {
     const invs = await prisma.$queryRawUnsafe<{ id: string; status: string; subtotalMinor: number; discountMinor: number; discountReason: string | null; vatRateBps: number; taxMinor: number; totalMinor: number; paidMinor: number; quoteId: string | null; qStatus: string | null; qDiscount: number | null; qReason: string | null; qTax: number | null; qTotal: number | null; qLines: unknown }[]>(
