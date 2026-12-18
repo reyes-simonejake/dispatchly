@@ -29,6 +29,7 @@ describe("23514 invoice and payment triggers", () => {
     [`invoice ${ID} has been issued: its lines cannot change`, 409, "invoice_frozen"],
     [`invoice ${ID} has been issued: its customer is frozen (only a customer merge moves it)`, 409, "invoice_frozen"],
     [`invoice ${ID} cannot move from VOID to SENT`, 409, "invoice_invalid_transition"],
+    [`invoice ${ID} has a pending payment: it cannot be voided until the payment succeeds or fails`, 409, "invoice_has_pending_payment"],
     [`payment ${ID} was not received (or is already refunded in full): nothing to refund`, 409, "payment_not_refundable"],
     [`payment ${ID} was not received: it cannot be refunded`, 409, "payment_not_refundable"],
     [`payment ${ID} cannot move from FAILED to SUCCEEDED`, 409, "payment_state_conflict"],
