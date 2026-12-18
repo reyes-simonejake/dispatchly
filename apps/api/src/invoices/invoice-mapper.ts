@@ -1,4 +1,4 @@
-import { computeInvoiceTotals, type Invoice, type InvoiceDetail, type InvoiceLine, isInvoiceOverdue, type Payment } from "@dispatchly/shared";
+import { computeInvoiceTotals, type Invoice, invoiceAmountDue, type InvoiceDetail, type InvoiceLine, isInvoiceOverdue, type Payment } from "@dispatchly/shared";
 import type { Invoice as InvoiceRow, InvoiceLine as InvoiceLineRow, Payment as PaymentRow } from "@prisma/client";
 
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
@@ -12,9 +12,14 @@ export interface InvoiceListRow extends InvoiceRow {
 export interface InvoiceDetailRow extends InvoiceListRow {
   lines: InvoiceLineRow[];
   payments: PaymentRow[];
+  /** The issuer's display name for the printed copy; nothing else of the company row is read. */
+  company: { name: string };
 }
 
-/** Pure. The list item. `isOverdue` is derived (never stored) by the shared rule, with `now` injected. */
+/**
+ * Pure. The list item. `isOverdue` is derived (never stored) by the shared rule, with `now` injected. `amountDueMinor` is the shared split
+ * over the stored total and paid amount (both proved by the database at COMMIT), so the list reads no lines or payments.
+ */
 export function toInvoice(row: InvoiceListRow, now: Date): Invoice {
   return {
     id: row.id,
@@ -34,6 +39,7 @@ export function toInvoice(row: InvoiceListRow, now: Date): Invoice {
     paidAt: iso(row.paidAt),
     jobReference: row.job?.reference || null,
     lastReminderAt: iso(row.lastReminderAt),
+    amountDueMinor: invoiceAmountDue(row.totalMinor, row.paidMinor).amountDueMinor,
   };
 }
 
@@ -79,6 +85,7 @@ export function toInvoiceDetail(row: InvoiceDetailRow, now: Date): InvoiceDetail
     discountReason: row.discountReason,
     amountDueMinor: totals.amountDueMinor,
     creditMinor: totals.creditMinor,
+    companyName: row.company.name,
     lines: lines.map(toInvoiceLine),
     payments: row.payments.map(toPayment),
     voidedAt: iso(row.voidedAt),

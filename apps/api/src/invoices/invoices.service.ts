@@ -16,6 +16,7 @@ import {
 } from "@dispatchly/shared";
 import type { Prisma } from "@prisma/client";
 import { canAccessCity, type Principal } from "../auth/principal.js";
+import { escapeLike } from "../common/like.js";
 import { ProblemException } from "../common/problem-details.js";
 import { AuditService } from "../db/audit.service.js";
 import { DbContextService, type Tx } from "../db/db-context.service.js";
@@ -53,9 +54,26 @@ const DETAIL = {
   invoice_invalid_transition_send: "Only a draft invoice can be sent. This one has already been sent or voided.",
   invoice_invalid_transition_void: "This invoice is already void.",
   invoice_has_payments: "Money has been received on this invoice. Refund it before voiding.",
+  invoice_has_pending_payment: "A payment on this invoice is still being processed. Wait until it goes through or fails, then void it.",
 } as const;
 
-const isUniqueViolation = (err: unknown): boolean => typeof err === "object" && err !== null && (err as { code?: unknown }).code === "P2002";
+/**
+ * Pure. `q` on the invoice list: the invoice number, the customer's name or the job reference contains the text, ignoring case. The text is
+ * escaped so `%`, `_` and `\` are literal, and travels as a bound parameter. It is AND-ed with the scope and the other filters by the caller,
+ * so it can never widen what the caller may see (and RLS still applies to the customer and job it looks through).
+ */
+export function invoiceSearchWhere(q: string): Prisma.InvoiceWhereInput {
+  const contains = escapeLike(q);
+  return {
+    OR: [
+      { number: { contains, mode: "insensitive" } },
+      { customer: { name: { contains, mode: "insensitive" } } },
+      { job: { is: { reference: { contains, mode: "insensitive" } } } },
+    ],
+  };
+}
+
+const isUniqueViolation =(err: unknown): boolean => typeof err === "object" && err !== null && (err as { code?: unknown }).code === "P2002";
 
 const PAYABLE_DEPOSIT_SELECT = { id: true, kind: true, status: true, invoiceId: true, amountMinor: true, refundedMinor: true } as const;
 
@@ -91,6 +109,7 @@ export class InvoicesService {
     const overdue: Prisma.InvoiceWhereInput = { status: { in: ["SENT", "PART_PAID"] }, dueAt: { lt: now } };
     if (query.overdue === true) and.push(overdue);
     if (query.overdue === false) and.push({ NOT: overdue });
+    if (query.q) and.push(invoiceSearchWhere(query.q));
     const where: Prisma.InvoiceWhereInput = { AND: and };
     const tx = this.db.tx;
     const [rows, total] = await Promise.all([
@@ -118,6 +137,7 @@ export class InvoicesService {
       include: {
         customer: { select: { name: true } },
         job: { select: { reference: true } },
+        company: { select: { name: true } },
         lines: { orderBy: { sort: "asc" } },
         payments: { orderBy: [{ createdAt: "asc" }, { id: "asc" }], take: INVOICE_MAX_PAYMENTS },
       },
@@ -270,15 +290,22 @@ export class InvoicesService {
     return this.get(id, principal);
   }
 
-  /** DRAFT or SENT with nothing paid -> VOID, with a reason. Final; the job can then be invoiced again. */
+  /** DRAFT or SENT with nothing paid and no payment still PENDING -> VOID, with a reason. Final; the job can then be invoiced again. */
   async void(id: string, input: VoidInvoiceInput, principal: Principal): Promise<InvoiceDetail> {
     const tx = this.db.tx;
     const current = await tx.invoice.findFirst({ where: { id, deletedAt: null }, select: { id: true, status: true, cityId: true, paidMinor: true, number: true } });
     if (!current || !canAccessCity(principal, current.cityId)) throw notFound();
-    const refused = voidProblem(current.status, current.paidMinor);
+    const pending = current.status === "VOID" ? 0 : await tx.payment.count({ where: { invoiceId: id, status: "PENDING" } });
+    const refused = voidProblem(current.status, current.paidMinor, pending);
     if (refused === "invoice_has_payments") throw conflict(refused, DETAIL.invoice_has_payments, { invoiceStatus: current.status });
+    if (refused === "invoice_has_pending_payment") throw conflict(refused, DETAIL.invoice_has_pending_payment, { invoiceStatus: current.status });
     if (refused) throw conflict(refused, DETAIL.invoice_invalid_transition_void, { invoiceStatus: current.status });
-    const moved = await tx.invoice.updateMany({ where: { id, status: { in: ["DRAFT", "SENT"] }, paidMinor: 0 }, data: { status: "VOID", voidReason: input.reason } });
+    // The same conditions again in the write itself (no PENDING payment attached), so a payment attached between the check and the write
+    // moves nothing. The database guard asked of the db role (handoff 2026-12-19) closes the last window under concurrency.
+    const moved = await tx.invoice.updateMany({
+      where: { id, status: { in: ["DRAFT", "SENT"] }, paidMinor: 0, payments: { none: { status: "PENDING" } } },
+      data: { status: "VOID", voidReason: input.reason },
+    });
     if (moved.count === 0) throw conflict("invoice_invalid_transition", "The invoice changed while it was being voided. Reload it and try again.");
     await this.audit.record({
       action: "UPDATE", entity: "invoice", entityId: id, cityId: current.cityId,
