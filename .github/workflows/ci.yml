@@ -208,6 +208,17 @@ jobs:
           # The integration tests boot the API under test on this login (fixtures stay on the owner).
           echo "API_DATABASE_URL=$api_url" >> "$GITHUB_ENV"
       - run: pnpm test:integration
+      # SEC-34: the only check that can prove the double-booking lock (PGlite serialises connections, so it passes
+      # with or without the fix). Own database: the script COMMITS rows and leaves an append-only audit row. It exits
+      # non-zero when both racing bookings commit, which fails this job and so ci-ok. Owner login, localhost only.
+      - name: Race check (SEC-34, real Postgres 16)
+        run: |
+          psql "$DIRECT_URL" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE dispatchly_race'
+          race_url="postgresql://dispatchly:dispatchly@localhost:5432/dispatchly_race"
+          export DATABASE_URL="$race_url" DIRECT_URL="$race_url"
+          pnpm --filter @dispatchly/db migrate:deploy
+          pnpm --filter @dispatchly/db seed
+          pnpm --filter @dispatchly/db exec tsx race-check.ts
 
   # Browser tests against the web app's in-browser mock API (no database or API server needed).
   e2e:
@@ -331,6 +342,9 @@ jobs:
           echo "::add-mask::$api_pw"
           psql "$DIRECT_URL" -v ON_ERROR_STOP=1 -c "ALTER ROLE dispatchly_api PASSWORD '$api_pw'"
           echo "API_DATABASE_URL=postgresql://dispatchly_api:${api_pw}@localhost:5432/dispatchly_test" >> "$GITHUB_ENV"
+      # real/redis.spec.ts stops and restarts its own Redis, so it needs a redis-server 7.x binary (built from source, cached; port
+      # 6379 stays with the service container). The action exports REDIS_SERVER_BIN for the steps after it.
+      - uses: ./.github/actions/setup-redis-server
       # The config reads DATABASE_URL for the API process, so it is overridden for this step only.
       # VITE_USE_MOCKS and VITE_API_URL are set by the config for the web server; leave them unset here.
       - name: Run real-API Playwright project

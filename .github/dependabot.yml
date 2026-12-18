@@ -14,6 +14,22 @@ updates:
       # One PR for all minor/patch bumps; majors arrive individually for review.
       npm-minor-patch:
         update-types: [minor, patch]
+    ignore:
+      # Majors of the runtime-coupled stack are decisions, not drive-bys (the Redis 8 incident: compose, CI,
+      # Upstash and the BullMQ and Lua rate-limiter code are verified on 7.x). Minor, patch and security updates
+      # still flow. @types/node follows the Node major in .nvmrc. Bump these by hand, with the CI service images.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: redis
+        update-types: ["version-update:semver-major"]
+      - dependency-name: ioredis
+        update-types: ["version-update:semver-major"]
+      - dependency-name: bullmq
+        update-types: ["version-update:semver-major"]
+      - dependency-name: pg
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@types/pg"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: github-actions
     # "/" covers .github/workflows; the composite action lives in its own directory.
