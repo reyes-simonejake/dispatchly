@@ -29,6 +29,7 @@ describe("23514 invoice and payment triggers", () => {
     [`invoice ${ID} has been issued: its lines cannot change`, 409, "invoice_frozen"],
     [`invoice ${ID} has been issued: its customer is frozen (only a customer merge moves it)`, 409, "invoice_frozen"],
     [`invoice ${ID} cannot move from VOID to SENT`, 409, "invoice_invalid_transition"],
+    [`invoice ${ID} has a pending payment: it cannot be voided until the payment succeeds or fails`, 409, "invoice_has_pending_payment"],
     [`payment ${ID} was not received (or is already refunded in full): nothing to refund`, 409, "payment_not_refundable"],
     [`payment ${ID} was not received: it cannot be refunded`, 409, "payment_not_refundable"],
     [`payment ${ID} cannot move from FAILED to SUCCEEDED`, 409, "payment_state_conflict"],
@@ -97,6 +98,38 @@ describe("42501 on the money tables", () => {
   it("an RLS refusal is 403 forbidden", () => {
     const pg = Object.assign(new Error('new row violates row-level security policy for table "payments"'), { code: "42501" });
     expect(mapDatabaseError(pg)).toMatchObject({ status: 403, code: "forbidden" });
+  });
+});
+
+describe("app_carry_deposits and the SEC-42 payments_guard (migration 20261218000200)", () => {
+  const denied = (meta: Record<string, unknown> | undefined, message: string) => known("P2010", meta, message);
+  it.each([
+    ["Prisma P2010 meta", denied({ code: "42501", message: "not allowed" }, "Raw query failed. Code: `42501`. Message: `not allowed`")],
+    ["Prisma message only", denied({ code: "42501" }, "Raw query failed. Code: `42501`. Message: `not allowed`")],
+    ["pg driver", Object.assign(new Error("not allowed"), { code: "42501" })],
+    ["unknown request error", Object.assign(new Error('PostgresError { code: "42501", message: "not allowed", severity: "ERROR" }'), { name: "PrismaClientUnknownRequestError" })],
+  ])("42501 bare 'not allowed' (%s) is the same 404 as an unknown record", (_label, err) => {
+    expect(mapDatabaseError(err)).toEqual({ status: 404, title: "Not Found", detail: "The record does not exist or you cannot access it.", code: "not_found" });
+  });
+  it.each([
+    "not allowed to merge customers outside your cities",
+    "not allowed to set this password",
+    "not allowed: the duplicate has records outside your cities, ask an admin to merge",
+  ])("a longer 42501 text (%s) stays 403 forbidden", (text) => {
+    expect(mapDatabaseError(Object.assign(new Error(text), { code: "42501" }))).toMatchObject({ status: 403, code: "forbidden" });
+    expect(mapDatabaseError(denied({ code: "42501", message: text }, `Raw query failed. Code: \`42501\`. Message: \`${text}\``))).toMatchObject({ status: 403 });
+  });
+  it.each([
+    [`invoice ${ID} is not a DRAFT made from a quote with nothing paid yet: deposits cannot be carried onto it`, "state_conflict"],
+    [`payment ${ID} failed: it cannot be attached to an invoice`, "payment_state_conflict"],
+    [`payment ${ID} can only be carried onto a DRAFT invoice, this one is VOID`, "payment_state_conflict"],
+    [`payment ${ID} is in another city than the invoice it is carried onto`, "payment_state_conflict"],
+  ])("%s -> 409 %s, with no id or SQL in the body", (text, code) => {
+    for (const err of [trigger(text), unknownErr(text)]) {
+      const { problem } = toProblem(err, "/invoices");
+      expect(problem).toMatchObject({ status: 409, code });
+      expect(JSON.stringify(problem)).not.toMatch(/0f000000|DRAFT|VOID|app_carry|SELECT/);
+    }
   });
 });
 

@@ -40,11 +40,14 @@ export function sendProblem(status: InvoiceStatus): "invoice_invalid_transition"
 
 /**
  * Voiding needs nothing paid (DB CHECK invoices_status_money: VOID has paid 0). PART_PAID, PAID, or a DRAFT carrying a deposit must be
- * refunded first (4b); VOID is final.
+ * refunded first (4b); VOID is final. A PENDING payment attached to the invoice (a card deposit still processing) also blocks it: if it
+ * later succeeds, the webhook must raise paidMinor, which a VOID invoice can never hold, so the money would be stuck.
  */
-export function voidProblem(status: InvoiceStatus, paidMinor: number): "invoice_has_payments" | "invoice_invalid_transition" | null {
+export type VoidProblem = "invoice_has_payments" | "invoice_has_pending_payment" | "invoice_invalid_transition";
+export function voidProblem(status: InvoiceStatus, paidMinor: number, pendingPayments = 0): VoidProblem | null {
   if (status === "VOID") return "invoice_invalid_transition";
   if (paidMinor > 0 || status === "PART_PAID" || status === "PAID") return "invoice_has_payments";
+  if (pendingPayments > 0) return "invoice_has_pending_payment";
   return null;
 }
 

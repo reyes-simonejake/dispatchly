@@ -111,6 +111,12 @@ export const Invoice = z.object({
   paidAt: IsoDateTime.nullable(),
   jobReference: z.string().nullable(),
   lastReminderAt: IsoDateTime.nullable(),
+  /**
+   * What the customer still owes: max(0, total - paid), from `invoiceAmountDue` (the split `computeInvoiceTotals` uses), over the stored
+   * total and paid amount that the database proves at COMMIT. The API ALWAYS sends it, on the list and the detail. Optional in the schema
+   * only so client-side builders written before it (mock mode) keep compiling; it becomes required in a later, announced contract change.
+   */
+  amountDueMinor: NonNegativeMoney.optional(),
 });
 export type Invoice = z.infer<typeof Invoice>;
 

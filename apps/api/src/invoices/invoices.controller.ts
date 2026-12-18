@@ -20,16 +20,21 @@ import { InvoicesService } from "./invoices.service.js";
 export class InvoicesController {
   constructor(private readonly invoices: InvoicesService) {}
 
-  /** Newest first. `overdue=true`: sent or part paid and past the due date (never a stored status). Filters: status, customerId, jobId, cityId. */
+  /**
+   * Newest first. `overdue=true`: sent or part paid and past the due date (never a stored status). Filters: status, customerId, jobId, cityId,
+   * and `q` (invoice number, customer name or job reference; ignores case; every character literal; up to 100 characters). All filters
+   * combine (AND) inside your cities, and `total` counts the filtered rows. Each item carries `amountDueMinor` (what is still owed).
+   */
   @Get()
   @ApiOkResponse({ description: "A page of invoices in your cities, newest first.", schema: zodToOpenApi(paged(Invoice)) })
-  @ApiResponse({ status: 403, ...problemResponse("`forbidden`: STAFF and SUBCONTRACTOR have no access to invoices.") })
+  @ApiResponse({ status: 400, ...problemResponse("`validation_failed`: e.g. `q` longer than 100 characters or holding a NUL character.") })
+  @ApiResponse({ status: 403, ...problemResponse("`role_forbidden`: STAFF and SUBCONTRACTOR have no access to invoices.") })
   list(@Query({ schema: InvoiceListQuery }) query: InvoiceListQuery, @CurrentPrincipal() principal: Principal) {
     return this.invoices.list(query, principal);
   }
 
   @Get(":id")
-  @ApiOkResponse({ description: "The invoice with its lines and payments; `amountDueMinor` and `creditMinor` come from the shared totals function.", schema: zodToOpenApi(InvoiceDetail) })
+  @ApiOkResponse({ description: "The invoice with its lines and payments; `amountDueMinor` and `creditMinor` come from the shared totals function; `companyName` is the issuer's display name for the printed copy.", schema: zodToOpenApi(InvoiceDetail) })
   @ApiResponse({ status: 404, ...problemResponse("No such invoice in your scope.") })
   get(@Param("id", { schema: Uuid }) id: string, @CurrentPrincipal() principal: Principal) {
     return this.invoices.get(id, principal);
@@ -69,13 +74,16 @@ export class InvoicesController {
     return this.invoices.send(id, body, principal);
   }
 
-  /** DRAFT or SENT with nothing paid to VOID, with a reason (3 to 500 characters, audited). Final. The job can then be invoiced again. */
+  /**
+   * DRAFT or SENT with nothing paid to VOID, with a reason (3 to 500 characters, audited). Final. The job can then be invoiced again.
+   * Refused while any payment on it is still PENDING (a card deposit still processing): a VOID invoice can never take that money later.
+   */
   @Audited({ entity: "invoice", action: "UPDATE" })
   @Post(":id/void")
   @HttpCode(200)
   @ApiOkResponse({ description: "The void invoice.", schema: zodToOpenApi(InvoiceDetail) })
   @ApiResponse({ status: 404, ...problemResponse("No such invoice in your scope.") })
-  @ApiResponse({ status: 409, ...problemResponse("`invoice_has_payments` (refund first) or `invoice_invalid_transition` (already void); both carry the current `invoiceStatus`.") })
+  @ApiResponse({ status: 409, ...problemResponse("`invoice_has_payments` (refund first), `invoice_has_pending_payment` (a payment is still processing: wait) or `invoice_invalid_transition` (already void); all carry the current `invoiceStatus`.") })
   void(@Param("id", { schema: Uuid }) id: string, @Body({ schema: VoidInvoiceInput }) body: VoidInvoiceInput, @CurrentPrincipal() principal: Principal) {
     return this.invoices.void(id, body, principal);
   }

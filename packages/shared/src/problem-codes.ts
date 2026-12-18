@@ -75,6 +75,8 @@ export const Phase4ProblemCode = z.enum([
   "invoice_invalid_transition",
   /** 409. A VOID needs nothing paid: refund the payments first. */
   "invoice_has_payments",
+  /** 409. A payment on the invoice is still being processed (PENDING, e.g. a card deposit): wait until it succeeds or fails, then void. */
+  "invoice_has_pending_payment",
   /** 409. The invoice cannot take a payment (DRAFT, VOID, or nothing left to pay). */
   "invoice_not_payable",
   /** 422. The payment is more than what is left to pay. */
