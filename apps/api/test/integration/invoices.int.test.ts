@@ -287,6 +287,79 @@ describe("deposit carried from the quote", () => {
   });
 });
 
+describe("app_carry_deposits: the carry runs on the caller's own session (SEC-41, SEC-42)", () => {
+  const carry = (c: ReturnType<typeof ctx>, invoiceId: string) =>
+    db.run(c, async (tx) => Number((await tx.$queryRaw<Array<{ n: number }>>`SELECT app_carry_deposits(${invoiceId}::uuid) AS n`)[0]!.n));
+  const deposit = (quoteId: string, status: "SUCCEEDED" | "PENDING" | "FAILED", amountMinor = 2_000) =>
+    owner.payment.create({ data: { companyId: F.company, cityId: F.cityA, quoteId, kind: "DEPOSIT", status, method: "CARD", amountMinor, ...(status === "SUCCEEDED" ? { paidAt: new Date() } : {}) } });
+
+  it("an ADMIN's invoice carries the deposit the same way", async () => {
+    const j = await doneJob();
+    const d = await deposit(j.quoteId, "SUCCEEDED", 3_000);
+    const r = await post("admin", "/invoices", { jobId: j.jobId }).expect(201);
+    expect(r.body).toMatchObject({ status: "DRAFT", paidMinor: 3_000 });
+    expect((await owner.payment.findUniqueOrThrow({ where: { id: d.id } })).invoiceId).toBe(r.body.id);
+  });
+
+  it("a manager of another city (or a staff member) cannot carry: the same 404 as an unknown invoice, nothing moves", async () => {
+    const j = await doneJob();
+    const inv = (await post("mgrA", "/invoices", { jobId: j.jobId }).expect(201)).body;
+    expect(inv.paidMinor).toBe(0);
+    const d = await deposit(j.quoteId, "SUCCEEDED"); // arrives after the invoice was made
+    for (const c of [ctx(F.mgrB, "CITY_MANAGER", [F.cityB]), ctx(F.staffA1, "STAFF")]) {
+      const err = await carry(c, inv.id).catch((e: unknown) => e);
+      expect(mapDatabaseError(err)).toEqual({ status: 404, title: "Not Found", detail: "The record does not exist or you cannot access it.", code: "not_found" });
+    }
+    const unknownErr = await carry(ctx(F.mgrB, "CITY_MANAGER", [F.cityB]), id("99", 9)).catch((e: unknown) => e);
+    expect(mapDatabaseError(unknownErr)?.code).toBe("not_found");
+    expect((await owner.payment.findUniqueOrThrow({ where: { id: d.id } })).invoiceId).toBeNull();
+    expect((await owner.invoice.findUniqueOrThrow({ where: { id: inv.id } })).paidMinor).toBe(0);
+    // The manager of the invoice's city may; the function sets paidMinor itself.
+    expect(await carry(ctx(F.mgrA, "CITY_MANAGER"), inv.id)).toBe(1);
+    expect((await owner.invoice.findUniqueOrThrow({ where: { id: inv.id } })).paidMinor).toBe(2_000);
+    // A second carry onto an invoice that now shows money paid is refused (23514) and maps to 409 state_conflict.
+    const again = await carry(ctx(F.mgrA, "CITY_MANAGER"), inv.id).catch((e: unknown) => e);
+    expect(mapDatabaseError(again)).toMatchObject({ status: 409, code: "state_conflict" });
+  });
+
+  it("a PENDING deposit is carried but paidMinor stays 0 until it succeeds", async () => {
+    const j = await doneJob();
+    const total = (await owner.quote.findUniqueOrThrow({ where: { id: j.quoteId } })).totalMinor;
+    const d = await deposit(j.quoteId, "PENDING");
+    const r = await post("mgrA", "/invoices", { jobId: j.jobId }).expect(201);
+    expect(r.body).toMatchObject({ status: "DRAFT", paidMinor: 0, amountDueMinor: total });
+    expect(r.body.payments).toEqual([expect.objectContaining({ id: d.id, status: "PENDING", invoiceId: r.body.id })]);
+    // Calling it again with only PENDING ones carried is a no-op.
+    expect(await carry(ctx(F.mgrA, "CITY_MANAGER"), r.body.id)).toBe(0);
+  });
+
+  it("a FAILED deposit is never carried, by the API or by a direct call", async () => {
+    const j = await doneJob();
+    const d = await deposit(j.quoteId, "FAILED");
+    const r = await post("mgrA", "/invoices", { jobId: j.jobId }).expect(201);
+    expect(r.body).toMatchObject({ paidMinor: 0, payments: [] });
+    expect(await carry(ctx(F.admin, "ADMIN", []), r.body.id)).toBe(0);
+    expect((await owner.payment.findUniqueOrThrow({ where: { id: d.id } })).invoiceId).toBeNull();
+    // payments_guard (SEC-42) refuses it even for an ADMIN writing the payment directly: 409 payment_state_conflict.
+    const err = await db.run(ctx(F.admin, "ADMIN", []), (tx) => tx.payment.update({ where: { id: d.id }, data: { invoiceId: r.body.id } })).catch((e: unknown) => e);
+    expect(mapDatabaseError(err)).toMatchObject({ status: 409, code: "payment_state_conflict" });
+  });
+
+  it("repeat create: a second POST is 409 job_has_invoice and moves nothing; void then create again is clean", async () => {
+    const j = await doneJob();
+    const d = await deposit(j.quoteId, "SUCCEEDED");
+    const first = (await post("mgrA", "/invoices", { jobId: j.jobId }).expect(201)).body;
+    expect(first.paidMinor).toBe(2_000);
+    expect((await post("mgrA", "/invoices", { jobId: j.jobId }).expect(409)).body.code).toBe("job_has_invoice");
+    expect((await owner.payment.findUniqueOrThrow({ where: { id: d.id } })).invoiceId).toBe(first.id);
+
+    const k = await doneJob();
+    await post("mgrA", "/invoices", { jobId: k.jobId }).expect(201).then((r) => post("mgrA", `/invoices/${r.body.id}/void`, { reason: "Wrong customer" }).expect(200));
+    const again = await post("mgrA", "/invoices", { jobId: k.jobId }).expect(201);
+    expect(again.body).toMatchObject({ status: "DRAFT", paidMinor: 0, payments: [] });
+  });
+});
+
 describe("send and void", () => {
   let invoiceId: string;
   let jobId: string;

@@ -100,6 +100,38 @@ describe("42501 on the money tables", () => {
   });
 });
 
+describe("app_carry_deposits and the SEC-42 payments_guard (migration 20261218000200)", () => {
+  const denied = (meta: Record<string, unknown> | undefined, message: string) => known("P2010", meta, message);
+  it.each([
+    ["Prisma P2010 meta", denied({ code: "42501", message: "not allowed" }, "Raw query failed. Code: `42501`. Message: `not allowed`")],
+    ["Prisma message only", denied({ code: "42501" }, "Raw query failed. Code: `42501`. Message: `not allowed`")],
+    ["pg driver", Object.assign(new Error("not allowed"), { code: "42501" })],
+    ["unknown request error", Object.assign(new Error('PostgresError { code: "42501", message: "not allowed", severity: "ERROR" }'), { name: "PrismaClientUnknownRequestError" })],
+  ])("42501 bare 'not allowed' (%s) is the same 404 as an unknown record", (_label, err) => {
+    expect(mapDatabaseError(err)).toEqual({ status: 404, title: "Not Found", detail: "The record does not exist or you cannot access it.", code: "not_found" });
+  });
+  it.each([
+    "not allowed to merge customers outside your cities",
+    "not allowed to set this password",
+    "not allowed: the duplicate has records outside your cities, ask an admin to merge",
+  ])("a longer 42501 text (%s) stays 403 forbidden", (text) => {
+    expect(mapDatabaseError(Object.assign(new Error(text), { code: "42501" }))).toMatchObject({ status: 403, code: "forbidden" });
+    expect(mapDatabaseError(denied({ code: "42501", message: text }, `Raw query failed. Code: \`42501\`. Message: \`${text}\``))).toMatchObject({ status: 403 });
+  });
+  it.each([
+    [`invoice ${ID} is not a DRAFT made from a quote with nothing paid yet: deposits cannot be carried onto it`, "state_conflict"],
+    [`payment ${ID} failed: it cannot be attached to an invoice`, "payment_state_conflict"],
+    [`payment ${ID} can only be carried onto a DRAFT invoice, this one is VOID`, "payment_state_conflict"],
+    [`payment ${ID} is in another city than the invoice it is carried onto`, "payment_state_conflict"],
+  ])("%s -> 409 %s, with no id or SQL in the body", (text, code) => {
+    for (const err of [trigger(text), unknownErr(text)]) {
+      const { problem } = toProblem(err, "/invoices");
+      expect(problem).toMatchObject({ status: 409, code });
+      expect(JSON.stringify(problem)).not.toMatch(/0f000000|DRAFT|VOID|app_carry|SELECT/);
+    }
+  });
+});
+
 describe("every Phase 4 code the API sends is in the contract", () => {
   it.each(["job_has_invoice", "invoice_frozen", "invoice_invalid_transition", "payment_not_refundable", "payment_state_conflict", "legal_record_kept", "job_not_done", "job_has_no_quote", "invoice_lines_from_quote", "invoice_has_payments"])("%s", (code) => {
     expect(Phase4ProblemCode.safeParse(code).success).toBe(true);
