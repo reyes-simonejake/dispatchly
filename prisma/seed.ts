@@ -17,7 +17,7 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { PrismaClient, Prisma } from "@prisma/client";
-import { computeTotals, CURRENCY, VAT_RATE_BPS } from "@dispatchly/shared";
+import { bpsOfMinor, computeTotals, CURRENCY, VAT_RATE_BPS } from "@dispatchly/shared";
 import { isLocalTarget, resetDatabase } from "./db-reset.ts";
 
 // ───────── determinism helpers ─────────
@@ -472,12 +472,13 @@ export async function seed(prisma: PrismaClient): Promise<void> {
       vatRateBps: VAT_RATE_BPS,
     });
     const quoteId = uid("quote", n);
+    const quoteDiscountReason = discount > 0 ? DISCOUNT_REASONS[Number(n) % DISCOUNT_REASONS.length]! : null;
     const quoteAt = Math.min((firstContactAt ?? createdAt) + int(10, 180) * MIN, ANCHOR - 2 * MIN);
     L.quotes.push({
       id: quoteId, companyId, cityId: city.id, leadId, customerId: customer.id, currency: CURRENCY,
       status: status === "BOOKED" ? "ACCEPTED" : quoteAt + 14 * DAY < ANCHOR ? "EXPIRED" : "SENT",
       acceptedByName: status === "BOOKED" ? contactName : null, lines, subtotalMinor: subtotal, discountMinor: discount, taxMinor: tax, totalMinor: total,
-      discountReason: discount > 0 ? DISCOUNT_REASONS[Number(n) % DISCOUNT_REASONS.length]! : null, addressId: customer.addressId,
+      discountReason: quoteDiscountReason, addressId: customer.addressId,
       publicToken: quoteToken(n), validUntil: at(quoteAt + 14 * DAY), sentAt: at(quoteAt),
       acceptedAt: status === "BOOKED" ? at(quoteAt + int(1, 48) * HOUR) : null, createdAt: at(quoteAt), updatedAt: at(quoteAt),
     });
@@ -575,11 +576,12 @@ export async function seed(prisma: PrismaClient): Promise<void> {
       const invStatus = paid ? "PAID" : partial ? "PART_PAID" : "SENT";
       const paidMinor = paid ? total : partial ? Math.round(total / 2) : 0;
       L.invoices.push({
-        id: invoiceId, companyId, cityId: city.id, jobId, customerId: customer.id, currency: CURRENCY, number: `INV-${String(invN).padStart(6, "0")}`,
-        status: invStatus, subtotalMinor: subtotal, discountMinor: discount, taxMinor: tax, totalMinor: total, paidMinor,
+        // No `number`: the database assigns INV-000123 per company in insert order (invoices_assign_number), so the series has no holes.
+        id: invoiceId, companyId, cityId: city.id, jobId, customerId: customer.id, quoteId, currency: CURRENCY,
+        status: invStatus, subtotalMinor: subtotal, discountMinor: discount, discountReason: quoteDiscountReason, vatRateBps: VAT_RATE_BPS, taxMinor: tax, totalMinor: total, paidMinor,
         issuedAt: at(issuedAt), dueAt: at(issuedAt + 14 * DAY), paidAt: paid ? at(Math.min(issuedAt + int(1, 6) * DAY, ANCHOR)) : null, createdAt: at(issuedAt), updatedAt: at(issuedAt),
       });
-      lines.forEach((l, i) => L.lines.push({ id: uid("line", `${invN}-${i}`), companyId, cityId: city.id, invoiceId, description: l.description, quantity: 1, unitPriceMinor: l.unitPriceMinor, lineTotalMinor: l.totalMinor, sort: i }));
+      lines.forEach((l, i) => L.lines.push({ id: uid("line", `${invN}-${i}`), companyId, cityId: city.id, invoiceId, priceItemId: l.priceItemId, description: l.description, quantity: 1, unitPriceMinor: l.unitPriceMinor, lineTotalMinor: l.totalMinor, sort: i }));
       // Discount is a separate column (total = subtotal + tax - discount); lines stay gross.
       if (paidMinor > 0) {
         payN++;
@@ -620,9 +622,53 @@ export async function seed(prisma: PrismaClient): Promise<void> {
   await insert(L.assigns, (c) => prisma.jobAssignment.createMany({ data: c }));
   await insert(L.checklist, (c) => prisma.checklistItem.createMany({ data: c }));
   await insert(L.photos, (c) => prisma.jobPhoto.createMany({ data: c }));
-  await insert(L.invoices, (c) => prisma.invoice.createMany({ data: c }));
-  await insert(L.lines, (c) => prisma.invoiceLine.createMany({ data: c }));
-  await insert(L.payments, (c) => prisma.payment.createMany({ data: c }));
+  // Phase 4 demo story (no PRNG: the bulk invoices above are untouched, three DONE jobs are reshaped by a fixed rule). The newest DONE
+  // jobs with an unpaid SENT invoice become: (1) a job with NO invoice yet ("generate the invoice" step), (2) a DRAFT invoice, (3) a
+  // PART_PAID invoice carrying a 30% DEPOSIT taken when its quote was accepted. All totals still come from computeTotals (bpsOfMinor for the deposit).
+  {
+    const doneIds = new Set(jobStatusUpdates.DONE!);
+    const jobEnd = new Map(L.jobs.map((j) => [j.id as string, (j.completedAt as Date | null)?.getTime() ?? 0]));
+    const unpaidSent = L.invoices
+      .filter((i) => doneIds.has(i.jobId as string) && i.status === "SENT" && !L.payments.some((p) => p.invoiceId === i.id && p.status === "SUCCEEDED"))
+      .sort((a, b) => (jobEnd.get(b.jobId as string)! - jobEnd.get(a.jobId as string)!) || String(a.id).localeCompare(String(b.id)));
+    if (unpaidSent.length < 3) throw new Error("seed: not enough finished unpaid jobs for the invoice demo story");
+    const [noInvoice, draft, deposit] = unpaidSent as [typeof unpaidSent[number], typeof unpaidSent[number], typeof unpaidSent[number]];
+    const dropPayments = (invoiceId: string) => { L.payments = L.payments.filter((p) => p.invoiceId !== invoiceId); };
+    // (1) no invoice yet
+    L.invoices = L.invoices.filter((i) => i.id !== noInvoice.id);
+    L.lines = L.lines.filter((l) => l.invoiceId !== noInvoice.id);
+    dropPayments(noInvoice.id as string);
+    // (2) a DRAFT: not sent, no dates, nothing paid
+    dropPayments(draft.id as string);
+    Object.assign(draft, { status: "DRAFT", issuedAt: null, dueAt: null, paidAt: null, paidMinor: 0 });
+    // (3) deposit of 30% taken at quote acceptance, carried onto this invoice; the invoice is PART_PAID
+    dropPayments(deposit.id as string);
+    const depositMinor = bpsOfMinor(deposit.totalMinor as number, 3000);
+    const quote = L.quotes.find((q) => q.id === deposit.quoteId)!;
+    payN++;
+    L.payments.push({
+      id: uid("payment", payN), companyId, cityId: deposit.cityId as string, invoiceId: deposit.id as string, quoteId: deposit.quoteId as string, kind: "DEPOSIT",
+      status: "SUCCEEDED", method: "BANK_TRANSFER", amountMinor: depositMinor, providerRef: `dep_demo_${payN}`, providerEventId: `evt_demo_${payN}`,
+      paidAt: at((quote.acceptedAt as Date).getTime() + HOUR), createdAt: at((quote.acceptedAt as Date).getTime() + HOUR), updatedAt: at((quote.acceptedAt as Date).getTime() + HOUR),
+    });
+    Object.assign(deposit, { status: "PART_PAID", paidMinor: depositMinor });
+  }
+  // Invoices, lines and payments go in ONE transaction: the database proves at COMMIT that every subtotal equals the sum of its lines and
+  // every paidMinor equals its payments (deferred constraint triggers), which is false between the three statements.
+  // The lines of an issued invoice are frozen, so each invoice is created as a DRAFT (dates and paid amount already set), gets its lines
+  // and payments, and only then moves to its real status: the same order the API uses (create DRAFT, then send).
+  const finalState = L.invoices.filter((i) => i.status !== "DRAFT").map((i) => ({ id: i.id as string, status: i.status as string, paidAt: (i.paidAt as Date | null) ?? null }));
+  await prisma.$transaction(
+    async (tx) => {
+      for (const c of chunks(L.invoices.map((i) => ({ ...i, status: "DRAFT" as const, paidAt: null })))) await tx.invoice.createMany({ data: c });
+      for (const c of chunks(L.lines)) await tx.invoiceLine.createMany({ data: c });
+      for (const c of chunks(L.payments)) await tx.payment.createMany({ data: c });
+      await tx.$executeRaw`UPDATE "invoices" i SET "status" = v."status"::"InvoiceStatus", "paidAt" = v."paidAt"
+        FROM unnest(${finalState.map((f) => f.id)}::uuid[], ${finalState.map((f) => f.status)}::text[], ${finalState.map((f) => f.paidAt)}::timestamptz[]) AS v("id", "status", "paidAt")
+        WHERE i."id" = v."id"`;
+    },
+    { timeout: 120_000, maxWait: 30_000 },
+  );
   // Apply real job statuses last, one legal step at a time (SCHEDULED -> IN_PROGRESS -> DONE -> PAID; the state machine refuses to
   // skip) and after the children exist (the DONE and PAID guards read the checklist and the payments). The times were seeded with
   // the job; the status history rows take their time from them (PAID from updatedAt, so it is set to the invoice's paid time).

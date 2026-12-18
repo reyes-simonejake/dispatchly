@@ -46,9 +46,10 @@ Owner: **db**. Schema, migrations (incl. RLS), deterministic seed.
 | `migrations/20261215000300_crew_site_window` | SEC-32: crew read a job's address, contact and access notes (STAFF also the customer) only while assigned, from `job_site_lead_time()` (24 h) before the start until `job_site_retention()` (48 h) after DONE or CANCELLED; `app_job_site_windows(ids)` for the API; `jobs_address_live_idx`. |
 | `migrations/20261216000100_quote_discount_reason_address` | `quotes.discountReason` (3..500) and `quotes.addressId` (own customer, live, same company and city); both freeze after DRAFT. Expand step. |
 | `migrations/20261217000100_quote_discount_reason_required` | Contract step: legacy discounted quotes get `LEGACY_DISCOUNT_REASON` (`quotes_guard` off for that UPDATE only), then CHECK `quotes_discount_reason_required` (discount > 0 needs a reason), validated. |
+| `migrations/20261218000100_invoices_payments_refunds` | Phase 4a: enums `PaymentKind/RefundKind/RefundStatus`; invoices (+quoteId, vatRateBps, discountReason, void fields, tax/status/date/void CHECKs, DB-assigned `INV-000123`, one live invoice per job, `invoices_guard` freeze, no DELETE); `invoice_lines` (frozen after DRAFT, RESTRICT, subtotal = sum of lines at COMMIT); `payments` (nullable invoiceId, deposits, guard, paid = sum at COMMIT); new `refunds` and `webhook_events`; RLS split per command, STAFF/SUBCONTRACTOR none, managers read payments only. |
 | `seed.ts` / `reset.ts` / `db-reset.ts` | Deterministic fictional seed (Philippines, PHP, 12% VAT); guarded reset. |
-| `race-check.ts` | Two-session race for SEC-34 (needs real Postgres; commits rows; local throwaway DB only). |
-| `verify.ts` | RLS / constraint / trigger / seed-arithmetic checks (138); every mutation is rolled back. |
+| `race-check.ts` | Two-session race for SEC-34, plus six concurrent invoice inserts (distinct, consecutive numbers) (needs real Postgres; commits rows; local throwaway DB only). |
+| `verify.ts` | RLS / constraint / trigger / seed-arithmetic checks (170); every mutation is rolled back. |
 
 ## Commands (from repo root)
 ```

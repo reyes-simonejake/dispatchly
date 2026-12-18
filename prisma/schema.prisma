@@ -88,6 +88,22 @@ enum PaymentStatus {
   REFUNDED
 }
 
+enum PaymentKind {
+  DEPOSIT
+  PAYMENT
+}
+
+enum RefundKind {
+  REFUND
+  CHARGEBACK
+}
+
+enum RefundStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+}
+
 enum PaymentMethod {
   CARD
   BANK_TRANSFER
@@ -234,6 +250,7 @@ model Company {
   invoices        Invoice[]
   invoiceLines    InvoiceLine[]
   payments        Payment[]
+  refunds         Refund[]
   commissionRules CommissionRule[]
   auditLogs       AuditLog[]
   counters        CompanyCounter[]
@@ -301,6 +318,7 @@ model City {
   invoices        Invoice[]
   invoiceLines    InvoiceLine[]
   payments        Payment[]
+  refunds         Refund[]
   auditLogs       AuditLog[]
   leadEvents      LeadEvent[]
   customerNotes   CustomerNote[]
@@ -361,6 +379,9 @@ model PriceItem {
   service Service @relation(fields: [serviceId, companyId], references: [id, companyId], onDelete: Restrict)
   city    City?   @relation(fields: [cityId, companyId], references: [id, companyId], onDelete: Restrict)
 
+  invoiceLines InvoiceLine[]
+
+  @@unique([id, companyId])
   @@index([companyId, serviceId, cityId])
   @@map("price_items")
 }
@@ -413,6 +434,7 @@ model User {
   refreshTokens   RefreshToken[]
   leadEvents      LeadEvent[]
   customerNotes   CustomerNote[]
+  refundsMade     Refund[]
   messagesTo      Message[]             @relation("MessageRecipientUser")
   messagesSent    Message[]             @relation("MessageActor")
 
@@ -757,7 +779,9 @@ model Quote {
   customer Customer @relation(fields: [customerId, companyId], references: [id, companyId], onDelete: Restrict)
   address  Address? @relation(fields: [addressId, companyId, cityId], references: [id, companyId, cityId], onDelete: Restrict, onUpdate: Restrict)
 
-  booking Booking?
+  booking  Booking?
+  invoices Invoice[]
+  payments Payment[]
 
   @@unique([id, companyId])
   @@index([companyId, cityId, status])
@@ -918,12 +942,20 @@ model Invoice {
   cityId         String        @db.Uuid
   jobId          String?       @db.Uuid
   customerId     String        @db.Uuid
-  /// Human-facing number, unique per company, e.g. "INV-000123".
-  number         String
+  /// The accepted quote the lines were copied from (snapshot). Null for a job priced without a quote.
+  quoteId        String?       @db.Uuid
+  /// Human-facing number, unique per company, e.g. "INV-000123". ASSIGNED BY THE DATABASE (trigger, company_counters): never send one
+  /// (a non-empty value is refused). The default is a placeholder the trigger replaces.
+  number         String        @default("")
   status         InvoiceStatus @default(DRAFT)
   currency       String        @default("PHP") @db.Char(3)
   subtotalMinor  Int
   discountMinor  Int           @default(0)
+  /// Why a discount was given (copied from the quote). Required when discountMinor > 0, null when 0 (CHECKs).
+  discountReason String?
+  /// VAT rate used, in basis points: a snapshot (CHECK 0..10000).
+  vatRateBps     Int           @default(1200)
+  /// = round((subtotal - discount) * vatRateBps / 10000), once per invoice (CHECK invoices_tax_matches).
   taxMinor       Int           @default(0)
   /// = subtotal + tax - discount (CHECK constraint; one pure function in the app computes it).
   totalMinor     Int
@@ -934,14 +966,18 @@ model Invoice {
   paidAt         DateTime?     @db.Timestamptz(3)
   /// When the last payment reminder was sent; null = never.
   lastReminderAt DateTime?     @db.Timestamptz(3)
+  voidedAt       DateTime?     @db.Timestamptz(3)
+  voidReason     String?
   createdAt      DateTime      @default(now()) @db.Timestamptz(3)
   updatedAt      DateTime      @updatedAt @db.Timestamptz(3)
+  /// Always NULL (CHECK invoices_not_deleted): an invoice is a legal record, never hidden or deleted. Void it instead.
   deletedAt      DateTime?     @db.Timestamptz(3)
 
   company  Company  @relation(fields: [companyId], references: [id], onDelete: Restrict)
   city     City     @relation(fields: [cityId, companyId], references: [id, companyId], onDelete: Restrict)
   job      Job?     @relation(fields: [jobId, companyId, cityId], references: [id, companyId, cityId], onDelete: SetNull)
   customer Customer @relation(fields: [customerId, companyId], references: [id, companyId], onDelete: Restrict)
+  quote    Quote?   @relation(fields: [quoteId, companyId], references: [id, companyId], onDelete: Restrict)
 
   lines    InvoiceLine[]
   payments Payment[]
@@ -952,28 +988,34 @@ model Invoice {
   @@unique([id, companyId, cityId])
   @@index([companyId, status, dueAt])
   @@index([companyId, cityId, status])
+  @@index([companyId, cityId, createdAt(sort: Desc)])
   @@index([jobId])
   @@index([customerId])
+  // Not modelled here (Prisma cannot express them): UNIQUE (jobId) WHERE jobId IS NOT NULL AND status <> 'VOID'
+  // (invoices_one_live_per_job), partial invoices_overdue_city_idx and invoices_quoteId_idx. See the 20261218000100 migration.
   @@map("invoices")
 }
 
 model InvoiceLine {
-  id             String @id @default(uuid()) @db.Uuid
-  companyId      String @db.Uuid
-  cityId         String @db.Uuid
-  invoiceId      String @db.Uuid
+  id             String  @id @default(uuid()) @db.Uuid
+  companyId      String  @db.Uuid
+  cityId         String  @db.Uuid
+  invoiceId      String  @db.Uuid
+  /// For reports only; the price is the snapshot. Null for a free-text line.
+  priceItemId    String? @db.Uuid
   description    String
-  quantity       Int    @default(1)
+  quantity       Int     @default(1)
   unitPriceMinor Int
   /// = quantity * unitPriceMinor (CHECK constraint)
   lineTotalMinor Int
-  sort           Int    @default(0)
+  sort           Int     @default(0)
 
-  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  city    City    @relation(fields: [cityId, companyId], references: [id, companyId], onDelete: Restrict)
-  invoice Invoice @relation(fields: [invoiceId, companyId, cityId], references: [id, companyId, cityId], onDelete: Cascade)
+  company   Company    @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  city      City       @relation(fields: [cityId, companyId], references: [id, companyId], onDelete: Restrict)
+  invoice   Invoice    @relation(fields: [invoiceId, companyId, cityId], references: [id, companyId, cityId], onDelete: Restrict)
+  priceItem PriceItem? @relation(fields: [priceItemId, companyId], references: [id, companyId], onDelete: Restrict)
 
-  @@index([invoiceId, sort])
+  @@unique([invoiceId, sort])
   @@map("invoice_lines")
 }
 
@@ -981,7 +1023,11 @@ model Payment {
   id              String        @id @default(uuid()) @db.Uuid
   companyId       String        @db.Uuid
   cityId          String        @db.Uuid
-  invoiceId       String        @db.Uuid
+  /// Null only for a DEPOSIT taken at quote acceptance, before the invoice exists (CHECK payments_target). Set once, then frozen.
+  invoiceId       String?       @db.Uuid
+  quoteId         String?       @db.Uuid
+  kind            PaymentKind   @default(PAYMENT)
+  currency        String        @default("PHP") @db.Char(3)
   status          PaymentStatus @default(PENDING)
   method          PaymentMethod @default(CARD)
   amountMinor     Int
@@ -994,14 +1040,56 @@ model Payment {
   createdAt       DateTime      @default(now()) @db.Timestamptz(3)
   updatedAt       DateTime      @updatedAt @db.Timestamptz(3)
 
-  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  city    City    @relation(fields: [cityId, companyId], references: [id, companyId], onDelete: Restrict)
-  invoice Invoice @relation(fields: [invoiceId, companyId, cityId], references: [id, companyId, cityId], onDelete: Restrict)
+  company Company  @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  city    City     @relation(fields: [cityId, companyId], references: [id, companyId], onDelete: Restrict)
+  invoice Invoice? @relation(fields: [invoiceId, companyId, cityId], references: [id, companyId, cityId], onDelete: Restrict)
+  quote   Quote?   @relation(fields: [quoteId, companyId], references: [id, companyId], onDelete: Restrict)
+  refunds Refund[]
 
+  @@unique([id, companyId, cityId])
   @@unique([companyId, providerRef])
   @@index([invoiceId, status])
   @@index([companyId, status, paidAt])
   @@map("payments")
+}
+
+/// A refund or chargeback against one payment. Legal record: never deleted; only status, providerRef and succeededAt change, PENDING first.
+model Refund {
+  id          String       @id @default(uuid()) @db.Uuid
+  companyId   String       @db.Uuid
+  cityId      String       @db.Uuid
+  paymentId   String       @db.Uuid
+  kind        RefundKind   @default(REFUND)
+  status      RefundStatus @default(PENDING)
+  amountMinor Int
+  reason      String?
+  providerRef String?
+  /// Null = made by the system (a webhook).
+  createdById String?      @db.Uuid
+  createdAt   DateTime     @default(now()) @db.Timestamptz(3)
+  succeededAt DateTime?    @db.Timestamptz(3)
+
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  city      City    @relation(fields: [cityId, companyId], references: [id, companyId], onDelete: Restrict)
+  payment   Payment @relation(fields: [paymentId, companyId, cityId], references: [id, companyId, cityId], onDelete: Restrict)
+  createdBy User?   @relation(fields: [createdById, companyId], references: [id, companyId], onDelete: Restrict)
+
+  @@unique([companyId, providerRef])
+  @@index([paymentId])
+  @@index([companyId, cityId, createdAt])
+  @@map("refunds")
+}
+
+/// Idempotency record for payment-provider webhooks (4b). SYSTEM only; stores no payload.
+model WebhookEvent {
+  provider    String
+  eventId     String
+  type        String
+  receivedAt  DateTime  @default(now()) @db.Timestamptz(3)
+  processedAt DateTime? @db.Timestamptz(3)
+
+  @@id([provider, eventId])
+  @@map("webhook_events")
 }
 
 /// Commission as data. Choose rules by (service, role) with the latest effectiveFrom <= job.completedAt
