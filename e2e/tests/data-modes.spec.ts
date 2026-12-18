@@ -165,14 +165,17 @@ test.describe("?data=hostile: long text is cut and the full text is one hover aw
     await expect(page.getByRole("tooltip").getByText(full)).toBeVisible();
   });
 
-  test("/invoices: a cut invoice number shows its full text in a tooltip on hover (320px)", async ({ page }) => {
+  test("/invoices: at 320px the page does not scroll sideways and the long customer name is cut with its full text in a tooltip", async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 800 });
     await page.goto("/invoices?data=hostile");
-    const num = page.getByRole("main").getByText("INV-LIVE-1796634312807", { exact: true }).locator("visible=true").first();
-    await expect(num).toBeVisible();
-    expect(await num.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
-    await num.hover();
-    await expect(page.getByRole("tooltip").getByText("INV-LIVE-1796634312807", { exact: true })).toBeVisible();
+    const row = page.getByRole("main").getByRole("button", { name: /INV-LIVE-1796634312807/ }).first();
+    await expect(row).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    const name = row.getByText(/^Maria Cristina/);
+    expect(await name.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+    const full = (await name.textContent())!;
+    await name.hover();
+    await expect(page.getByRole("tooltip").getByText(full)).toBeVisible();
   });
 
   test("/customers: a huge lifetime value stays inside its cell and keeps the full amount in title", async ({ page }) => {

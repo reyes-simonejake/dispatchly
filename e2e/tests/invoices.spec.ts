@@ -165,6 +165,32 @@ test.describe("the list: tiles, tabs, search, paging, overdue first", () => {
   });
 });
 
+test.describe("no coloured side stripe on overdue rows", () => {
+  test("no row or its contents draws a left or right border, so an overdue invoice is told by its words, not a stripe", async ({ page }) => {
+    await openList(page);
+    await tiles(page).getByRole("button", { name: /^Overdue/ }).click();
+    await expect(rows(page).first().getByRole("button")).toHaveAccessibleName(/\d+ days? late/);
+    const stripes = await rows(page).evaluateAll((els) =>
+      els.flatMap((li) =>
+        [li, ...li.querySelectorAll("*")].flatMap((el) => {
+          const s = getComputedStyle(el);
+          const bad: string[] = [];
+          for (const side of ["Left", "Right", "InlineStart", "InlineEnd"] as const) {
+            const w = Number.parseFloat(s[`border${side}Width` as "borderLeftWidth"]);
+            if (w > 0 && s[`border${side}Style` as "borderLeftStyle"] !== "none") bad.push(`${el.tagName} border-${side} ${w}px`);
+          }
+          const r = el.getBoundingClientRect();
+          const p = li.getBoundingClientRect();
+          // A narrow, tall, absolutely positioned filled bar on the row's edge is a stripe too.
+          if (s.position === "absolute" && r.width > 0 && r.width <= 6 && r.height >= 12 && Math.abs(r.left - p.left) <= 8 && s.backgroundColor !== "rgba(0, 0, 0, 0)") bad.push(`${el.tagName} edge bar ${Math.round(r.width)}px`);
+          return bad;
+        }),
+      ),
+    );
+    expect(stripes).toEqual([]);
+  });
+});
+
 test.describe("making an invoice from a finished job", () => {
   test("a quoted job: one click makes a draft that copies the quote, deposit included, and opens it", async ({ page }) => {
     const jobs = await prepareDoneJobs(page);
@@ -439,15 +465,12 @@ test.describe("phone width (360px)", () => {
       const preview = page.getByRole("dialog", { name: "Preview" });
       await expect(preview.getByRole("article")).toBeVisible();
       expect(await noSideways(page), "preview (page)").toBe(true);
-      // The paper dialog is checked on its own below for the extreme data, where it has a known defect.
-      if (data === "normal") expect(await preview.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), "preview (itself)").toBe(true);
+      expect(await preview.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), "preview (itself)").toBe(true);
     });
   }
 
-  // Known defect, handoffs/2026-12-19-qa-to-frontend-invoice-preview-360.md: a 21 million peso line makes the paper wider than the dialog,
-  // so the dialog scrolls sideways at 360px. Passes while the defect exists and turns red the day it is fixed (then drop `test.fail`).
+  // Was a defect (handoffs/2026-12-19-qa-to-frontend-invoice-preview-360.md), fixed by the redesign: a 21 million peso line must not widen the paper.
   test("hostile data: the preview dialog holds the paper without its own sideways scroll", async ({ page }) => {
-    test.fail(true, "preview paper wider than the dialog at 360px with a 21M peso line");
     await page.goto("/invoices?data=hostile");
     await rows(page).first().getByRole("button").click();
     await page.getByRole("dialog").getByRole("button", { name: "Preview and print" }).click();
@@ -456,14 +479,15 @@ test.describe("phone width (360px)", () => {
     expect(await preview.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
   });
 
-  test("the four tiles sit in two rows of two and each can be tapped", async ({ page }) => {
+  test("the four summary buttons sit in one row of one card and each can be tapped", async ({ page }) => {
     await page.goto("/invoices");
     const t = tiles(page).getByRole("button");
     await expect(t).toHaveCount(4);
     const boxes = await Promise.all((await t.all()).map((b) => b.boundingBox()));
-    expect(new Set(boxes.map((b) => Math.round(b!.y))).size).toBe(2);
+    expect(new Set(boxes.map((b) => Math.round(b!.y))).size).toBe(1);
     await t.nth(2).click();
     await expect(tab(page, "Drafts")).toHaveAttribute("aria-pressed", "true");
+    await expect(t.nth(2)).toHaveAttribute("aria-pressed", "true");
   });
 });
 
