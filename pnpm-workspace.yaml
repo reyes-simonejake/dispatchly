@@ -11,3 +11,6 @@ allowBuilds:
   '@swc/core': true
   '@scarf/scarf': false
   msgpackr-extract: false
+overrides:
+  # GHSA-7589-6fvf-x4pw: effect <= 3.22.0. Only reached through prisma > @prisma/config. Scoped so the optional effect peer of @hookform/resolvers is untouched. Drop once Prisma ships >= 3.22.1.
+  "@prisma/config>effect": ">=3.22.1 <4"
