@@ -81,12 +81,14 @@ test.describe("command palette", () => {
 
   test.describe("crew", () => {
     test.use({ persona: "sub" });
-    test("a partner team's palette lists only the pages it can open", async ({ page }) => {
+    test("a partner team's palette lists only the pages it can open (no invoices)", async ({ page }) => {
       await page.goto("/today");
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
       await page.keyboard.press("ControlOrMeta+k");
       const dialog = page.getByRole("dialog", { name: "Search" });
-      await expect(dialog.getByRole("option", { name: /My invoices/ })).toBeVisible();
+      // Partner teams no longer have "My invoices" (Phase 4a): invoices are a manager page.
+      await expect(dialog.getByRole("option", { name: /My jobs/ })).toBeVisible();
+      await expect(dialog.getByRole("option", { name: /Invoices/ })).toHaveCount(0);
       await expect(dialog.getByRole("option", { name: /Inquiries/ })).toHaveCount(0);
       await expect(dialog.getByRole("option", { name: /Settings/ })).toHaveCount(0);
       await expect(dialog.getByRole("option", { name: /Add an inquiry/ })).toHaveCount(0);

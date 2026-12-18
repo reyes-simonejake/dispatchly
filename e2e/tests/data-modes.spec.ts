@@ -13,7 +13,7 @@ const EMPTY_SCREENS: { name: string; path: string; persona: PersonaKey; title: R
   { name: "Inquiries", path: "/leads", persona: "admin", title: /No inquiries yet/, action: /Add an inquiry/ },
   { name: "Customers", path: "/customers", persona: "admin", title: /No customers yet/, action: /Add a customer/ },
   { name: "Jobs", path: "/jobs", persona: "admin", title: /No jobs yet/, action: /Book a job/ },
-  { name: "Invoices", path: "/invoices", persona: "admin", title: /No invoices yet/, action: /Create an invoice/ },
+  { name: "Invoices", path: "/invoices", persona: "admin", title: /No invoices yet/, action: /See finished jobs/ },
   { name: "Today", path: "/today", persona: "staff", title: /No jobs today/, action: /See my next jobs/ },
 ];
 
@@ -152,16 +152,27 @@ test.describe("?data=hostile: long text is cut and the full text is one hover aw
     expect(overlaps, "row actions sit on top of the name").toBe(false);
   });
 
-  // D1 (fixed): the invoice number is cut with an ellipsis; the shared Truncate component shows the full text in a tooltip on hover.
-  test("/invoices: a cut invoice number shows its full text in a tooltip on hover", async ({ page }) => {
+  // D1 (fixed): a cut invoice number shows its full text in a tooltip (shared Truncate). Phase 4a dropped the "# " prefix and the
+  // list got room, so at 360px the number fits and the customer name is what is cut; the number is cut only on a 320px phone.
+  test("/invoices: a cut customer name shows its full text in a tooltip on hover (360px)", async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 800 });
     await page.goto("/invoices?data=hostile");
-    const num = page.getByRole("main").getByText("# INV-LIVE-1796634312807").locator("visible=true").first();
+    const name = page.getByRole("main").getByRole("button", { name: /INV-LIVE-1796634312807/ }).first().getByText(/^Maria Cristina/);
+    await expect(name).toBeVisible();
+    expect(await name.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+    const full = (await name.textContent())!;
+    await name.hover();
+    await expect(page.getByRole("tooltip").getByText(full)).toBeVisible();
+  });
+
+  test("/invoices: a cut invoice number shows its full text in a tooltip on hover (320px)", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 800 });
+    await page.goto("/invoices?data=hostile");
+    const num = page.getByRole("main").getByText("INV-LIVE-1796634312807", { exact: true }).locator("visible=true").first();
     await expect(num).toBeVisible();
-    const cut = await num.evaluate((el) => el.scrollWidth > el.clientWidth);
-    expect(cut).toBe(true);
+    expect(await num.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
     await num.hover();
-    await expect(page.getByRole("tooltip").getByText("# INV-LIVE-1796634312807")).toBeVisible();
+    await expect(page.getByRole("tooltip").getByText("INV-LIVE-1796634312807", { exact: true })).toBeVisible();
   });
 
   test("/customers: a huge lifetime value stays inside its cell and keeps the full amount in title", async ({ page }) => {
@@ -225,7 +236,7 @@ test.describe("status chips stay readable (axe color-contrast)", () => {
             await page.emulateMedia({ reducedMotion: "reduce", colorScheme: theme });
             await page.goto(`${s.path}?data=${data}`);
             await (s.name === "Invoices"
-              ? expect(page.getByRole("main").getByRole("button", { name: /Send reminder|Remind all overdue/ }).first()).toBeVisible()
+              ? expect(page.getByRole("main").getByRole("button", { name: /^All, \d+ invoices?$/ })).toBeVisible()
               : expect(page.getByRole("main").getByRole("row").nth(2)).toBeVisible());
             await expect(page.getByRole("status").filter({ hasText: /^Loading/ })).toHaveCount(0);
             await page.evaluate(() => document.fonts.ready);

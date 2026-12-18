@@ -39,7 +39,9 @@ const SCREENS: Screen[] = [
   { name: "Invoices", path: "/invoices", persona: "admin", ready: async (page) => {
       await loaded(page.getByRole("heading", { level: 1, name: "Invoices" })).toBeVisible();
       await loaded(page.getByRole("status").filter({ hasText: /^Loading/ })).toHaveCount(0);
-      await loaded(page.getByRole("main").getByRole("button", { name: /Send reminder|Remind all overdue/ }).first()).toBeVisible();
+      // The segment tab with its count and the first invoice row are on screen once the list has loaded.
+      await loaded(page.getByRole("main").getByRole("button", { name: /^All, \d+ invoices?$/ })).toBeVisible();
+      await loaded(page.getByRole("main").getByRole("button", { name: /^INV-\d{6}/ }).first()).toBeVisible();
     } },
   {
     name: "Quotes",
