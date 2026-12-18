@@ -5,11 +5,11 @@ Branch `devops/ci-followups`, one PR on `main`. `.gitleaksignore` untouched. No 
 ## 1. Redis-backed e2e specs (`e2e-real`)
 - `.github/workflows/ci.yml`: added `uses: ./.github/actions/setup-redis-server` before "Run real-API Playwright project". The action installs redis-server 7.x without starting it (6379 stays with the service container) and exports `REDIS_SERVER_BIN`, which `e2e/real/redis.spec.ts` reads.
 - First run of this PR failed on purpose-built guard: the existing action installed redis-server via apt, which on the runner image is **Redis 8.0.5**, and its 7.x version check refused it. The e2e-real job therefore also would have exercised Redis 8 (not what we ship). Fixed by rewriting `.github/actions/setup-redis-server/action.yml` to build 7.2.13 from the official tarball (sha256 verified against redis/redis-hashes), cached with actions/cache (pinned SHA), same `REDIS_SERVER_BIN` output. Cold build about a minute, cached after.
-- Proof: see the PR run, step "Run real-API Playwright project": the 4 redis tests must show as passed, not skipped (result recorded in the PR).
+- Proof (PR #90, run 50323249897): redis-server v=7.2.13; `real/redis.spec.ts` 4 of 4 passed (tests 48-51), real-API project 110 passed, 0 skipped.
 
 ## 2. Race check (SEC-34)
 - New step "Race check (SEC-34, real Postgres 16)" at the end of the `integration` job (after `pnpm test:integration`). It creates a separate database `dispatchly_race` on the service Postgres, migrates and seeds it as owner, then runs `prisma/race-check.ts`. The script exits non-zero when both racing bookings commit, so a regression fails `integration`, hence `ci-ok`.
-- Runs on every PR (the integration job is not path-filtered). Own database, because the script commits rows and leaves an append-only audit row.
+- Proof: same run, output `OK: the second booking was refused; only C and the overridden B remain, A was not booked`. Runs on every PR (the integration job is not path-filtered). Own database, because the script commits rows and leaves an append-only audit row.
 
 ## 3. Dependabot
 - `.github/dependabot.yml` (npm): ignore `version-update:semver-major` for `@types/node`, `redis`, `ioredis`, `bullmq`, `pg`, `@types/pg`. `ioredis` added on top of the list because it is the client the API uses. Minor/patch stay in the existing `npm-minor-patch` group. Security updates are a separate Dependabot feature; check Settings > Code security that they are on.
@@ -34,3 +34,6 @@ None.
 
 ## Roll back
 Revert the PR. Individual parts: drop the redis action step, the race-check step, or the `ignore:` block; remove the `overrides:` block in `pnpm-workspace.yaml` and run `pnpm install` to restore `effect@3.21.0` (and the advisory).
+
+## PR
+#90, all checks green incl. ci-ok, e2e, e2e-real, integration, load-balancer, secret-scan, dependency-review.
