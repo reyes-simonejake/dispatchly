@@ -4,6 +4,7 @@ Branch `devops/ci-followups`, one PR on `main`. `.gitleaksignore` untouched. No 
 
 ## 1. Redis-backed e2e specs (`e2e-real`)
 - `.github/workflows/ci.yml`: added `uses: ./.github/actions/setup-redis-server` before "Run real-API Playwright project". The action installs redis-server 7.x without starting it (6379 stays with the service container) and exports `REDIS_SERVER_BIN`, which `e2e/real/redis.spec.ts` reads.
+- First run of this PR failed on purpose-built guard: the existing action installed redis-server via apt, which on the runner image is **Redis 8.0.5**, and its 7.x version check refused it. The e2e-real job therefore also would have exercised Redis 8 (not what we ship). Fixed by rewriting `.github/actions/setup-redis-server/action.yml` to build 7.2.13 from the official tarball (sha256 verified against redis/redis-hashes), cached with actions/cache (pinned SHA), same `REDIS_SERVER_BIN` output. Cold build about a minute, cached after.
 - Proof: see the PR run, step "Run real-API Playwright project": the 4 redis tests must show as passed, not skipped (result recorded in the PR).
 
 ## 2. Race check (SEC-34)

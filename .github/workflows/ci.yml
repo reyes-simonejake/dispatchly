@@ -342,7 +342,7 @@ jobs:
           echo "::add-mask::$api_pw"
           psql "$DIRECT_URL" -v ON_ERROR_STOP=1 -c "ALTER ROLE dispatchly_api PASSWORD '$api_pw'"
           echo "API_DATABASE_URL=postgresql://dispatchly_api:${api_pw}@localhost:5432/dispatchly_test" >> "$GITHUB_ENV"
-      # real/redis.spec.ts stops and restarts its own Redis, so it needs a redis-server binary (7.x, not started, port
+      # real/redis.spec.ts stops and restarts its own Redis, so it needs a redis-server 7.x binary (built from source, cached; port
       # 6379 stays with the service container). The action exports REDIS_SERVER_BIN for the steps after it.
       - uses: ./.github/actions/setup-redis-server
       # The config reads DATABASE_URL for the API process, so it is overridden for this step only.
