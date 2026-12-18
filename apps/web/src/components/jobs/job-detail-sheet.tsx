@@ -11,6 +11,7 @@ import type { Job } from "@/api/types";
 import { PersonAvatar } from "@/components/common/person-avatar";
 import { Truncate } from "@/components/data-table/cells";
 import { DetailList, DetailSection, DetailSheet, QuickAction } from "@/components/detail-sheet";
+import { JobInvoiceAction } from "@/components/invoices/job-invoice-action";
 import { PhotoThumb } from "@/components/photos/photo-thumb";
 import { EmptyState, ErrorState } from "@/components/states/states";
 import { JobStatusLabel } from "@/components/status";
@@ -281,6 +282,7 @@ export function JobDetailSheet({ job, lk, onClose }: { job: Job | undefined; lk:
                   Reopen job
                 </Button>
               ) : null}
+              <JobInvoiceAction job={{ id: job.id, reference: job.reference, customerName: job.customerName, cityId: job.cityId, serviceId: job.serviceId }} status={state} hasQuote={detail.quoteId !== null} />
               {missing > 0 && state === "IN_PROGRESS" ? (
                 <p id="finish-why" className="basis-full text-xs text-muted-foreground">
                   {finishBlockedMessage(missing)}

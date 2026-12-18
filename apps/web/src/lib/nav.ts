@@ -39,13 +39,13 @@ export const NAV: readonly NavItem[] = [
   { id: "calendar", path: "/calendar", icon: CalendarDays, labels: { ADMIN: "Calendar", CITY_MANAGER: "Calendar" }, description: "Who is cleaning where, and when, for one day at a time." },
   { id: "jobs", path: "/jobs", icon: ClipboardList, labels: { ADMIN: "Jobs", CITY_MANAGER: "Jobs", STAFF: "My jobs", SUBCONTRACTOR: "My jobs" }, description: "Every cleaning job: booked, happening now, finished or paid." },
   { id: "customers", path: "/customers", icon: BookUser, labels: { ADMIN: "Customers", CITY_MANAGER: "Customers" }, description: "Everyone who has booked with you, and what they’ve spent." },
-  { id: "invoices", path: "/invoices", icon: ReceiptText, labels: { ADMIN: "Invoices", CITY_MANAGER: "Invoices", SUBCONTRACTOR: "My invoices" }, description: "Bills you’ve sent, who has paid and who is late." },
+  { id: "invoices", path: "/invoices", icon: ReceiptText, labels: { ADMIN: "Invoices", CITY_MANAGER: "Invoices" }, description: "Bills you’ve made, who has paid and who is late." },
   { id: "staff", path: "/staff", icon: HardHat, labels: { ADMIN: "Team", CITY_MANAGER: "Team" }, description: "Your cleaners and partner teams, and the cleanings each one does." },
   { id: "settings", path: "/settings", icon: Settings, group: "utility", labels: { ADMIN: "Settings" }, description: "Your business details, cities and reply-time goal." },
 ];
 
 /** With a real API only these screens have endpoints so far; the demo mock has all of them. */
-export const isConnected = (id: RouteId) => __USE_MOCKS__ || id === "leads" || id === "quotes" || id === "customers" || id === "calendar" || id === "jobs" || id === "today";
+export const isConnected = (id: RouteId) => __USE_MOCKS__ || id === "leads" || id === "quotes" || id === "customers" || id === "calendar" || id === "jobs" || id === "today" || id === "invoices";
 /** The real API also lets a cleaner read their own inquiries and their customers. */
 const REAL_ONLY: Partial<Record<RouteId, Partial<Record<Role, string>>>> = { leads: { STAFF: "My inquiries" }, customers: { STAFF: "Customers" }, quotes: { STAFF: "Quotes" } };
 const labelsOf = (item: NavItem) => (__USE_MOCKS__ ? item.labels : { ...item.labels, ...REAL_ONLY[item.id] });

@@ -10,7 +10,7 @@ export interface NeedsYouItem {
   /** Who it is about. */
   name: string;
   /** The one thing to do, as a button word. */
-  action: "Reply" | "Remind" | "Assign";
+  action: "Reply" | "Open" | "Assign";
   /** The task as a sentence, for the table. */
   title: string;
   /** The service they asked for, or the amount they owe. */
@@ -55,22 +55,23 @@ export function buildNeedsYou(leads: Lead[], invoices: Invoice[], now: number, l
       due: l.slaDueAt,
     });
   }
-  for (const i of invoices.filter((x) => x.status === "OVERDUE")) {
-    const days = Math.round((now - Date.parse(i.dueAt)) / 86_400_000);
+  for (const i of invoices.filter((x) => x.isOverdue && x.dueAt !== null)) {
+    const dueAt = i.dueAt ?? new Date(now).toISOString();
+    const days = Math.round((now - Date.parse(dueAt)) / 86_400_000);
     items.push({
       id: i.id,
       ref: i.number,
       href: `/invoices?open=${i.id}`,
       name: i.customerName,
-      action: "Remind",
-      title: `Remind ${i.customerName} to pay`,
+      action: "Open",
+      title: `${i.customerName} is late paying`,
       what: formatMoney(i.totalMinor),
       state: i.lastReminderAt ? "already reminded once" : "not reminded yet",
       city: lk.city(i.cityId),
       status: { tone: "actNow", label: `${days} ${days === 1 ? "day" : "days"} late paying` },
-      at: i.dueAt,
+      at: dueAt,
       rank: 1,
-      due: i.dueAt,
+      due: dueAt,
     });
   }
   return items.sort((a, b) => a.rank - b.rank || a.due.localeCompare(b.due));

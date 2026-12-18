@@ -1,79 +1,53 @@
+import type { CreateInvoiceFromJobInput, InvoiceDetail } from "@dispatchly/shared";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { api } from "@/api";
-import type { Invoice } from "@/api/types";
-import { formatMoney } from "@/lib/format";
-import { invalidate, patchLists, replaceById, undoToast } from "@/lib/optimistic";
+import { p4 } from "@/api/phase4";
+import { queries } from "@/api/queries";
+import { invoiceProblem } from "@/lib/invoice-errors";
+import { invalidate } from "@/lib/optimistic";
 import { useSession } from "@/lib/session";
-import { balanceOf, paidOf } from "./shared";
 
-/** Invoice changes. Payments show at once (the summary counts to the new totals) and can be undone. */
+/**
+ * Invoice changes. Nothing is optimistic: an invoice is a legal record, so the screen shows what the server answered.
+ * Totals are never worked out here; they come back in the response.
+ */
 export function useInvoiceMutations() {
   const { persona } = useSession();
   const queryClient = useQueryClient();
-  const key = [persona.id, "invoices"];
-  const settle = () => invalidate(queryClient, persona.id, "invoices", "notifications", "dashboard");
+  const settle = () => invalidate(queryClient, persona.id, "invoices", "jobs", "dashboard", "notifications");
+  const keep = (invoice: InvoiceDetail) => queryClient.setQueryData(queries.invoice(persona.id, invoice.id).queryKey, invoice);
+  /** A refused move usually means someone else changed it: say so, then show the invoice as it is now. */
+  const onProblem = (id?: string) => (e: Error) => {
+    toast.error(invoiceProblem(e));
+    if (id) void queryClient.invalidateQueries({ queryKey: queries.invoice(persona.id, id).queryKey });
+  };
 
-  const remind = useMutation({
-    mutationFn: (ids: string[]) => api.invoices.remind(ids),
-    onMutate: async (ids) => {
-      const at = new Date().toISOString();
-      return { rollback: await patchLists<Invoice>(queryClient, key, (rows) => rows.map((i) => (ids.includes(i.id) && (i.status === "SENT" || i.status === "OVERDUE") ? { ...i, lastReminderAt: at } : i))) };
-    },
-    onError: (e, _v, ctx) => {
-      ctx?.rollback();
-      toast.error(e.message);
-    },
-    onSuccess: (r) =>
-      toast.success(`Reminder sent to ${r.updated} ${r.updated === 1 ? "customer" : "customers"}`, {
-        description: r.skipped ? `${r.skipped} skipped: they’re already paid or not sent yet.` : undefined,
-      }),
+  const create = useMutation({
+    mutationFn: (input: CreateInvoiceFromJobInput) => p4.invoices.create(input),
+    onSuccess: keep,
     onSettled: settle,
   });
 
   const send = useMutation({
-    mutationFn: (id: string) => api.invoices.send(id),
-    onMutate: async (id) => ({ rollback: await patchLists<Invoice>(queryClient, key, replaceById<Invoice>(id, { status: "SENT", issuedAt: new Date().toISOString() })) }),
-    onError: (e, _v, ctx) => {
-      ctx?.rollback();
-      toast.error(e.message);
+    mutationFn: ({ invoice, dueInDays }: { invoice: Pick<InvoiceDetail, "id" | "number" | "customerName">; dueInDays: number }) => p4.invoices.send(invoice.id, { dueInDays }),
+    onSuccess: (sent, { invoice }) => {
+      keep(sent);
+      // Nothing is emailed yet: say what happened, not what we wish had.
+      toast.success(`${invoice.number} marked as sent`, { description: `It is now locked. Send ${invoice.customerName} the printed or saved copy yourself.` });
     },
-    onSuccess: (i) => toast.success(`${i.number} sent to ${i.customerName}`),
+    onError: (e, { invoice }) => onProblem(invoice.id)(e),
     onSettled: settle,
   });
 
-  const pay = useMutation({
-    mutationFn: ({ invoice, amountMinor }: { invoice: Invoice; amountMinor: number }) => api.invoices.recordPayment(invoice.id, amountMinor),
-    onMutate: async ({ invoice, amountMinor }) => {
-      const paid = paidOf(invoice) + amountMinor;
-      const full = paid >= invoice.totalMinor;
-      return {
-        rollback: await patchLists<Invoice>(
-          queryClient,
-          key,
-          replaceById<Invoice>(invoice.id, { paidMinor: paid, ...(full ? { status: "PAID" as const, paidAt: new Date().toISOString() } : {}) }),
-        ),
-      };
+  const voidIt = useMutation({
+    mutationFn: ({ invoice, reason }: { invoice: Pick<InvoiceDetail, "id" | "number">; reason: string }) => p4.invoices.void(invoice.id, { reason }),
+    onSuccess: (voided, { invoice }) => {
+      keep(voided);
+      toast.success(`${invoice.number} voided`, { description: "It stays on record with your reason. You can make a new invoice for the job." });
     },
-    onError: (e, _v, ctx) => {
-      ctx?.rollback();
-      toast.error(e.message);
-    },
-    onSuccess: (updated, { invoice, amountMinor }) =>
-      undoToast(
-        updated.status === "PAID" ? `${invoice.number} is paid in full` : `Recorded ${formatMoney(amountMinor)} from ${invoice.customerName}`,
-        () =>
-          void api.invoices.undoPayment(invoice.id, amountMinor).then(
-            () => {
-              toast.success("Payment taken off");
-              void settle();
-            },
-            (e: Error) => toast.error(e.message),
-          ),
-        updated.status === "PAID" ? undefined : `${formatMoney(balanceOf(updated))} still to pay.`,
-      ),
+    onError: (e, { invoice }) => onProblem(invoice.id)(e),
     onSettled: settle,
   });
 
-  return { remind, send, pay };
+  return { create, send, voidIt };
 }

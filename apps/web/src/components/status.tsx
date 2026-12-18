@@ -16,7 +16,7 @@ import {
   Timer,
   UserCheck,
 } from "lucide-react";
-import type { InvoiceStatus } from "@/api/types";
+import type { InvoiceStatus } from "@dispatchly/shared";
 import { formatDuration } from "@/lib/format";
 import { useNow } from "@/lib/use-now";
 import { cn } from "@/lib/utils";
@@ -79,15 +79,24 @@ export const LEAD_STATUS: Record<LeadStatus, Spec> = {
 };
 
 export const INVOICE_STATUS: Record<InvoiceStatus, Spec> = {
-  DRAFT: { label: "Not sent", tone: "closed", icon: FilePen },
-  SENT: { label: "Unpaid", tone: "normal", icon: Clock },
+  DRAFT: { label: "Draft (not sent)", tone: "closed", icon: FilePen },
+  SENT: { label: "Sent", tone: "normal", icon: Clock },
+  PART_PAID: { label: "Part paid", tone: "normal", icon: CircleDot },
   PAID: { label: "Paid", tone: "done", icon: BadgeCheck },
-  OVERDUE: { label: "Late", tone: "actNow", icon: AlertCircle },
+  VOID: { label: "Void", tone: "closed", icon: CircleSlash },
 };
+const OVERDUE: Spec = { label: "Overdue", tone: "actNow", icon: AlertCircle };
 
 export const JobStatusLabel = ({ status, className }: { status: JobStatus; className?: string }) => <Status {...JOB_STATUS[status]} className={className} />;
 export const LeadStatusLabel = ({ status }: { status: LeadStatus }) => <Status {...LEAD_STATUS[status]} />;
-export const InvoiceStatusLabel = ({ status }: { status: InvoiceStatus }) => <Status {...INVOICE_STATUS[status]} />;
+/** The stored status, and beside it "Overdue" when the server says it is (sent, unpaid, past its due date). */
+export const InvoiceStatusLabel = ({ status, overdue = false, compact = false }: { status: InvoiceStatus; overdue?: boolean; compact?: boolean }) => (
+  <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
+    {/* Compact (a phone row): an overdue invoice is just "Overdue", the status behind it is "Sent" or "Part paid" anyway. */}
+    {compact && overdue ? null : <Status {...INVOICE_STATUS[status]} />}
+    {overdue ? <Status {...OVERDUE} /> : null}
+  </span>
+);
 
 /** Minutes until (negative: since) a first-reply deadline. */
 export function useSlaMinutes(dueAt: string): number {
