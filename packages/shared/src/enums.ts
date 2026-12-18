@@ -56,6 +56,29 @@ export type PaymentStatus = z.infer<typeof PaymentStatus>;
 export const PaymentMethod = z.enum(["CARD", "BANK_TRANSFER", "CASH", "OTHER"]);
 export type PaymentMethod = z.infer<typeof PaymentMethod>;
 
+/**
+ * Owner: backend. PROPOSED DB enum "PaymentKind" (Phase 4a, see handoffs/2026-12-18-backend-to-db-phase4a.md; the db migration adds it).
+ * DEPOSIT = taken when the quote was accepted, before the invoice existed: linked to the quote and carried onto the invoice when it is
+ * generated. PAYMENT = paid against an invoice.
+ */
+export const PaymentKind = z.enum(["DEPOSIT", "PAYMENT"]);
+export type PaymentKind = z.infer<typeof PaymentKind>;
+
+/** Owner: backend. PROPOSED DB enum "RefundKind" (Phase 4a contract, used from 4b). CHARGEBACK = the card holder's bank took the money back. */
+export const RefundKind = z.enum(["REFUND", "CHARGEBACK"]);
+export type RefundKind = z.infer<typeof RefundKind>;
+
+/** Owner: backend. PROPOSED DB enum "RefundStatus" (Phase 4a contract, used from 4b). Only SUCCEEDED refunds reduce what was paid. */
+export const RefundStatus = z.enum(["PENDING", "SUCCEEDED", "FAILED"]);
+export type RefundStatus = z.infer<typeof RefundStatus>;
+
+/**
+ * Owner: backend. PROPOSED for Phase 4c, NOT in the database yet (types only). State of a self-billing invoice: the statement the company
+ * issues ON BEHALF of a subcontractor for the jobs they did in a pay run. DRAFT = pay run not approved; ISSUED = approved; PAID = paid out.
+ */
+export const SelfBillingStatus = z.enum(["DRAFT", "ISSUED", "PAID"]);
+export type SelfBillingStatus = z.infer<typeof SelfBillingStatus>;
+
 /** Owner: backend. DB enum "PayType" (how a staff member or subcontractor is paid). */
 export const PayType = z.enum(["HOURLY", "SALARY", "PER_JOB"]);
 export type PayType = z.infer<typeof PayType>;
