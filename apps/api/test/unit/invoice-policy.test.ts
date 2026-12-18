@@ -62,6 +62,13 @@ describe("send and void", () => {
     expect(voidProblem("PAID", 100)).toBe("invoice_has_payments");
     expect(voidProblem("VOID", 0)).toBe("invoice_invalid_transition");
   });
+  it("void: any PENDING payment blocks it; money received and an already-VOID invoice keep their own codes first", () => {
+    expect(voidProblem("DRAFT", 0, 1)).toBe("invoice_has_pending_payment");
+    expect(voidProblem("SENT", 0, 3)).toBe("invoice_has_pending_payment");
+    expect(voidProblem("DRAFT", 0, 0)).toBeNull();
+    expect(voidProblem("PART_PAID", 10, 1)).toBe("invoice_has_payments");
+    expect(voidProblem("VOID", 0, 1)).toBe("invoice_invalid_transition");
+  });
   it("due date: whole days after the issue time; 0 = the same instant", () => {
     const t = new Date("2026-12-18T23:59:59.999Z");
     expect(dueAtFrom(t, 0).toISOString()).toBe(t.toISOString());
@@ -141,7 +148,7 @@ describe("mapper", () => {
     status: "SUCCEEDED", method: "CARD", amountMinor: 300, refundedMinor: 0, providerRef: "pi_secret_ref", providerEventId: "evt_1", paidAt: new Date("2026-12-02T00:00:00Z"),
     createdAt: new Date("2026-12-02T00:00:00Z"), updatedAt: new Date(),
   };
-  const row = { ...base, customer: { name: "Teresa Villanueva" }, job: { reference: "JOB-000042" }, lines: [line], payments: [pay] };
+  const row = { ...base, customer: { name: "Teresa Villanueva" }, job: { reference: "JOB-000042" }, company: { name: "Lumbayan Demo Cleaning Co." }, lines: [line], payments: [pay] };
 
   it("list item: overdue is derived, the contract parses it", () => {
     const item = toInvoice(row, now);
@@ -149,6 +156,18 @@ describe("mapper", () => {
     expect(InvoiceSchema.strict().parse(item)).toEqual(item);
     expect(toInvoice({ ...row, status: "PAID", paidMinor: 1008 }, now).isOverdue).toBe(false);
     expect(toInvoice({ ...row, job: null }, now).jobReference).toBeNull();
+  });
+  it("list item: amountDueMinor is total - paid (never negative) and equals the detail's computeInvoiceTotals value", () => {
+    expect(toInvoice(row, now).amountDueMinor).toBe(708);
+    expect(toInvoice(row, now).amountDueMinor).toBe(toInvoiceDetail(row, now).amountDueMinor);
+    expect(toInvoice({ ...row, status: "PAID", paidMinor: 1008 }, now).amountDueMinor).toBe(0);
+    expect(toInvoice({ ...row, status: "PAID", paidMinor: 2000 }, now).amountDueMinor).toBe(0); // overpaid: credit, not a negative due
+    expect(toInvoice({ ...row, status: "DRAFT", paidMinor: 0 }, now).amountDueMinor).toBe(1008);
+  });
+  it("detail: the company's display name only (nothing else of the company)", () => {
+    const d = toInvoiceDetail(row, now);
+    expect(d.companyName).toBe("Lumbayan Demo Cleaning Co.");
+    expect(Object.keys(d).filter((k) => k.startsWith("company"))).toEqual(["companyName"]);
   });
   it("detail: amount due and credit from the shared totals; never the provider reference", () => {
     const d = toInvoiceDetail(row, now);

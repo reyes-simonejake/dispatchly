@@ -19,6 +19,8 @@ import {
   VoidInvoiceInput,
   computeInvoiceTotals,
   computeQuoteMoney,
+  Invoice,
+  invoiceAmountDue,
   invoiceLinesFromQuote,
   invoiceStatusAfterPayments,
   paymentNetMinor,
@@ -60,7 +62,7 @@ describe("Phase 4 enums (proposed DB enums, mirrored by the db migration)", () =
   ] as const)("%#", (schema, values) => expect(schema.options).toEqual(values));
 
   it("lists the Phase 4 problem codes", () => {
-    for (const c of ["job_not_done", "job_has_invoice", "invoice_frozen", "invoice_has_payments", "payment_exceeds_balance", "webhook_signature_invalid"]) {
+    for (const c of ["job_not_done", "job_has_invoice", "invoice_frozen", "invoice_has_payments", "payment_exceeds_balance", "webhook_signature_invalid", "invoice_has_pending_payment"]) {
       expect(Phase4ProblemCode.safeParse(c).success).toBe(true);
     }
   });
@@ -391,5 +393,36 @@ describe("response schemas", () => {
     };
     expect(SelfBillingInvoice.safeParse(inv).success).toBe(true);
     expect(SelfBillingInvoice.safeParse({ ...inv, customerName: "Mara Santos" }).success).toBe(false);
+  });
+});
+
+describe("invoiceAmountDue: the split computeInvoiceTotals uses, and the list's amount due", () => {
+  it("owed, settled and overpaid", () => {
+    expect(invoiceAmountDue(1008, 300)).toEqual({ amountDueMinor: 708, creditMinor: 0 });
+    expect(invoiceAmountDue(1008, 1008)).toEqual({ amountDueMinor: 0, creditMinor: 0 });
+    expect(invoiceAmountDue(1008, 2000)).toEqual({ amountDueMinor: 0, creditMinor: 992 });
+    expect(invoiceAmountDue(0, 0)).toEqual({ amountDueMinor: 0, creditMinor: 0 });
+  });
+  it("refuses a fraction, a negative or an amount above the column", () => {
+    for (const [t, p] of [[1.5, 0], [-1, 0], [0, -1], [MAX_MONEY_MINOR + 1, 0], [0, Number.NaN]]) expect(() => invoiceAmountDue(t!, p!)).toThrow(RangeError);
+  });
+  it("always agrees with computeInvoiceTotals (property check)", () => {
+    const r = rng(4242);
+    for (let i = 0; i < 300; i++) {
+      const lines = Array.from({ length: 1 + r(5) }, () => line(1 + r(4), r(500_000)));
+      const t0 = computeInvoiceTotals({ lines });
+      const payments = Array.from({ length: r(3) }, () => paid(1 + r(Math.max(1, t0.totalMinor))));
+      const t = computeInvoiceTotals({ lines, payments });
+      expect(invoiceAmountDue(t.totalMinor, t.paidMinor)).toEqual({ amountDueMinor: t.amountDueMinor, creditMinor: t.creditMinor });
+    }
+  });
+});
+
+describe("additive contract fields (2026-12-19)", () => {
+  it("Invoice.amountDueMinor and InvoiceDetail.companyName are optional, so items without them still parse", () => {
+    expect(Invoice.shape.amountDueMinor.safeParse(undefined).success).toBe(true);
+    expect(Invoice.shape.amountDueMinor.safeParse(-1).success).toBe(false);
+    expect(InvoiceDetail.shape.companyName.safeParse(undefined).success).toBe(true);
+    expect(InvoiceDetail.shape.amountDueMinor.safeParse(undefined).success).toBe(false); // the detail's was required already and stays so
   });
 });
