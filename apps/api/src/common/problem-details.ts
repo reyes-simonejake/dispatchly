@@ -61,7 +61,7 @@ export function toProblem(exception: unknown, instance?: string): { problem: Pro
   if (db) {
     return {
       problem: { type: "about:blank", title: db.title, status: db.status, detail: db.detail, code: db.code, instance },
-      logAsError: db.status >= 500,
+      logAsError: db.status >= 500 || db.logAsError === true,
     };
   }
   const status = HttpStatus.INTERNAL_SERVER_ERROR;
