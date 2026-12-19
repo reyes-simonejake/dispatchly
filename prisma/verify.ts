@@ -3264,6 +3264,43 @@ async function main() {
     });
   });
 
+  await check("void guard (20261219000100): VOID is refused while ANY payment on the invoice is PENDING (DRAFT and SENT, as ADMIN and CITY_MANAGER), allowed once it is FAILED; other transitions with a PENDING payment still work", async () => {
+    const voidSql = `UPDATE invoices SET status = 'VOID', "paidMinor" = 0, "voidReason" = 'Duplicate invoice' WHERE id = '${XI(1)}'`;
+    for (const [role, ctx] of [["ADMIN", ctxAdmin], ["CITY_MANAGER", ctxMgr]] as const) {
+      for (const from of ["DRAFT", "SENT"]) {
+        await rolledBack(async (tx) => {
+          await exec(tx, invSql({ id: XI(1), status: from === "SENT" ? "SENT" : "DRAFT" }));
+          await exec(tx, paySql({ id: XI(200), invoiceId: XI(1), status: "FAILED", paidAt: null, amount: 100 }));
+          await exec(tx, paySql({ id: XI(201), invoiceId: XI(1), status: "PENDING", paidAt: null, amount: 200 }));
+          await asRole(tx, role, ctx);
+          await expectFail(tx, `${role}: void a ${from} invoice with a PENDING payment (and a FAILED one)`, voidSql, "has a pending payment");
+          await exec(tx, "RESET ROLE");
+          await exec(tx, `UPDATE payments SET status = 'FAILED', "updatedAt" = now() WHERE id = '${XI(201)}'`);
+          await asRole(tx, role, ctx);
+          assert((await exec(tx, voidSql)) === 1, `${role}: the ${from} invoice must be voidable once its payment FAILED`);
+        });
+      }
+    }
+    await rolledBack(async (tx) => {  // another invoice's pending payment does not block
+      await exec(tx, invSql({ id: XI(1), status: "DRAFT" })); await exec(tx, invSql({ id: XI(2), status: "DRAFT" }));
+      await exec(tx, paySql({ id: XI(201), invoiceId: XI(2), status: "PENDING", paidAt: null, amount: 200 }));
+      assert((await exec(tx, voidSql)) === 1, "a PENDING payment on another invoice must not block");
+    });
+  });
+  await check("payments_insert_guard + FOR SHARE (20261219000100): a payment cannot be inserted onto a VOID invoice (ADMIN, SYSTEM), a DRAFT or SENT one still takes it, no invoice (a deposit) is untouched", async () => {
+    for (const [role, ctx] of [["ADMIN", ctxAdmin], ["SYSTEM", ctxSystem]] as const) {
+      await rolledBack(async (tx) => {
+        await exec(tx, invSql({ id: XI(1), status: "VOID" })); await sentInvoice(tx, { id: XI(2) }); await exec(tx, invSql({ id: XI(3), status: "DRAFT" }));
+        await asRole(tx, role, ctx);
+        await expectFail(tx, `${role}: PENDING payment onto a VOID invoice`, paySql({ id: XI(210), invoiceId: XI(1), status: "PENDING", paidAt: null }), "this one is VOID");
+        await expectFail(tx, `${role}: FAILED payment onto a VOID invoice`, paySql({ id: XI(211), invoiceId: XI(1), status: "FAILED", paidAt: null }), "this one is VOID");
+        await okAt(tx, paySql({ id: XI(212), invoiceId: XI(2), status: "PENDING", paidAt: null }));
+        await okAt(tx, paySql({ id: XI(213), invoiceId: XI(3), status: "PENDING", paidAt: null }));
+        await okAt(tx, paySql({ id: XI(214), invoiceId: null, quoteId: qA!.id, kind: "DEPOSIT", status: "PENDING", paidAt: null }));
+      });
+    }
+  });
+
   console.log("  no hard delete");
   await check("DELETE of an invoice, line, payment or refund: permission denied for ADMIN, SYSTEM and CITY_MANAGER; refused for the table owner too unless the transaction opts in; opting in does not help the app role", async () => {
     await rolledBack(async (tx) => {
