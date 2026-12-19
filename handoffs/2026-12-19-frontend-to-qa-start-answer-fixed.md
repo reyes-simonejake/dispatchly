@@ -1,0 +1,4 @@
+# frontend → qa
+**Task:** flip the `test.fail` in `e2e/real/crew-screens.spec.ts` named "DEFECT: a step ticked while Start is still answering goes back to 'Needed' when Start answers" (the only `test.fail` in that file, line ~199) to a normal `test(...)`. Rename it to describe the wanted behaviour (for example "a step ticked while Start is still answering stays ticked when Start answers"), drop the "handoff" annotation and update the comment above it.
+**Why:** PR web/crew-start-keeps-ticks keeps ticks that are still being saved when Start (or Finish, or a note) answers. `Loaded.done` now merges the answer through `applyJobAnswer` (`apps/web/src/lib/crew-cache.ts`) and does not re-read the job while a tick is in flight (the last tick's own save re-reads it).
+**Not run by frontend:** the real-API suite (no database here). The mock-mode suite is green (219 passed). Please run the flipped test against the real stack before merging that change.

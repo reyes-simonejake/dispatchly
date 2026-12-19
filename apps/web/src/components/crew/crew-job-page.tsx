@@ -13,6 +13,7 @@ import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { formatDateTime, formatDuration, formatTime } from "@/lib/format";
+import { applyJobAnswer } from "@/lib/crew-cache";
 import { finishBlockedMessage } from "@/lib/job-rules";
 import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
@@ -95,7 +96,8 @@ function Notes({ job, locked }: { job: CrewJobDetail; locked: boolean }) {
   const save = useMutation({
     mutationFn: () => p3.crew.notes(job.id, { notes: text }),
     onSuccess: (fresh) => {
-      queryClient.setQueryData(queries.crewJob(persona.id, job.id).queryKey, fresh);
+      const noteKey = queries.crewJob(persona.id, job.id).queryKey;
+      queryClient.setQueryData<CrewJobDetail>(noteKey, (old) => applyJobAnswer(fresh, old, queryClient.isMutating({ mutationKey: ["crew-tick", job.id] }) > 0));
       toast.success("Note saved");
     },
     onError: (e) => toast.error(e.message),
@@ -120,9 +122,14 @@ function Loaded({ job }: { job: CrewJobDetail }) {
   const { persona } = useSession();
   const queryClient = useQueryClient();
   const key = queries.crewJob(persona.id, job.id).queryKey;
+  // An answer must not undo a tick that is still being saved (a tick made while Start was waiting would snap back to "Needed").
   const done = (fresh: CrewJobDetail) => {
-    queryClient.setQueryData(key, fresh);
-    void queryClient.invalidateQueries({ queryKey: [persona.id, "crew"] });
+    const ticking = queryClient.isMutating({ mutationKey: ["crew-tick", job.id] }) > 0;
+    queryClient.setQueryData<CrewJobDetail>(key, (old) => applyJobAnswer(fresh, old, ticking));
+    void queryClient.invalidateQueries({ queryKey: [persona.id, "crew", "today"] });
+    void queryClient.invalidateQueries({ queryKey: [persona.id, "crew", "range"] });
+    // A re-read now could come back without the tick still being saved; the last tick re-reads the job when it settles.
+    if (!ticking) void queryClient.invalidateQueries({ queryKey: key });
   };
   const start = useMutation({ mutationFn: () => p3.crew.start(job.id), onSuccess: (f) => (done(f), toast.success("Job started")), onError: (e) => toast.error(e.message) });
   const finish = useMutation({
