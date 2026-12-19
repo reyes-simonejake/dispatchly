@@ -104,6 +104,20 @@ enum RefundStatus {
   FAILED
 }
 
+/// Matches ReconciliationMismatchKind in packages/shared/src/payments.ts value for value (checked in verify.ts).
+enum ReconciliationMismatchKind {
+  AMOUNT_MISMATCH
+  MISSING_PAYMENT
+  ORPHAN_PAYMENT
+  DUPLICATE
+  CURRENCY_MISMATCH
+  REFUND_UNMATCHED
+  CHARGEBACK
+  OVERPAID
+  STATUS_MISMATCH
+  STALE_PENDING
+}
+
 enum PaymentMethod {
   CARD
   BANK_TRANSFER
@@ -251,6 +265,7 @@ model Company {
   invoiceLines    InvoiceLine[]
   payments        Payment[]
   refunds         Refund[]
+  anomalies       PaymentAnomaly[]
   commissionRules CommissionRule[]
   auditLogs       AuditLog[]
   counters        CompanyCounter[]
@@ -319,6 +334,7 @@ model City {
   invoiceLines    InvoiceLine[]
   payments        Payment[]
   refunds         Refund[]
+  anomalies       PaymentAnomaly[]
   auditLogs       AuditLog[]
   leadEvents      LeadEvent[]
   customerNotes   CustomerNote[]
@@ -423,20 +439,22 @@ model User {
 
   company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
 
-  cities          UserCity[]
-  services        UserService[]
-  assignedLeads   Lead[]                @relation("LeadAssignee")
-  routingTargets  LeadRoutingDecision[] @relation("RoutingTarget")
-  routingActors   LeadRoutingDecision[] @relation("RoutingActor")
-  routingPrevious LeadRoutingDecision[] @relation("RoutingPrevious")
-  jobAssignments  JobAssignment[]
-  auditLogs       AuditLog[]
-  refreshTokens   RefreshToken[]
-  leadEvents      LeadEvent[]
-  customerNotes   CustomerNote[]
-  refundsMade     Refund[]
-  messagesTo      Message[]             @relation("MessageRecipientUser")
-  messagesSent    Message[]             @relation("MessageActor")
+  cities            UserCity[]
+  services          UserService[]
+  assignedLeads     Lead[]                @relation("LeadAssignee")
+  routingTargets    LeadRoutingDecision[] @relation("RoutingTarget")
+  routingActors     LeadRoutingDecision[] @relation("RoutingActor")
+  routingPrevious   LeadRoutingDecision[] @relation("RoutingPrevious")
+  jobAssignments    JobAssignment[]
+  auditLogs         AuditLog[]
+  refreshTokens     RefreshToken[]
+  leadEvents        LeadEvent[]
+  customerNotes     CustomerNote[]
+  refundsMade       Refund[]
+  paymentsMade      Payment[]             @relation("PaymentCreatedBy")
+  anomaliesResolved PaymentAnomaly[]      @relation("AnomalyResolvedBy")
+  messagesTo        Message[]             @relation("MessageRecipientUser")
+  messagesSent      Message[]             @relation("MessageActor")
 
   timeOff               TimeOff[]            @relation("TimeOffUser")
   timeOffDecided        TimeOff[]            @relation("TimeOffDecider")
@@ -979,9 +997,10 @@ model Invoice {
   customer Customer @relation(fields: [customerId, companyId], references: [id, companyId], onDelete: Restrict)
   quote    Quote?   @relation(fields: [quoteId, companyId], references: [id, companyId], onDelete: Restrict)
 
-  lines    InvoiceLine[]
-  payments Payment[]
-  messages Message[]
+  lines     InvoiceLine[]
+  payments  Payment[]
+  anomalies PaymentAnomaly[]
+  messages  Message[]
 
   @@unique([companyId, number])
   // Invoices by status (ageing / outstanding)
@@ -1020,76 +1039,138 @@ model InvoiceLine {
 }
 
 model Payment {
-  id              String        @id @default(uuid()) @db.Uuid
-  companyId       String        @db.Uuid
-  cityId          String        @db.Uuid
+  id                String        @id @default(uuid()) @db.Uuid
+  companyId         String        @db.Uuid
+  cityId            String        @db.Uuid
   /// Null only for a DEPOSIT taken at quote acceptance, before the invoice exists (CHECK payments_target). Set once, then frozen.
-  invoiceId       String?       @db.Uuid
-  quoteId         String?       @db.Uuid
-  kind            PaymentKind   @default(PAYMENT)
-  currency        String        @default("PHP") @db.Char(3)
-  status          PaymentStatus @default(PENDING)
-  method          PaymentMethod @default(CARD)
-  amountMinor     Int
-  refundedMinor   Int           @default(0)
-  /// Provider object id (e.g. Stripe payment_intent). Unique per company.
-  providerRef     String?
+  invoiceId         String?       @db.Uuid
+  quoteId           String?       @db.Uuid
+  kind              PaymentKind   @default(PAYMENT)
+  currency          String        @default("PHP") @db.Char(3)
+  status            PaymentStatus @default(PENDING)
+  method            PaymentMethod @default(CARD)
+  amountMinor       Int
+  refundedMinor     Int           @default(0)
+  /// Stripe Checkout Session id (cs_...) of a CARD payment, set once with the link (CHECK payments_provider_ref_shape). Never a bank or receipt
+  /// number (that is `reference`). Unique across ALL companies (partial index payments_provider_ref_global_key) and per company (below).
+  providerRef       String?
+  /// Stripe PaymentIntent id (pi_...), set once with the move out of PENDING. Globally unique (partial index payments_provider_intent_global_key).
+  providerIntentRef String?
+  /// The Stripe-hosted pay page (https://checkout.stripe.com/..., at most 2048 chars). Set together with providerRef and providerExpiresAt.
+  providerUrl       String?
+  providerExpiresAt DateTime?     @db.Timestamptz(3)
+  /// Why a payment FAILED (expired, async_failed, amount_mismatch, currency_mismatch, provider_error, cancelled). Legacy FAILED rows: null.
+  failureCode       String?
+  /// Bank or receipt number of a manual payment (1..100 chars, never on a CARD payment).
+  reference         String?
+  /// Who made it; null = the system. With idempotencyKey and requestHash (both or neither, SEC-43).
+  createdById       String?       @db.Uuid
+  idempotencyKey    String?
+  requestHash       String?
   /// Last webhook event id applied. UNIQUE = the same event processed twice cannot insert twice (business rule 8).
-  providerEventId String?       @unique
-  paidAt          DateTime?     @db.Timestamptz(3)
-  createdAt       DateTime      @default(now()) @db.Timestamptz(3)
-  updatedAt       DateTime      @updatedAt @db.Timestamptz(3)
+  providerEventId   String?       @unique
+  paidAt            DateTime?     @db.Timestamptz(3)
+  createdAt         DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime      @updatedAt @db.Timestamptz(3)
 
-  company Company  @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  city    City     @relation(fields: [cityId, companyId], references: [id, companyId], onDelete: Restrict)
-  invoice Invoice? @relation(fields: [invoiceId, companyId, cityId], references: [id, companyId, cityId], onDelete: Restrict)
-  quote   Quote?   @relation(fields: [quoteId, companyId], references: [id, companyId], onDelete: Restrict)
-  refunds Refund[]
+  company   Company          @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  city      City             @relation(fields: [cityId, companyId], references: [id, companyId], onDelete: Restrict)
+  invoice   Invoice?         @relation(fields: [invoiceId, companyId, cityId], references: [id, companyId, cityId], onDelete: Restrict)
+  quote     Quote?           @relation(fields: [quoteId, companyId], references: [id, companyId], onDelete: Restrict)
+  createdBy User?            @relation("PaymentCreatedBy", fields: [createdById, companyId], references: [id, companyId], onDelete: Restrict)
+  refunds   Refund[]
+  anomalies PaymentAnomaly[]
 
   @@unique([id, companyId, cityId])
   @@unique([companyId, providerRef])
   @@index([invoiceId, status])
   @@index([companyId, status, paidAt])
+  // Not modelled here (Prisma cannot express partial indexes): payments_provider_ref_global_key, payments_provider_intent_global_key,
+  // payments_one_open_card (UNIQUE (invoiceId) WHERE PENDING AND CARD), payments_idempotency_key (UNIQUE (companyId, createdById, idempotencyKey)
+  // WHERE idempotencyKey IS NOT NULL), payments_open_card_idx. See the 20261219000200 migration.
   @@map("payments")
 }
 
 /// A refund or chargeback against one payment. Legal record: never deleted; only status, providerRef and succeededAt change, PENDING first.
 model Refund {
-  id          String       @id @default(uuid()) @db.Uuid
-  companyId   String       @db.Uuid
-  cityId      String       @db.Uuid
-  paymentId   String       @db.Uuid
-  kind        RefundKind   @default(REFUND)
-  status      RefundStatus @default(PENDING)
-  amountMinor Int
-  reason      String?
-  providerRef String?
+  id             String       @id @default(uuid()) @db.Uuid
+  companyId      String       @db.Uuid
+  cityId         String       @db.Uuid
+  paymentId      String       @db.Uuid
+  kind           RefundKind   @default(REFUND)
+  status         RefundStatus @default(PENDING)
+  amountMinor    Int
+  reason         String?
+  providerRef    String?
   /// Null = made by the system (a webhook).
-  createdById String?      @db.Uuid
-  createdAt   DateTime     @default(now()) @db.Timestamptz(3)
-  succeededAt DateTime?    @db.Timestamptz(3)
+  createdById    String?      @db.Uuid
+  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
+  succeededAt    DateTime?    @db.Timestamptz(3)
+  /// SEC-43: both or neither; unique per (companyId, createdById, idempotencyKey).
+  idempotencyKey String?
+  requestHash    String?
 
-  company   Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  city      City    @relation(fields: [cityId, companyId], references: [id, companyId], onDelete: Restrict)
-  payment   Payment @relation(fields: [paymentId, companyId, cityId], references: [id, companyId, cityId], onDelete: Restrict)
-  createdBy User?   @relation(fields: [createdById, companyId], references: [id, companyId], onDelete: Restrict)
+  company   Company          @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  city      City             @relation(fields: [cityId, companyId], references: [id, companyId], onDelete: Restrict)
+  payment   Payment          @relation(fields: [paymentId, companyId, cityId], references: [id, companyId, cityId], onDelete: Restrict)
+  createdBy User?            @relation(fields: [createdById, companyId], references: [id, companyId], onDelete: Restrict)
+  anomalies PaymentAnomaly[]
 
   @@unique([companyId, providerRef])
+  @@unique([id, companyId, cityId])
   @@index([paymentId])
   @@index([companyId, cityId, createdAt])
+  // Not modelled here: refunds_provider_ref_global_key (globally unique Stripe ref), refunds_idempotency_key, refunds_pending_idx.
   @@map("refunds")
 }
 
-/// Idempotency record for payment-provider webhooks (4b). SYSTEM only; stores no payload.
+/// Idempotency record for payment-provider webhooks (4b). Written ONLY by app_payment_event_begin / _apply (INSERT and UPDATE are revoked from
+/// the app role); read by SYSTEM only. Stores the normalized facts (ids, amounts, status), never the payload and never personal data.
 model WebhookEvent {
-  provider    String
-  eventId     String
-  type        String
-  receivedAt  DateTime  @default(now()) @db.Timestamptz(3)
-  processedAt DateTime? @db.Timestamptz(3)
+  provider        String
+  eventId         String
+  type            String
+  receivedAt      DateTime  @default(now()) @db.Timestamptz(3)
+  processedAt     DateTime? @db.Timestamptz(3)
+  facts           Json
+  /// From the stored payment, never from the event. Set once by begin, with the locked ids and the transaction id.
+  companyId       String?   @db.Uuid
+  cityId          String?   @db.Uuid
+  lockedPaymentId String?   @db.Uuid
+  lockedRefundId  String?   @db.Uuid
+  lockedTxid      BigInt?
 
   @@id([provider, eventId])
   @@map("webhook_events")
+}
+
+/// What reconciliation shows as a mismatch, written by app_payment_event_apply (and app_flag_stale_refunds) only. Never deleted. An ADMIN resolves it
+/// once (resolvedAt, resolvedById, note). No payload, no personal data. Unique per (eventId, kind).
+model PaymentAnomaly {
+  id           String                     @id @default(uuid()) @db.Uuid
+  companyId    String                     @db.Uuid
+  cityId       String                     @db.Uuid
+  invoiceId    String?                    @db.Uuid
+  paymentId    String?                    @db.Uuid
+  refundId     String?                    @db.Uuid
+  kind         ReconciliationMismatchKind
+  eventId      String
+  amountMinor  Int?
+  detectedAt   DateTime                   @default(now()) @db.Timestamptz(3)
+  resolvedAt   DateTime?                  @db.Timestamptz(3)
+  resolvedById String?                    @db.Uuid
+  note         String?
+
+  company    Company  @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  city       City     @relation(fields: [cityId, companyId], references: [id, companyId], onDelete: Restrict)
+  invoice    Invoice? @relation(fields: [invoiceId, companyId, cityId], references: [id, companyId, cityId], onDelete: Restrict)
+  payment    Payment? @relation(fields: [paymentId, companyId, cityId], references: [id, companyId, cityId], onDelete: Restrict)
+  refund     Refund?  @relation(fields: [refundId, companyId, cityId], references: [id, companyId, cityId], onDelete: Restrict)
+  resolvedBy User?    @relation("AnomalyResolvedBy", fields: [resolvedById, companyId], references: [id, companyId], onDelete: Restrict)
+
+  @@unique([eventId, kind])
+  @@index([companyId, resolvedAt, invoiceId])
+  @@map("payment_anomalies")
 }
 
 /// Commission as data. Choose rules by (service, role) with the latest effectiveFrom <= job.completedAt
