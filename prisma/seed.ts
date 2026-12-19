@@ -585,13 +585,17 @@ export async function seed(prisma: PrismaClient): Promise<void> {
       // Discount is a separate column (total = subtotal + tax - discount); lines stay gross.
       if (paidMinor > 0) {
         payN++;
+        const method = pick(["CARD", "CARD", "CARD", "BANK_TRANSFER"] as const);
+        // Phase 4b shape: a card payment carries its Checkout Session (cs_) and PaymentIntent (pi_) ids; a bank transfer carries a receipt number
+        // in `reference` and never a provider id. Fictional, deterministic ids (the prefix is all the CHECKs look at).
         L.payments.push({
-          id: uid("payment", payN), companyId, cityId: city.id, invoiceId, status: "SUCCEEDED", method: pick(["CARD", "CARD", "CARD", "BANK_TRANSFER"] as const),
-          amountMinor: paidMinor, providerRef: `pi_demo_${payN}`, providerEventId: `evt_demo_${payN}`, paidAt: at(Math.min(issuedAt + int(1, 6) * DAY, ANCHOR)), createdAt: at(issuedAt), updatedAt: at(issuedAt),
+          id: uid("payment", payN), companyId, cityId: city.id, invoiceId, status: "SUCCEEDED", method,
+          amountMinor: paidMinor, ...(method === "CARD" ? { providerRef: `cs_demo_${payN}`, providerIntentRef: `pi_demo_${payN}` } : { reference: `BT-DEMO-${payN}` }),
+          providerEventId: `evt_demo_${payN}`, paidAt: at(Math.min(issuedAt + int(1, 6) * DAY, ANCHOR)), createdAt: at(issuedAt), updatedAt: at(issuedAt),
         });
       } else if (chance(0.08)) {
         payN++;
-        L.payments.push({ id: uid("payment", payN), companyId, cityId: city.id, invoiceId, status: "FAILED", method: "CARD", amountMinor: total, providerRef: `pi_demo_${payN}`, providerEventId: `evt_demo_${payN}`, createdAt: at(issuedAt + DAY), updatedAt: at(issuedAt + DAY) });
+        L.payments.push({ id: uid("payment", payN), companyId, cityId: city.id, invoiceId, status: "FAILED", method: "CARD", amountMinor: total, providerRef: `cs_demo_${payN}`, failureCode: "expired", providerEventId: `evt_demo_${payN}`, createdAt: at(issuedAt + DAY), updatedAt: at(issuedAt + DAY) });
       }
     }
   }
@@ -648,7 +652,7 @@ export async function seed(prisma: PrismaClient): Promise<void> {
     payN++;
     L.payments.push({
       id: uid("payment", payN), companyId, cityId: deposit.cityId as string, invoiceId: deposit.id as string, quoteId: deposit.quoteId as string, kind: "DEPOSIT",
-      status: "SUCCEEDED", method: "BANK_TRANSFER", amountMinor: depositMinor, providerRef: `dep_demo_${payN}`, providerEventId: `evt_demo_${payN}`,
+      status: "SUCCEEDED", method: "BANK_TRANSFER", amountMinor: depositMinor, reference: `BT-DEMO-${payN}`, providerEventId: `evt_demo_${payN}`,
       paidAt: at((quote.acceptedAt as Date).getTime() + HOUR), createdAt: at((quote.acceptedAt as Date).getTime() + HOUR), updatedAt: at((quote.acceptedAt as Date).getTime() + HOUR),
     });
     Object.assign(deposit, { status: "PART_PAID", paidMinor: depositMinor });

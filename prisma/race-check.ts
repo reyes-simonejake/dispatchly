@@ -22,10 +22,23 @@
  *   3d: same as 3b with the carry UPDATE: the carry waits and is refused.
  * Rows are committed; the invoices and payments are removed with the owner-only opt-in afterwards (the invoice counter advances).
  *
+ * Scene 4 (payments, 20261219000200): every scene below is two or more sessions that COMMIT, on one real invoice.
+ *   4a: the same webhook event delivered twice at once (Stripe retries): begin + apply in one transaction each. Exactly one applies, the other
+ *       is a 'duplicate', the invoice is PAID once (paidMinor = total, one SUCCEEDED payment).
+ *   4b: two ADMIN sessions each insert a 600 PENDING refund on a 1000 payment (refund vs refund): the second waits on the payment lock, then
+ *       is refused ('exceeds the 400 left'); one refund row remains.
+ *   4c: two sessions open a card link for the same invoice with different keys (link create vs link create): one CREATE, the other REUSE;
+ *       exactly one open card payment and no unique violation. 4d: the same key from the same caller: CREATE then REPLAY.
+ *   4e: an expired link is re-opened while its late completion webhook arrives: both orders are free of deadlock (invoice -> payment lock
+ *       order everywhere) and the invoice is never credited more than once.
+ * Rows are committed and removed with the owner-only opt-in afterwards (the invoice counter advances; payment_anomalies and webhook_events
+ * rows made here stay, they are append-only records: reseed the throwaway database afterwards).
+ *
  * Scene 1 detail. Without a lock, session 2 cannot see B (uncommitted) and the exclusion constraint skips B (it has an override): A and B both commit and
  * overlap with no reason on A. With the lock, session 2 waits, then sees B and fails with SQLSTATE 23P01.
  */
 import { PrismaClient } from "@prisma/client";
+import { decidePaymentEvent, type PaymentEventTarget, type PaymentProviderEvent } from "@dispatchly/shared";
 import { isLocalTarget } from "./db-reset.ts";
 
 if (!isLocalTarget()) throw new Error("race-check commits rows: run it on a local throwaway database only");
@@ -167,6 +180,129 @@ async function main() {
       console.log(ok3 ? "OK: a void and a payment attaching at the same moment are serialised: never a VOID invoice with a PENDING payment attached after the check" : "FAIL: void vs attach race");
       if (!ok3) process.exitCode = 1;
     } finally { await cleanup3(); }
+
+    // ───── scene 4: payments, concurrent webhook / refund / link ─────
+    const pInv = (k: number) => `00000000-0000-4000-8000-00000010${String(k).padStart(4, "0")}`;
+    const pLine = (k: number) => `00000000-0000-4000-8000-00000011${String(k).padStart(4, "0")}`;
+    const pPay = (k: number) => `00000000-0000-4000-8000-00000012${String(k).padStart(4, "0")}`;
+    const pRef = (k: number) => `00000000-0000-4000-8000-00000013${String(k).padStart(4, "0")}`;
+    const mkReal = async (k: number) => {
+      await prisma.$transaction(async (tx) => {                 // the invoice and its lines are checked together at COMMIT
+        await sql(tx, `INSERT INTO invoices (id, "companyId", "cityId", "customerId", "subtotalMinor", "taxMinor", "totalMinor", "updatedAt") VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 1000, 120, 1120, now())`, pInv(k), co!.id, city!.id, cust!.id);
+        await sql(tx, `INSERT INTO invoice_lines (id, "companyId", "cityId", "invoiceId", description, quantity, "unitPriceMinor", "lineTotalMinor", sort) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 'Deep clean', 1, 1000, 1000, 0)`, pLine(k), co!.id, city!.id, pInv(k));
+      });
+      await prisma.$executeRawUnsafe(`UPDATE invoices SET status = 'SENT', "issuedAt" = now(), "dueAt" = now() + interval '7 days' WHERE id = $1::uuid`, pInv(k));
+    };
+    const cleanup4 = async () => prisma.$transaction(async (tx) => {
+      await sql(tx, `SET LOCAL dispatchly.allow_legal_delete = 'on'`);
+      const ks = [1, 2, 3, 4, 5, 6];
+      await sql(tx, `DELETE FROM payment_anomalies WHERE "eventId" LIKE 'evt_race_%' OR "invoiceId" = ANY($1::uuid[])`, ks.map(pInv));
+      await sql(tx, `DELETE FROM webhook_events WHERE "eventId" LIKE 'evt_race_%'`);
+      await sql(tx, `DELETE FROM refunds WHERE "paymentId" IN (SELECT id FROM payments WHERE "invoiceId" = ANY($1::uuid[]))`, ks.map(pInv));
+      await sql(tx, `UPDATE payments SET "refundedMinor" = 0 WHERE "invoiceId" = ANY($1::uuid[])`, ks.map(pInv)).catch(() => undefined);
+      await sql(tx, `DELETE FROM payments WHERE "invoiceId" = ANY($1::uuid[])`, ks.map(pInv));
+      await sql(tx, `DELETE FROM invoice_lines WHERE "invoiceId" = ANY($1::uuid[])`, ks.map(pInv));
+      await sql(tx, `DELETE FROM invoices WHERE id = ANY($1::uuid[])`, ks.map(pInv));
+    }).catch((e: Error) => { console.log("cleanup4: " + e.message.slice(0, 200)); });
+    /** begin, the shared TypeScript decision on what begin found, then apply: the webhook as the API runs it. */
+    const webhookTx = (evId: string, facts: Record<string, unknown>, _unused: unknown, holdMs: number) => prisma.$transaction(async (tx) => {
+      await sql(tx, `SET LOCAL ROLE dispatchly_app`);
+      const [b] = (await sql(tx, `SELECT app_payment_event_begin('stripe', $1, $2, $3::jsonb) r`, evId, "checkout.session.completed", JSON.stringify(facts))) as { r: Record<string, any> }[];
+      if (b!.r.result !== "found") return b!.r.result;
+      const { createdAt, ...rest } = facts as Record<string, any>;
+      const target: PaymentEventTarget = { payment: { ...b!.r.payment, refunds: b!.r.refunds.map((x: Record<string, any>) => ({ kind: x.kind, status: x.status, amountMinor: x.amountMinor })) }, refund: null };
+      const decision = decidePaymentEvent({ ...rest, occurredAt: new Date(createdAt) } as unknown as PaymentProviderEvent, target);
+      await sleep(holdMs);
+      const [a] = (await sql(tx, `SELECT app_payment_event_apply($1, $2::jsonb) r`, evId, JSON.stringify(decision))) as { r: { result: string; action: string } }[];
+      return a!.r.result + ":" + a!.r.action;
+    }, { timeout: 20_000 }).catch((e: Error) => "error: " + e.message.slice(0, 160));
+    const openTx = (k: number, key: string, holdMs: number, attach: number | null) => prisma.$transaction(async (tx) => {
+      await as(tx, "CITY_MANAGER");
+      const [o] = (await sql(tx, `SELECT app_open_card_payment($1::uuid, $2, $3) r`, pInv(k), key, "a".repeat(63) + key.slice(-1))) as { r: { action: string; payment: { id: string } } }[];
+      if (attach !== null && o!.r.action === "CREATE") await sql(tx, `SELECT app_attach_checkout_session($1::uuid, $2, $3, now() + interval '24 hours')`, o!.r.payment.id, `cs_race${attach}`, `https://checkout.stripe.com/c/pay/cs_race${attach}`);
+      await sleep(holdMs);
+      return o!.r.action;
+    }, { timeout: 20_000 }).catch((e: Error) => "error: " + e.message.slice(0, 160));
+    const count = async (q: string, ...a: unknown[]) => Number(((await sql(prisma, q, ...a))[0] as { n: bigint }).n);
+    await cleanup4();
+    try {
+      // 4a: the same event twice at once
+      await mkReal(1);
+      const [o1] = (await prisma.$transaction(async (tx) => { await as(tx, "CITY_MANAGER");
+        const r = await sql(tx, `SELECT app_open_card_payment($1::uuid, 'race-key-4a-1', $2) r`, pInv(1), "b".repeat(64)) as { r: { payment: { id: string } } }[];
+        await sql(tx, `SELECT app_attach_checkout_session($1::uuid, 'cs_race1', 'https://checkout.stripe.com/c/pay/cs_race1', now() + interval '24 hours')`, r[0]!.r.payment.id); return r; })) as { r: { payment: { id: string } } }[];
+      void o1;
+      const facts = { kind: "CHECKOUT_PAID", sessionId: "cs_race1", intentId: "pi_race1", amountMinor: 1120, currency: "PHP", createdAt: "2026-12-19T01:00:00.000Z" };
+      const decision = { action: "PAYMENT_SUCCEEDED", intentId: "pi_race1", paidAt: facts.createdAt, anomaly: null };
+      const w1 = webhookTx("evt_race_4a", facts, decision, 800);
+      await sleep(150);
+      const w2 = webhookTx("evt_race_4a", facts, decision, 0);
+      const [r1, r2] = await Promise.all([w1, w2]);
+      const inv1 = (await sql(prisma, `SELECT status::text s, "paidMinor" p FROM invoices WHERE id = $1::uuid`, pInv(1)))[0] as { s: string; p: number };
+      const okPays = await count(`SELECT count(*) n FROM payments WHERE "invoiceId" = $1::uuid AND status = 'SUCCEEDED'`, pInv(1));
+      console.log(`4a the same event twice at once: first ${r1}, second ${r2}; invoice ${inv1.s} paid ${inv1.p}, SUCCEEDED payments ${okPays}`);
+      const ok4a = r1 === "applied:PAYMENT_SUCCEEDED" && r2 === "duplicate" && inv1.s === "PAID" && Number(inv1.p) === 1120 && okPays === 1;
+      console.log(ok4a ? "OK: a duplicate delivery waits, then is a no-op; the invoice is credited once" : "FAIL: duplicate webhook delivery");
+      if (!ok4a) process.exitCode = 1;
+
+      // 4b: refund vs refund on the SUCCEEDED payment of 4a (1120 received)
+      const payId = ((await sql(prisma, `SELECT id FROM payments WHERE "invoiceId" = $1::uuid AND status = 'SUCCEEDED'`, pInv(1)))[0] as { id: string }).id;
+      const refundTx = (k: number, holdMs: number) => prisma.$transaction(async (tx) => {
+        await as(tx, "ADMIN");
+        await sql(tx, `INSERT INTO refunds (id, "companyId", "cityId", "paymentId", kind, status, "amountMinor", reason) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 'REFUND', 'PENDING', 700, 'race check')`, pRef(k), co!.id, city!.id, payId);
+        await sleep(holdMs);
+      }, { timeout: 20_000 }).then(() => "committed", (e: Error) => String(e.message).includes("exceeds the") ? "refused (exceeds)" : "other: " + e.message.slice(0, 160));
+      const f1 = refundTx(1, 800); await sleep(150); const f2 = refundTx(2, 0);
+      const [x1, x2] = await Promise.all([f1, f2]);
+      const nRef = await count(`SELECT count(*) n FROM refunds WHERE "paymentId" = $1::uuid`, payId);
+      console.log(`4b refund vs refund (700 each of 1120): first ${x1}, second ${x2}; refund rows ${nRef}`);
+      const ok4b = x1 === "committed" && x2 === "refused (exceeds)" && nRef === 1;
+      console.log(ok4b ? "OK: two refunds that together exceed the payment are serialised; the second is refused" : "FAIL: refund vs refund race");
+      if (!ok4b) process.exitCode = 1;
+
+      // 4c: link create vs link create, different keys; 4d: the same key
+      await mkReal(2); await mkReal(3);
+      const c1 = openTx(2, "race-key-4c-1", 800, 2); await sleep(150); const c2 = openTx(2, "race-key-4c-2", 0, null);
+      const [y1, y2] = await Promise.all([c1, c2]);
+      const open2 = await count(`SELECT count(*) n FROM payments WHERE "invoiceId" = $1::uuid AND status = 'PENDING' AND method = 'CARD'`, pInv(2));
+      const all2 = await count(`SELECT count(*) n FROM payments WHERE "invoiceId" = $1::uuid`, pInv(2));
+      console.log(`4c link create vs link create (two keys): first ${y1}, second ${y2}; open card payments ${open2}, rows ${all2}`);
+      const ok4c = y1 === "CREATE" && y2 === "REUSE" && open2 === 1 && all2 === 1;
+      console.log(ok4c ? "OK: two concurrent link creations make ONE payment; the second reuses it" : "FAIL: link create vs link create");
+      if (!ok4c) process.exitCode = 1;
+      const d1 = openTx(3, "race-key-4d-1", 800, 3); await sleep(150); const d2 = openTx(3, "race-key-4d-1", 0, null);
+      const [z1, z2] = await Promise.all([d1, d2]);
+      const all3 = await count(`SELECT count(*) n FROM payments WHERE "invoiceId" = $1::uuid`, pInv(3));
+      console.log(`4d link create vs link create (same key): first ${z1}, second ${z2}; rows ${all3}`);
+      const ok4d = z1 === "CREATE" && z2 === "REPLAY" && all3 === 1;
+      console.log(ok4d ? "OK: the same key twice at once makes one payment; the second replays it" : "FAIL: same-key link create race");
+      if (!ok4d) process.exitCode = 1;
+
+      // 4e: re-open an expired link while its late completion arrives, both orders
+      const lateCases: [number, string][] = [[4, "webhook first"], [5, "re-open first"]];
+      const lateResults: string[] = [];
+      let ok4e = true;
+      for (const [k, label] of lateCases) {
+        await mkReal(k);
+        await prisma.$executeRawUnsafe(`INSERT INTO payments (id, "companyId", "cityId", "invoiceId", kind, status, method, "amountMinor", currency, "providerRef", "providerUrl", "providerExpiresAt", "updatedAt") VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 'PAYMENT', 'PENDING', 'CARD', 1120, 'PHP', $5, $6, now() - interval '10 minutes', now())`,
+          pPay(k), co!.id, city!.id, pInv(k), `cs_late${k}`, `https://checkout.stripe.com/c/pay/cs_late${k}`);
+        const lf = { kind: "CHECKOUT_PAID", sessionId: `cs_late${k}`, intentId: `pi_late${k}`, amountMinor: 1120, currency: "PHP", createdAt: "2026-12-19T01:00:00.000Z" };
+        const ld = { action: "PAYMENT_SUCCEEDED", intentId: `pi_late${k}`, paidAt: lf.createdAt, anomaly: null };
+        let wr: string, or: string;
+        if (k === 4) { const w = webhookTx(`evt_race_4e${k}`, lf, ld, 800); await sleep(150); const o = openTx(k, `race-key-4e-${k}`, 0, null); [wr, or] = await Promise.all([w, o]); }
+        else { const o = openTx(k, `race-key-4e-${k}`, 800, null); await sleep(150); const w = webhookTx(`evt_race_4e${k}`, lf, ld, 0); [or, wr] = await Promise.all([o, w]); }
+        const st = (await sql(prisma, `SELECT status::text s, "paidMinor" p FROM invoices WHERE id = $1::uuid`, pInv(k)))[0] as { s: string; p: number };
+        const succeeded = await count(`SELECT count(*) n FROM payments WHERE "invoiceId" = $1::uuid AND status = 'SUCCEEDED'`, pInv(k));
+        const deadlock = [wr, or].some((x) => /deadlock|40P01/.test(x));
+        const noErr = ![wr, or].some((x) => x.startsWith("error") && !/is not payable|pending payment/.test(x));
+        const kinds = ((await sql(prisma, `SELECT kind::text k FROM payment_anomalies WHERE "invoiceId" = $1::uuid ORDER BY kind`, pInv(k))) as { k: string }[]).map((r) => r.k).join(",") || "none";
+        lateResults.push(`${label}: webhook ${wr}, re-open ${or.split("\n")[0]}...; invoice ${st.s} paid ${st.p}, SUCCEEDED ${succeeded}, anomalies ${kinds}`);
+        ok4e = ok4e && !deadlock && noErr && Number(st.p) <= 1120 && succeeded <= 1;
+      }
+      for (const l of lateResults) console.log(`4e ${l}`);
+      console.log(ok4e ? "OK: re-opening an expired link and its late completion never deadlock and never credit twice" : "FAIL: expired re-open vs late completion");
+      if (!ok4e) process.exitCode = 1;
+    } finally { await cleanup4(); }
   } finally {
     await cleanup();
     await prisma.$disconnect();

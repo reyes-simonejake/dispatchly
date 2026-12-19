@@ -146,6 +146,7 @@ describe("mapper", () => {
   const pay: PaymentRow = {
     id: "0f000000-0000-4000-8000-000000000031", companyId: base.companyId, cityId: base.cityId, invoiceId: base.id, quoteId: null, kind: "DEPOSIT", currency: "PHP",
     status: "SUCCEEDED", method: "CARD", amountMinor: 300, refundedMinor: 0, providerRef: "pi_secret_ref", providerEventId: "evt_1", paidAt: new Date("2026-12-02T00:00:00Z"),
+    providerIntentRef: null, providerUrl: null, providerExpiresAt: null, failureCode: null, reference: null, createdById: null, idempotencyKey: null, requestHash: null,
     createdAt: new Date("2026-12-02T00:00:00Z"), updatedAt: new Date(),
   };
   const row = { ...base, customer: { name: "Teresa Villanueva" }, job: { reference: "JOB-000042" }, company: { name: "Lumbayan Demo Cleaning Co." }, lines: [line], payments: [pay] };
