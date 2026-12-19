@@ -194,10 +194,9 @@ test.describe("start, tick and finish on a phone", () => {
     await context.close();
   });
 
-  // Found while reproducing the CI flake. Not a finish-gating hole (the server counts the saved ticks and "I'm finished" stays shut while a save
-  // is in flight), but the screen shows the wrong "Needed" list: handoffs/2026-12-19-qa-to-frontend-start-answer-reverts-tick.md.
-  test.fail("DEFECT: a step ticked while Start is still answering goes back to 'Needed' when Start answers", async ({ browser }) => {
-    test.info().annotations.push({ type: "handoff", description: "2026-12-19-qa-to-frontend-start-answer-reverts-tick" });
+  // Found while reproducing the CI flake (PR #102), fixed in PR #104: Start's answer used to replace the page's copy of the job and undo a tick
+  // that was still being saved. Both the answer to Start and the tick's save are held here, so no re-read of the job can hide it.
+  test("a step ticked while Start is still answering stays ticked when Start answers", async ({ browser }) => {
     const { jobId } = await bookJob(api, manager, customerId, staff.userId, farStart(), street());
     const { page, context } = await openAs(browser, STAFF_A["Bea Guevarra"]!, jobId);
     const gates: Array<() => void> = [];
