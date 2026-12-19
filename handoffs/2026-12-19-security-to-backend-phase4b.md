@@ -34,3 +34,15 @@
 - Security re-reads the amended `docs/PAYMENTS.md` and db handoff on PR #99, then confirms MERGE.
 - The 4b API PR ticks every "API" item in the report's checklist, with the HTTP tests listed there.
 - Severity: Medium (SEC-43, SEC-44) blocks the design merge. The Lows must land in the 4b API PR.
+
+## Re-check addendum (PR #99 at `cfa2599`; verdict MERGE)
+SEC-43 to SEC-48 are closed in the design text. Carry these into the 4b API PR (details in the report addendum):
+1. **SEC-50 (Low):**
+   - Re-call Stripe on a retry only for a PENDING refund or payment with no ref, created less than 23 hours ago.
+   - The sweeper resolves PENDING refunds with no ref older than 1 hour through `refunds.list({ payment_intent })` matched on `metadata.dispatchly_refund_id`, then `begin`/`apply`. It marks the refund FAILED only after 24 hours with no refund at Stripe.
+   - Reconciliation flags a PENDING refund older than 24 hours.
+   - A pay-link replay calls Stripe only for a PENDING payment with no ref.
+2. **SEC-49 (Low):** add `f.currency = 'PHP'` and `settledAt = f.createdAt` to the `REFUND_INSERT` and `REFUND_SETTLE` rows of the `apply` table in `docs/PAYMENTS.md` §4.
+3. **Info:** the 23505 retry in §2 step 6 catches only the two named global unique indexes. Any other 23505 stays a logged 500.
+
+**Acceptance:** QA case 24 extended (a retry more than 24 hours later makes no second Stripe call; a stuck PENDING refund gets resolved); tests in the 4b API PR.
