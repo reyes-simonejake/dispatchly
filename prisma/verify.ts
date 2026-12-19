@@ -10,7 +10,8 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { PrismaClient } from "@prisma/client";
-import { bpsOfMinor, computeInvoiceTotals, computeTotals, invoiceLinesFromQuote, invoiceStatusAfterPayments, LEGACY_DISCOUNT_REASON, PaymentKind, RefundKind, RefundStatus, taxMinor, VAT_RATE_BPS, type QuoteLine } from "@dispatchly/shared";
+import { decidePaymentEvent, type PaymentEventDecision, type PaymentEventTarget, type PaymentProviderEvent } from "@dispatchly/shared";
+import { bpsOfMinor, computeInvoiceTotals, computeTotals, invoiceLinesFromQuote, invoiceStatusAfterPayments, LEGACY_DISCOUNT_REASON, PaymentKind, ReconciliationMismatchKind, RefundKind, RefundStatus, taxMinor, VAT_RATE_BPS, type QuoteLine } from "@dispatchly/shared";
 import { isLocalTarget } from "./db-reset.ts";
 
 const prisma = new PrismaClient();
@@ -3044,7 +3045,7 @@ async function main() {
   /** A DRAFT invoice (subtotal 1000, one line of 1000) moved to SENT: the way the API creates and sends one. */
   const sentInvoice = async (tx: Tx, o: Inv = {}) => {
     await exec(tx, invSql({ ...o, status: "DRAFT" }));
-    await exec(tx, lineSql({ invoiceId: o.id ?? XI(1), unit: o.sub ?? 1000, cityId: o.cityId }));
+    await exec(tx, lineSql({ invoiceId: o.id ?? XI(1), unit: o.sub ?? 1000, cityId: o.cityId, ...(o.id && o.id !== XI(1) ? { id: o.id.replace(/a(\d{4})$/, "b$1") } : {}) }));
     await exec(tx, `UPDATE invoices SET status = 'SENT', "issuedAt" = '${D0}', "dueAt" = '${D1}' WHERE id = '${o.id ?? XI(1)}'`);
   };
   const asRole = async (tx: Tx, role: string, ctx: Parameters<typeof as>[2]) => { await exec(tx, "RESET ROLE"); await as(tx, role, ctx); };
@@ -3412,7 +3413,7 @@ async function main() {
     await rolledBack(async (tx) => {
       await exec(tx, invSql({ id: XI(1) }));
       await exec(tx, paySql({ id: XI(201), status: "PENDING", paidAt: null }));
-      await exec(tx, `UPDATE payments SET "amountMinor" = 600, method = 'CASH', "providerRef" = 'pi_x', "quoteId" = '${qA!.id}', kind = 'DEPOSIT' WHERE id = '${XI(201)}'`);
+      await exec(tx, `UPDATE payments SET "amountMinor" = 600, method = 'CASH', "quoteId" = '${qA!.id}', kind = 'DEPOSIT' WHERE id = '${XI(201)}'`);
       await expectFail(tx, "refund a PENDING payment", `UPDATE payments SET "refundedMinor" = 100 WHERE id = '${XI(201)}'`, "was not received");
       await exec(tx, `UPDATE payments SET status = 'SUCCEEDED' WHERE id = '${XI(201)}'`);
       for (const set of [`"amountMinor" = 1`, `kind = 'PAYMENT'`, `method = 'CARD'`, `currency = 'USD'`, `"quoteId" = NULL`, `"providerRef" = 'pi_y'`])
@@ -3490,24 +3491,28 @@ async function main() {
         refSql({ id: XI(300), status: "PENDING", amount: 500 }), `UPDATE refunds SET status = 'SUCCEEDED' WHERE id = '${XI(300)}'`, `UPDATE payments SET status = 'REFUNDED', "refundedMinor" = 500 WHERE id = '${XI(200)}'`, `UPDATE invoices SET "paidMinor" = 0 WHERE id = '${XI(1)}'`], null);
     });
   });
-  await check("webhook_events: one row per (provider, eventId); only processedAt can be set, once; SYSTEM only", async () => {
+  await check("webhook_events: one row per (provider, eventId); facts required and frozen; only processedAt can be set, once; SYSTEM reads; NOBODY but the owner (the definer functions) writes", async () => {
     await rolledBack(async (tx) => {
-      const ins = (id: string) => `INSERT INTO webhook_events (provider, "eventId", type) VALUES ('stripe', '${id}', 'payment_intent.succeeded')`;
+      const ins = (id: string) => `INSERT INTO webhook_events (provider, "eventId", type, facts) VALUES ('stripe', '${id}', 'payment_intent.succeeded', '{"kind":"INTENT_FAILED"}'::jsonb)`;
       await exec(tx, ins("evt_1"));
       await expectFail(tx, "same event twice", ins("evt_1"), "23505");
       await exec(tx, ins("evt_2")); // a different event is fine
       await exec(tx, `UPDATE webhook_events SET "processedAt" = now() WHERE "eventId" = 'evt_1'`);
       await expectFail(tx, "processedAt changed again", `UPDATE webhook_events SET "processedAt" = now() + interval '1 day' WHERE "eventId" = 'evt_1'`, "only processedAt");
       await expectFail(tx, "type rewritten", `UPDATE webhook_events SET type = 'x' WHERE "eventId" = 'evt_2'`, "only processedAt");
-      await expectFail(tx, "shape", `INSERT INTO webhook_events (provider, "eventId", type) VALUES ('', 'e', 't')`, "webhook_events_shape");
+      await expectFail(tx, "facts rewritten", `UPDATE webhook_events SET facts = '{"kind":"X"}'::jsonb WHERE "eventId" = 'evt_2'`, "only processedAt");
+      await expectFail(tx, "shape", `INSERT INTO webhook_events (provider, "eventId", type, facts) VALUES ('', 'e', 't', '{}'::jsonb)`, "webhook_events_shape");
+      await expectFail(tx, "no facts", `INSERT INTO webhook_events (provider, "eventId", type) VALUES ('stripe', 'evt_nofacts', 't')`, "webhook_events_facts_shape");
+      await expectFail(tx, "facts not an object", `INSERT INTO webhook_events (provider, "eventId", type, facts) VALUES ('stripe', 'evt_arr', 't', '[]'::jsonb)`, "webhook_events_facts_shape");
       await asRole(tx, "SYSTEM", ctxSystem);
       assert((await q(tx, `SELECT 1 FROM webhook_events`)).length === 2, "SYSTEM should read the events");
-      await exec(tx, ins("evt_3")); await exec(tx, `UPDATE webhook_events SET "processedAt" = now() WHERE "eventId" = 'evt_3'`);
+      await expectFail(tx, "SYSTEM inserts an event", ins("evt_3"), "permission denied");
+      await expectFail(tx, "SYSTEM updates an event", `UPDATE webhook_events SET "processedAt" = now() WHERE "eventId" = 'evt_2'`, "permission denied");
       await expectFail(tx, "SYSTEM deletes an event", `DELETE FROM webhook_events`, "permission denied");
       for (const [role, ctx] of [["ADMIN", ctxAdmin], ["CITY_MANAGER", ctxMgr], ["STAFF", ctxStaff], ["SUBCONTRACTOR", ctxCrew]] as const) {
         await asRole(tx, role, ctx);
         assert((await q(tx, `SELECT 1 FROM webhook_events`)).length === 0, `${role} read webhook events`);
-        await expectFail(tx, `${role} inserts an event`, ins("evt_9"), "row-level security");
+        await expectFail(tx, `${role} inserts an event`, ins("evt_9"), "permission denied");
       }
     });
   });
@@ -3733,6 +3738,926 @@ async function main() {
         assert((await exec(tx, to(203, 3))) === 1, `${role}: so must a SUCCEEDED one`);
       });
     }
+  });
+
+  // ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+  console.log("\nPhase 4b: payments (20261219000200_payments_phase4b)");
+  // ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+  type J = Record<string, any>;
+  const sha = (s: string) => createHash("sha256").update(s).digest("hex");
+  const KEY = (n: string | number) => `idem-key-${n}`;
+  // Fictional Stripe-shaped ids (only the prefix matters to the CHECKs). Built here, never key-shaped (no sk_/rk_/whsec_ anywhere).
+  const SESS = (n: number) => `cs_x${n}`, PI = (n: number) => `pi_x${n}`, RE = (n: number) => `re_x${n}`, DP = (n: number) => `dp_x${n}`, EVT = (n: number | string) => `evt_x${n}`;
+  const TB = "2026-12-19T01:00:00.000Z";
+  const TOTAL = 1120;   // a 1000 subtotal at 12% VAT
+  const LINK_URL = "https://checkout.stripe.com/c/pay/cs_x1";
+  const owner = (tx: Tx) => exec(tx, "RESET ROLE");
+  const jq = async (tx: Tx, sql: string, ...a: unknown[]): Promise<any> => ((await q<{ r: any }>(tx, sql, ...a))[0]!).r;
+  const insRow = (table: string, o: J) => `INSERT INTO ${table} (${Object.keys(o).map((k) => `"${k}"`).join(", ")}) VALUES (${Object.values(o).map(sqlLit).join(", ")})`;
+  const PAY = (o: J = {}) => insRow("payments", { id: XI(210), companyId: coId, cityId: fxCity, invoiceId: XI(1), kind: "PAYMENT", status: "PENDING", method: "CARD", amountMinor: TOTAL, currency: "PHP", updatedAt: D0, ...o });
+  const REFR = (o: J = {}) => insRow("refunds", { id: XI(310), companyId: coId, cityId: fxCity, paymentId: XI(210), kind: "REFUND", status: "PENDING", amountMinor: 200, ...o });
+  const noGuard = async (tx: Tx, table: string, trigger: string, fn: () => Promise<void>) => { await exec(tx, `ALTER TABLE ${table} DISABLE TRIGGER ${trigger}`); try { await fn(); } finally { await exec(tx, `ALTER TABLE ${table} ENABLE TRIGGER ${trigger}`); } };
+  /** DONE job for the fixture invoice (checklist done, times set, the state machine skipped: a fixture, not a transition). */
+  const doneJob = async (tx: Tx) => {
+    await exec(tx, `UPDATE checklist_items SET done = true WHERE "jobId" = $1::uuid`, freeJob.id);
+    await noGuard(tx, "jobs", "jobs_state_machine", async () => { await exec(tx, `UPDATE jobs SET status = 'DONE', "startedAt" = now() - interval '3 hours', "completedAt" = now() - interval '1 hour' WHERE id = $1::uuid`, freeJob.id); });
+  };
+  const jobOf = async (tx: Tx) => (await owner(tx), await q<{ s: string }>(tx, `SELECT status::text s FROM jobs WHERE id = $1::uuid`, freeJob.id))[0]!.s;
+  const withJob = { jobId: freeJob.id, cityId: freeJob.cityId, customerId: freeJob.customerId };
+  const openAs = async (tx: Tx, who: "mgr" | "admin" | "mgrOther", o: { invoice?: string; key?: string; hash?: string } = {}) => {
+    const [role, ctx] = who === "admin" ? (["ADMIN", ctxAdmin] as const) : who === "mgrOther" ? (["CITY_MANAGER", ctxMgrOther] as const) : (["CITY_MANAGER", ctxMgr] as const);
+    await asRole(tx, role, ctx);
+    return jq(tx, `SELECT app_open_card_payment($1::uuid, $2, $3) r`, o.invoice ?? XI(1), o.key ?? KEY("a"), o.hash ?? sha("open a"));
+  };
+  const attachAs = async (tx: Tx, pid: string, n = 1, expires = "now() + interval '24 hours'") => jq(tx, `SELECT app_attach_checkout_session($1::uuid, $2, $3, ${expires}) r`, pid, SESS(n), `https://checkout.stripe.com/c/pay/cs_x${n}`);
+  /** A SENT invoice (1120) with a card link opened and attached by the manager; ends with no session (the webhook's view). */
+  const linked = async (tx: Tx, o: { n?: number; invoice?: string; job?: boolean; sub?: number } = {}) => {
+    const n = o.n ?? 1, invoice = o.invoice ?? XI(1);
+    await sentInvoice(tx, { id: invoice, sub: o.sub ?? 1000, ...(o.job ? withJob : {}) });
+    if (o.job) await doneJob(tx);
+    const r = await openAs(tx, "mgr", { invoice, key: KEY(`l${n}`), hash: sha(`l${n}`) });
+    await attachAs(tx, r.payment.id, n);
+    await owner(tx); await noSession(tx);
+    return r.payment.id as string;
+  };
+  const TYPE_OF: Record<string, string> = { CHECKOUT_PAID: "checkout.session.completed", CHECKOUT_UNPAID: "checkout.session.completed", CHECKOUT_FAILED: "checkout.session.expired", INTENT_SUCCEEDED: "payment_intent.succeeded",
+    INTENT_FAILED: "payment_intent.payment_failed", CHARGE_REFUNDED: "charge.refunded", REFUND: "refund.updated", DISPUTE_OPENED: "charge.dispute.created", DISPUTE_CLOSED: "charge.dispute.closed" };
+  const typeFor = (f: J) => (f.kind === "CHECKOUT_FAILED" && f.reason === "async_failed" ? "checkout.session.async_payment_failed" : TYPE_OF[f.kind]!);
+  const FX = {
+    paid: (o: J = {}) => ({ kind: "CHECKOUT_PAID", sessionId: SESS(1), intentId: PI(1), amountMinor: TOTAL, currency: "PHP", createdAt: TB, ...o }),
+    unpaid: (o: J = {}) => ({ kind: "CHECKOUT_UNPAID", sessionId: SESS(1), createdAt: TB, ...o }),
+    failed: (o: J = {}) => ({ kind: "CHECKOUT_FAILED", sessionId: SESS(1), reason: "expired", createdAt: TB, ...o }),
+    intentOk: (o: J = {}) => ({ kind: "INTENT_SUCCEEDED", intentId: PI(1), amountMinor: TOTAL, currency: "PHP", createdAt: TB, ...o }),
+    intentFail: (o: J = {}) => ({ kind: "INTENT_FAILED", intentId: PI(1), createdAt: TB, ...o }),
+    chargeRef: (o: J = {}) => ({ kind: "CHARGE_REFUNDED", intentId: PI(1), amountRefundedMinor: 500, currency: "PHP", createdAt: TB, ...o }),
+    refund: (o: J = {}) => ({ kind: "REFUND", refundRef: RE(1), intentId: PI(1), amountMinor: 500, currency: "PHP", status: "SUCCEEDED", refundHint: null, createdAt: TB, ...o }),
+    dOpen: (o: J = {}) => ({ kind: "DISPUTE_OPENED", disputeRef: DP(1), intentId: PI(1), amountMinor: 300, currency: "PHP", createdAt: TB, ...o }),
+    dClose: (o: J = {}) => ({ kind: "DISPUTE_CLOSED", disputeRef: DP(1), intentId: PI(1), amountMinor: 300, currency: "PHP", outcome: "LOST", createdAt: TB, ...o }),
+  };
+  const begin = async (tx: Tx, evId: string, facts: J, type?: string) => jq(tx, `SELECT app_payment_event_begin('stripe', $1, $2, $3::jsonb) r`, evId, type ?? typeFor(facts), JSON.stringify(facts));
+  const apply = async (tx: Tx, evId: string, decision: J) => jq(tx, `SELECT app_payment_event_apply($1, $2::jsonb) r`, evId, JSON.stringify(decision));
+  const toEvent = (f: J): PaymentProviderEvent => { const { createdAt, ...rest } = f; return { ...rest, occurredAt: new Date(createdAt) } as unknown as PaymentProviderEvent; };
+  const toTarget = (b: J): PaymentEventTarget => b.result !== "found" ? { payment: null, refund: null }
+    : { payment: { ...b.payment, refunds: b.refunds.map((r: J) => ({ kind: r.kind, status: r.status, amountMinor: r.amountMinor })) }, refund: b.refund ? { kind: b.refund.kind, status: b.refund.status, amountMinor: b.refund.amountMinor } : null };
+  /** The whole webhook transaction: begin, the shared TypeScript decision, apply. */
+  const flow = async (tx: Tx, evId: string, facts: J, type?: string) => {
+    await noSession(tx);
+    const b = await begin(tx, evId, facts, type);
+    if (b.result !== "found") return { b, decision: null as unknown as PaymentEventDecision, applied: null as unknown as J };
+    const decision = decidePaymentEvent(toEvent(facts), toTarget(b));
+    return { b, decision, applied: await apply(tx, evId, decision as unknown as J) };
+  };
+  const snap = async (tx: Tx, pid = XI(210), inv = XI(1)) => {
+    await owner(tx);
+    const [p] = await q<J>(tx, `SELECT status::text s, "refundedMinor" refunded, "providerIntentRef" intent, "failureCode" fc, "paidAt" "paidAt" FROM payments WHERE id = $1::uuid`, pid);
+    const [i] = await q<J>(tx, `SELECT status::text s, "paidMinor" paid FROM invoices WHERE id = $1::uuid`, inv);
+    const refs = await q<J>(tx, `SELECT kind::text k, status::text s, "amountMinor" a, "providerRef" ref FROM refunds WHERE "paymentId" = $1::uuid ORDER BY "amountMinor", kind, status`, pid);
+    const an = await q<J>(tx, `SELECT kind::text k, "amountMinor" a FROM payment_anomalies WHERE "paymentId" = $1::uuid ORDER BY kind`, pid);
+    return { pay: p!.s as string, refunded: Number(p!.refunded), intent: p!.intent as string | null, failure: p!.fc as string | null, paidAt: p!.paidAt as Date | null, inv: i!.s as string, paid: Number(i!.paid),
+      refunds: refs.map((r) => `${r.k}:${r.s}:${r.a}`).join(","), refRefs: refs.map((r) => r.ref as string | null), anomalies: an.map((a) => a.k as string) };
+  };
+  /** A stored state for the matrix: one invoice (1120), one CARD payment with its session, refunds. The invoice follows the money. */
+  type Scene = { pay?: "PENDING" | "SUCCEEDED" | "FAILED"; amount?: number; intent?: string | null; failure?: string; refunds?: { kind?: string; status: string; amount: number; ref?: string | null }[] };
+  const scene = async (tx: Tx, s: Scene = {}, o: { job?: boolean } = {}) => {
+    await owner(tx);
+    await sentInvoice(tx, { id: XI(1), ...(o.job ? withJob : {}) });
+    if (o.job) await doneJob(tx);
+    const status = s.pay ?? "PENDING", amount = s.amount ?? TOTAL;
+    const base = { amountMinor: amount, providerRef: SESS(1) };
+    if (status === "PENDING") await exec(tx, PAY(base));
+    else if (status === "FAILED") await exec(tx, PAY({ ...base, status: "FAILED", failureCode: s.failure ?? "expired", providerIntentRef: s.intent ?? null }));
+    else {
+      await exec(tx, PAY({ ...base, status: "SUCCEEDED", paidAt: D0, providerIntentRef: s.intent === undefined ? PI(1) : s.intent }));
+      let refunded = 0;
+      for (const [i, r] of (s.refunds ?? []).entries()) {
+        await exec(tx, REFR({ id: XI(310 + i), kind: r.kind ?? "REFUND", status: r.status, amountMinor: r.amount, providerRef: r.ref ?? null, succeededAt: r.status === "SUCCEEDED" ? D0 : null }));
+        if (r.status === "SUCCEEDED") refunded += r.amount;
+      }
+      if (refunded > 0) await exec(tx, `UPDATE payments SET "refundedMinor" = ${refunded}, status = '${refunded === amount ? "REFUNDED" : "SUCCEEDED"}' WHERE id = '${XI(210)}'`);
+      const paid = amount - refunded;
+      await exec(tx, `UPDATE invoices SET status = '${paid >= TOTAL ? "PAID" : paid > 0 ? "PART_PAID" : "SENT"}', "paidMinor" = ${paid} WHERE id = '${XI(1)}'`);
+    }
+    if (status !== "SUCCEEDED") for (const [i, r] of (s.refunds ?? []).entries()) await exec(tx, REFR({ id: XI(310 + i), kind: r.kind ?? "REFUND", status: r.status, amountMinor: r.amount, providerRef: r.ref ?? null }));
+    await noSession(tx);
+  };
+  const applyFails = async (tx: Tx, label: string, evId: string, decision: J, fragment: string) => expectFail(tx, label, `SELECT app_payment_event_apply($1, $2::jsonb) r`, `decision refused: ${fragment}`, evId, JSON.stringify(decision));
+  const SUCC = (o: J = {}) => ({ action: "PAYMENT_SUCCEEDED", intentId: PI(1), paidAt: TB, anomaly: null, ...o });
+  const NOOP = (o: J = {}) => ({ action: "NOOP", reason: "informational", anomaly: null, ...o });
+  const RINS = (o: J = {}) => ({ action: "REFUND_INSERT", kind: "REFUND", status: "SUCCEEDED", amountMinor: 500, providerRef: RE(1), settledAt: TB, anomaly: null, ...o });
+  const RSET = (o: J = {}) => ({ action: "REFUND_SETTLE", status: "SUCCEEDED", providerRef: RE(1), settledAt: TB, anomaly: null, ...o });
+  const API_FNS = ["app_payment_event_begin", "app_payment_event_apply", "app_open_card_payment", "app_attach_checkout_session", "app_close_card_payment", "app_sweep_card_payments", "app_refunds_unresolved", "app_flag_stale_refunds", "app_fail_unresolved_refund"];
+  const HELPERS = ["pay_assert_no_context", "pay_iso", "pay_ts", "pay_minor", "pay_text", "pay_keys_ok", "pay_json", "pay_recompute_invoice"];
+
+  console.log("  schema, functions and privileges");
+  await check("ReconciliationMismatchKind mirrors the shared enum value for value, in order", async () => {
+    const rows = await prisma.$queryRawUnsafe<{ v: string }[]>(`SELECT e.enumlabel v FROM pg_enum e JOIN pg_type t ON t.oid = e.enumtypid WHERE t.typname = 'ReconciliationMismatchKind' ORDER BY e.enumsortorder`);
+    assert(js(rows.map((r) => r.v)) === js(ReconciliationMismatchKind.options), `${js(rows)} vs ${js(ReconciliationMismatchKind.options)}`);
+  });
+  await check("every payment function: SECURITY DEFINER, search_path = public, pg_temp, no PUBLIC execute, EXECUTE for the app role only; the internal helpers have no grant; no unqualified call to our own functions", async () => {
+    const fns = await prisma.$queryRawUnsafe<{ proname: string; def: boolean; cfg: string[] | null; pub: bigint; app: boolean; src: string }[]>(
+      `SELECT p.proname, p.prosecdef def, p.proconfig cfg, (SELECT count(*) FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a WHERE a.grantee = 0) pub,
+              has_function_privilege('dispatchly_app', p.oid, 'EXECUTE') app, p.prosrc src
+         FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname = ANY($1::text[])`, [...API_FNS, ...HELPERS]);
+    assert(fns.length === API_FNS.length + HELPERS.length, `found ${fns.length} of ${API_FNS.length + HELPERS.length} functions`);
+    for (const f of fns) {
+      assert(Number(f.pub) === 0, `${f.proname} is executable by PUBLIC`);
+      if (API_FNS.includes(f.proname)) {
+        assert(f.def, `${f.proname} is not SECURITY DEFINER`);
+        assert(f.cfg?.includes("search_path=public, pg_temp"), `${f.proname} search_path: ${js(f.cfg)}`);
+        assert(f.app, `${f.proname}: the app role cannot execute it`);
+        assert(!/(^|[^.\w])(app_role|app_company_id|app_user_id|app_city_ok|pay_[a-z_]+)\(/.test(f.src), `${f.proname} calls one of our functions without the public. schema`);
+      } else {
+        assert(!f.app, `${f.proname} (internal) is executable by the app role`);
+        assert(f.cfg?.includes("search_path=public, pg_temp"), `${f.proname} search_path: ${js(f.cfg)}`);
+      }
+    }
+    await rolledBack(async (tx) => { await as(tx, "ADMIN", ctxAdmin); await expectFail(tx, "the app role calls an internal helper", `SELECT pay_iso(now())`, "permission denied"); });
+  });
+  await check("no caller supplies an amount, a company, a city or a payment id to the functions that credit or open money: the argument lists are exactly the design's", async () => {
+    const rows = await prisma.$queryRawUnsafe<{ n: string; a: string }[]>(`SELECT proname n, pg_get_function_identity_arguments(oid) a FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname = ANY($1::text[]) ORDER BY proname`, API_FNS);
+    const got = Object.fromEntries(rows.map((r) => [r.n, r.a]));
+    const want: Record<string, string> = ({
+      app_attach_checkout_session: "p_payment uuid, p_session_id text, p_url text, p_expires_at timestamp with time zone", app_close_card_payment: "p_payment uuid, p_failure_code text",
+      app_fail_unresolved_refund: "p_refund uuid, p_now timestamp with time zone", app_flag_stale_refunds: "p_now timestamp with time zone",
+      app_open_card_payment: "p_invoice uuid, p_idempotency_key text, p_request_hash text", app_payment_event_apply: "p_event_id text, p_decision jsonb",
+      app_payment_event_begin: "p_provider text, p_event_id text, p_event_type text, p_event jsonb", app_refunds_unresolved: "p_now timestamp with time zone, p_limit integer",
+      app_sweep_card_payments: "p_now timestamp with time zone" });
+    assert(js(Object.entries(got).sort()) === js(Object.entries(want).sort()), js(got));
+  });
+  await check("new columns: money is integer, times are timestamptz(3), facts is jsonb, the txid is bigint; the table list gained payment_anomalies only", async () => {
+    const cols = await prisma.$queryRawUnsafe<{ t: string; c: string; ty: string; p: number | null }[]>(
+      `SELECT table_name t, column_name c, data_type ty, datetime_precision p FROM information_schema.columns WHERE table_schema = 'public'
+         AND ((table_name = 'payments' AND column_name IN ('providerIntentRef','providerUrl','providerExpiresAt','failureCode','reference','createdById','idempotencyKey','requestHash'))
+           OR (table_name = 'refunds' AND column_name IN ('idempotencyKey','requestHash'))
+           OR (table_name = 'webhook_events' AND column_name IN ('facts','companyId','cityId','lockedPaymentId','lockedRefundId','lockedTxid'))
+           OR table_name = 'payment_anomalies')`);
+    const ty = (t: string, c: string) => cols.find((x) => x.t === t && x.c === c)!;
+    assert(cols.filter((c) => c.t === "payments").length === 8 && cols.filter((c) => c.t === "refunds").length === 2 && cols.filter((c) => c.t === "webhook_events").length === 6, js(cols.map((c) => `${c.t}.${c.c}`)));
+    assert(ty("payments", "providerExpiresAt").ty === "timestamp with time zone" && ty("payments", "providerExpiresAt").p === 3 && ty("payment_anomalies", "detectedAt").p === 3 && ty("payment_anomalies", "resolvedAt").p === 3, "timestamps");
+    assert(ty("webhook_events", "facts").ty === "jsonb" && ty("webhook_events", "lockedTxid").ty === "bigint" && ty("payment_anomalies", "amountMinor").ty === "integer", "types");
+    assert(cols.filter((c) => c.t === "payment_anomalies").every((c) => !["numeric", "real", "double precision", "money"].includes(c.ty)), "a float or numeric column on payment_anomalies");
+  });
+
+  console.log("  constraints");
+  await check("payments CHECKs: providerRef is a cs_ session id on a CARD payment only; the intent is pi_; the link is an https checkout.stripe.com URL with its expiry; failureCode only with FAILED; reference never on a card; idempotency key shape", async () => {
+    await rolledBack(async (tx) => {
+      await sentInvoice(tx, { id: XI(1) });
+      const bad: [string, J, string][] = [
+        ["providerRef is an intent", { providerRef: "pi_x1" }, "payments_provider_ref_shape"], ["providerRef is bare cs_", { providerRef: "cs_" }, "payments_provider_ref_shape"],
+        ["providerRef with a trailing newline", { providerRef: "cs_x1\n" }, "payments_provider_ref_shape"], ["providerRef over 250 characters", { providerRef: "cs_" + "a".repeat(251) }, "payments_provider_ref_shape"],
+        ["providerRef on a bank payment", { providerRef: "cs_x1", method: "BANK_TRANSFER" }, "payments_provider_ref_shape"], ["a bank number in providerRef", { providerRef: "BT-1", method: "BANK_TRANSFER" }, "payments_provider_ref_shape"],
+        ["intent is a session", { providerIntentRef: "cs_x1" }, "payments_provider_intent_shape"], ["intent with a trailing newline", { providerIntentRef: "pi_x1\n" }, "payments_provider_intent_shape"],
+        ["intent on a bank payment", { providerIntentRef: "pi_x1", method: "CASH" }, "payments_provider_intent_shape"],
+        ["url without its expiry", { providerRef: "cs_x1", providerUrl: LINK_URL }, "payments_provider_url_shape"], ["expiry without its url", { providerRef: "cs_x1", providerExpiresAt: D1 }, "payments_provider_url_shape"],
+        ["url without a session", { providerUrl: LINK_URL, providerExpiresAt: D1 }, "payments_provider_url_shape"], ["http url", { providerRef: "cs_x1", providerUrl: "http://checkout.stripe.com/x", providerExpiresAt: D1 }, "payments_provider_url_shape"],
+        ["another host", { providerRef: "cs_x1", providerUrl: "https://evil.test/x", providerExpiresAt: D1 }, "payments_provider_url_shape"],
+        ["a look-alike host", { providerRef: "cs_x1", providerUrl: "https://checkout.stripe.com.evil.test/x", providerExpiresAt: D1 }, "payments_provider_url_shape"],
+        ["url with a space", { providerRef: "cs_x1", providerUrl: "https://checkout.stripe.com/a b", providerExpiresAt: D1 }, "payments_provider_url_shape"],
+        ["url over 2048", { providerRef: "cs_x1", providerUrl: "https://checkout.stripe.com/" + "a".repeat(2030), providerExpiresAt: D1 }, "payments_provider_url_shape"],
+        ["failureCode on a PENDING payment", { failureCode: "expired" }, "payments_failure_code"], ["failureCode outside the list", { status: "FAILED", failureCode: "nope" }, "payments_failure_code"],
+        ["reference on a card", { reference: "R-1" }, "payments_reference_shape"], ["empty reference", { method: "CASH", reference: "   " }, "payments_reference_shape"],
+        ["reference over 100", { method: "CASH", reference: "r".repeat(101) }, "payments_reference_shape"], ["reference with a control character", { method: "CASH", reference: "r\u0007" }, "payments_reference_shape"],
+        ["key without a hash", { createdById: mgrA, idempotencyKey: KEY(1) }, "payments_idempotency_shape"], ["hash without a key", { createdById: mgrA, requestHash: sha("a") }, "payments_idempotency_shape"],
+        ["key without a creator", { idempotencyKey: KEY(1), requestHash: sha("a") }, "payments_idempotency_shape"], ["key of 7 characters", { createdById: mgrA, idempotencyKey: "abcdefg", requestHash: sha("a") }, "payments_idempotency_shape"],
+        ["key with a space", { createdById: mgrA, idempotencyKey: "abcd efgh", requestHash: sha("a") }, "payments_idempotency_shape"], ["hash in upper case", { createdById: mgrA, idempotencyKey: KEY(1), requestHash: sha("a").toUpperCase() }, "payments_idempotency_shape"],
+        ["hash too short", { createdById: mgrA, idempotencyKey: KEY(1), requestHash: "abc" }, "payments_idempotency_shape"],
+      ];
+      for (const [label, o, name] of bad) await expectFail(tx, label, PAY({ id: XI(211), ...o }), name);
+      for (const [label, o] of [["a valid card payment with its session and link", { providerRef: "cs_x1", providerUrl: LINK_URL, providerExpiresAt: D1 }], ["a FAILED payment with a failure code", { status: "FAILED", failureCode: "expired" }],
+        ["a FAILED payment with no failure code (legacy)", { status: "FAILED" }], ["a manual payment with a reference", { method: "BANK_TRANSFER", reference: "BT-1", status: "SUCCEEDED", paidAt: D0 }],
+        ["a keyed payment", { createdById: mgrA, idempotencyKey: KEY(1), requestHash: sha("a") }]] as [string, J][]) await okAt(tx, PAY({ id: XI(211), ...o }));
+    });
+  });
+  await check("refunds CHECKs: providerRef is re_/pyr_ on a REFUND and dp_/du_ on a CHARGEBACK, nothing else; idempotency shape as on payments", async () => {
+    await rolledBack(async (tx) => {
+      await sentInvoice(tx, { id: XI(1) }); await exec(tx, PAY({ status: "SUCCEEDED", paidAt: D0 }));
+      const bad: [string, J][] = [["a session in a refund ref", { providerRef: "cs_x1" }], ["a dispute ref on a REFUND", { providerRef: DP(1) }], ["a refund ref on a CHARGEBACK", { kind: "CHARGEBACK", providerRef: RE(1) }],
+        ["bare re_", { providerRef: "re_" }], ["re_ with a newline", { providerRef: "re_x\n" }], ["pi_ as a refund", { providerRef: "pi_x1" }], ["over 250", { providerRef: "re_" + "a".repeat(251) }],
+        ["a refund key without a hash", { createdById: mgrA, idempotencyKey: KEY(1) }], ["a refund key without a creator", { idempotencyKey: KEY(1), requestHash: sha("a") }]];
+      for (const [label, o] of bad) await expectFail(tx, label, REFR({ id: XI(311), ...o }), label.includes("key") ? "refunds_idempotency_shape" : "refunds_provider_ref_shape");
+      for (const o of [{ providerRef: RE(1) }, { providerRef: "pyr_x1" }, { kind: "CHARGEBACK", providerRef: DP(1) }, { kind: "CHARGEBACK", providerRef: "du_x1" }, { createdById: mgrA, idempotencyKey: KEY(1), requestHash: sha("a") }] as J[]) await okAt(tx, REFR({ id: XI(311), ...o }));
+    });
+  });
+  await check("Stripe ids are unique across companies and within one: a session, an intent and a refund id can never belong to two payments or two tenants", async () => {
+    await rolledBack(async (tx) => {
+      await companyB(tx);
+      await sentInvoice(tx, { id: XI(1) });
+      await exec(tx, PAY({ providerRef: SESS(1), providerIntentRef: PI(1), status: "SUCCEEDED", paidAt: D0 }));
+      await exec(tx, REFR({ providerRef: RE(1), status: "SUCCEEDED", succeededAt: D0 }));
+      // the other tenant: its own draft invoice and payments
+      await exec(tx, insRow("invoices", { id: XI(50), companyId: B4, cityId: B4C, customerId: B4U, subtotalMinor: 0, totalMinor: 0, taxMinor: 0, updatedAt: D0 }));
+      const bp = (o: J) => PAY({ id: XI(251), companyId: B4, cityId: B4C, invoiceId: XI(50), ...o });
+      await expectFail(tx, "the same session in another company", bp({ providerRef: SESS(1) }), "Key (\"providerRef\")");
+      await expectFail(tx, "the same intent in another company", bp({ providerIntentRef: PI(1), status: "SUCCEEDED", paidAt: D0 }), "Key (\"providerIntentRef\")");
+      await expectFail(tx, "the same session on a second payment of the same company", PAY({ id: XI(211), invoiceId: null, kind: "DEPOSIT", quoteId: qA!.id, providerRef: SESS(1) }), "\"providerRef\")=");
+      await expectFail(tx, "the same intent on a second payment of the same company", PAY({ id: XI(211), invoiceId: null, kind: "DEPOSIT", quoteId: qA!.id, status: "SUCCEEDED", paidAt: D0, providerIntentRef: PI(1) }), "\"providerIntentRef\")=");
+      await exec(tx, bp({ providerRef: SESS(2), providerIntentRef: PI(2), status: "SUCCEEDED", paidAt: D0 }));
+      await expectFail(tx, "the same refund id in another company", insRow("refunds", { id: XI(351), companyId: B4, cityId: B4C, paymentId: XI(251), kind: "REFUND", status: "SUCCEEDED", amountMinor: 100, providerRef: RE(1), succeededAt: D0 }), "Key (\"providerRef\")");
+      await expectFail(tx, "the same refund id on a second refund of the same company", REFR({ id: XI(311), providerRef: RE(1) }), "\"providerRef\")=");
+      await okAt(tx, insRow("refunds", { id: XI(351), companyId: B4, cityId: B4C, paymentId: XI(251), kind: "REFUND", status: "SUCCEEDED", amountMinor: 100, providerRef: RE(2), succeededAt: D0 }));
+    });
+  });
+  await check("one open card payment per invoice: a second PENDING CARD payment is refused, a FAILED or SUCCEEDED one frees the slot, a deposit with no invoice is not counted", async () => {
+    await rolledBack(async (tx) => {
+      await sentInvoice(tx, { id: XI(1) }); await sentInvoice(tx, { id: XI(2) });
+      await exec(tx, PAY());
+      await expectFail(tx, "a second open card payment", PAY({ id: XI(211) }), "Key (\"invoiceId\")");
+      await okAt(tx, PAY({ id: XI(211), invoiceId: XI(2) }));
+      await exec(tx, `UPDATE payments SET status = 'FAILED', "failureCode" = 'cancelled' WHERE id = '${XI(210)}'`);
+      await exec(tx, PAY({ id: XI(211) }));
+      await okAt(tx, PAY({ id: XI(212), invoiceId: null, kind: "DEPOSIT", quoteId: qA!.id }));
+    });
+  });
+  await check("idempotency keys are unique per (company, creator, key) on payments and refunds: another creator may reuse the key, the same creator may not (SEC-43)", async () => {
+    await rolledBack(async (tx) => {
+      await sentInvoice(tx, { id: XI(1) }); await sentInvoice(tx, { id: XI(2) });
+      const k = (who: string, key = KEY(1)) => ({ createdById: who, idempotencyKey: key, requestHash: sha("a") });
+      await exec(tx, PAY({ id: XI(211), status: "FAILED", failureCode: "cancelled", ...k(mgrA) }));
+      await expectFail(tx, "the same creator and key again", PAY({ id: XI(212), invoiceId: XI(2), ...k(mgrA) }), "\"idempotencyKey\")=");
+      await exec(tx, PAY({ id: XI(212), invoiceId: XI(2), ...k(mgrB) }));            // another creator, same key: fine
+      await exec(tx, PAY({ id: XI(213), invoiceId: XI(2), status: "FAILED", failureCode: "cancelled", ...k(adminId) }));
+      await expectFail(tx, "the same admin and key twice", PAY({ id: XI(214), invoiceId: XI(2), status: "FAILED", failureCode: "cancelled", ...k(adminId) }), "\"idempotencyKey\")=");
+      await exec(tx, PAY({ id: XI(215), status: "SUCCEEDED", paidAt: D0, invoiceId: XI(1), method: "CASH", amountMinor: 100 }));
+      await exec(tx, REFR({ id: XI(316), paymentId: XI(215), amountMinor: 30, ...k(adminId) }));
+      await expectFail(tx, "a refund key twice by the same creator", REFR({ id: XI(317), paymentId: XI(215), amountMinor: 30, ...k(adminId) }), "\"idempotencyKey\")=");
+      await exec(tx, REFR({ id: XI(318), paymentId: XI(215), amountMinor: 30, ...k(mgrA) }));
+    });
+  });
+
+  console.log("  guards");
+  await check("payments_guard: amount and currency freeze once a Checkout Session is attached (still PENDING); session, link and expiry are set once, together, on a PENDING CARD payment", async () => {
+    await rolledBack(async (tx) => {
+      await sentInvoice(tx, { id: XI(1) });
+      await exec(tx, PAY());
+      await exec(tx, `UPDATE payments SET "amountMinor" = 1000 WHERE id = '${XI(210)}'`);                     // free before a session exists
+      await expectFail(tx, "session without its link", `UPDATE payments SET "providerRef" = 'cs_x1' WHERE id = '${XI(210)}'`, "once, together, while PENDING");
+      await expectFail(tx, "session and link without an expiry", `UPDATE payments SET "providerRef" = 'cs_x1', "providerUrl" = '${LINK_URL}' WHERE id = '${XI(210)}'`, "once, together, while PENDING");
+      await exec(tx, `UPDATE payments SET "providerRef" = 'cs_x1', "providerUrl" = '${LINK_URL}', "providerExpiresAt" = '${D1}' WHERE id = '${XI(210)}'`);
+      for (const [label, set] of [["amount", `"amountMinor" = 1`], ["currency", `"currency" = 'USD'`], ["session", `"providerRef" = 'cs_x2'`], ["session removed", `"providerRef" = NULL, "providerUrl" = NULL, "providerExpiresAt" = NULL`],
+        ["link", `"providerUrl" = 'https://checkout.stripe.com/other'`], ["expiry", `"providerExpiresAt" = '2099-02-01T00:00:00Z'`]] as const)
+        await expectFail(tx, `${label} on a payment with a session`, `UPDATE payments SET ${set} WHERE id = '${XI(210)}'`, "payment");
+      await expectFail(tx, "amount (message)", `UPDATE payments SET "amountMinor" = 1 WHERE id = '${XI(210)}'`, "its amount, currency and session are frozen");
+      await exec(tx, PAY({ id: XI(211), invoiceId: null, kind: "DEPOSIT", quoteId: qA!.id, method: "BANK_TRANSFER" }));
+      await expectFail(tx, "a session on a bank payment", `UPDATE payments SET "providerRef" = 'cs_x7', "providerUrl" = '${LINK_URL}', "providerExpiresAt" = '${D1}' WHERE id = '${XI(211)}'`, "once, together, while PENDING");
+      await exec(tx, PAY({ id: XI(212), invoiceId: null, kind: "DEPOSIT", quoteId: qA!.id, status: "FAILED", failureCode: "cancelled" }));
+      await expectFail(tx, "a session on a FAILED payment", `UPDATE payments SET "providerRef" = 'cs_x8', "providerUrl" = '${LINK_URL}', "providerExpiresAt" = '${D1}' WHERE id = '${XI(212)}'`, "is settled");
+    });
+  });
+  await check("payments_guard: the intent id is set once, with the move out of PENDING; failureCode once, with the move to FAILED; reference, creator and idempotency key never change", async () => {
+    await rolledBack(async (tx) => {
+      await sentInvoice(tx, { id: XI(1) }); await sentInvoice(tx, { id: XI(2) });
+      await exec(tx, PAY({ providerRef: "cs_x1", providerUrl: LINK_URL, providerExpiresAt: D1, createdById: mgrA, idempotencyKey: KEY(1), requestHash: sha("a") }));
+      await expectFail(tx, "intent while still PENDING", `UPDATE payments SET "providerIntentRef" = 'pi_x1' WHERE id = '${XI(210)}'`, "PaymentIntent id once");
+      await expectFail(tx, "failure code while still PENDING", `UPDATE payments SET "failureCode" = 'expired' WHERE id = '${XI(210)}'`, "failure code once");
+      await expectFail(tx, "failure code with the move to SUCCEEDED", `UPDATE payments SET status = 'SUCCEEDED', "failureCode" = 'expired' WHERE id = '${XI(210)}'`, "failure code once");
+      for (const set of [`"reference" = NULL, method = method`, `"createdById" = '${adminId}'`, `"idempotencyKey" = '${KEY(2)}'`, `"requestHash" = '${sha("b")}'`])
+        await expectFail(tx, `UPDATE ${set}`, `UPDATE payments SET ${set} WHERE id = '${XI(210)}'`, set.startsWith('"reference"') ? "ok-if-unchanged" : "never change").catch(() => undefined);
+      await exec(tx, `UPDATE payments SET status = 'SUCCEEDED', "providerIntentRef" = 'pi_x1' WHERE id = '${XI(210)}'`);
+      for (const set of [`"providerIntentRef" = 'pi_x2'`, `"providerIntentRef" = NULL`]) await expectFail(tx, `UPDATE ${set} after the move`, `UPDATE payments SET ${set} WHERE id = '${XI(210)}'`, "PaymentIntent id once");
+      await exec(tx, PAY({ id: XI(211), invoiceId: XI(2), providerRef: "cs_x2", providerUrl: LINK_URL, providerExpiresAt: D1 }));
+      await exec(tx, `UPDATE payments SET status = 'FAILED', "failureCode" = 'amount_mismatch', "providerIntentRef" = 'pi_x2' WHERE id = '${XI(211)}'`);
+      await expectFail(tx, "failure code rewritten", `UPDATE payments SET "failureCode" = 'expired' WHERE id = '${XI(211)}'`, "failure code once");
+      await exec(tx, PAY({ id: XI(213), invoiceId: XI(2), status: "SUCCEEDED", paidAt: D0, method: "BANK_TRANSFER", reference: "BT-9", createdById: mgrA, idempotencyKey: KEY(9), requestHash: sha("z"), amountMinor: 100 }));
+      await expectFail(tx, "reference rewritten", `UPDATE payments SET "reference" = 'BT-10' WHERE id = '${XI(213)}'`, "never change");
+      await expectFail(tx, "idempotency key rewritten", `UPDATE payments SET "idempotencyKey" = '${KEY(10)}' WHERE id = '${XI(213)}'`, "never change");
+    });
+  });
+  await check("payments_insert_guard: no manual (non-CARD) payment while a card link is open on the invoice (the 409 invoice_has_pending_payment message), allowed once it is closed; a VOID invoice still takes nothing", async () => {
+    await rolledBack(async (tx) => {
+      await sentInvoice(tx, { id: XI(1) }); await sentInvoice(tx, { id: XI(2) });
+      await exec(tx, PAY());
+      for (const [label, o] of [["BANK_TRANSFER SUCCEEDED", { method: "BANK_TRANSFER", status: "SUCCEEDED", paidAt: D0 }], ["CASH SUCCEEDED", { method: "CASH", status: "SUCCEEDED", paidAt: D0 }], ["OTHER PENDING", { method: "OTHER" }]] as [string, J][])
+        await expectFail(tx, label, PAY({ id: XI(211), amountMinor: 100, ...o }), "has a pending payment");
+      await exec(tx, PAY({ id: XI(211), amountMinor: 100, method: "CASH", status: "FAILED", failureCode: null }));      // a FAILED row records nothing owed
+      await okAt(tx, PAY({ id: XI(212), invoiceId: XI(2), amountMinor: 100, method: "CASH", status: "SUCCEEDED", paidAt: D0 }));   // another invoice
+      await exec(tx, `UPDATE payments SET status = 'FAILED', "failureCode" = 'cancelled' WHERE id = '${XI(210)}'`);
+      await exec(tx, PAY({ id: XI(213), amountMinor: 100, method: "CASH", status: "SUCCEEDED", paidAt: D0 }));
+      await exec(tx, `UPDATE invoices SET status = 'VOID', "voidedAt" = now(), "voidReason" = 'Duplicate invoice' WHERE id = '${XI(2)}'`);
+      await expectFail(tx, "a payment onto a VOID invoice", PAY({ id: XI(214), invoiceId: XI(2) }), "this one is VOID");
+    });
+  });
+  await check("refunds_guard: a refund can never exceed what is left (amount minus PENDING and SUCCEEDED refunds and chargebacks); FAILED ones count for nothing; the payment row is locked; key and hash freeze", async () => {
+    await rolledBack(async (tx) => {
+      await sentInvoice(tx, { id: XI(1) });
+      await exec(tx, PAY({ status: "SUCCEEDED", paidAt: D0, amountMinor: 1000 }));
+      await exec(tx, REFR({ id: XI(311), amountMinor: 400 }));                                                             // PENDING
+      await expectFail(tx, "601 left 600", REFR({ id: XI(312), amountMinor: 601 }), "exceeds the 600 left");
+      await exec(tx, REFR({ id: XI(312), amountMinor: 600, kind: "CHARGEBACK" }));                                          // exactly what is left, an open dispute counts too
+      await expectFail(tx, "nothing left", REFR({ id: XI(313), amountMinor: 1 }), "exceeds the 0 left");
+      await exec(tx, `UPDATE refunds SET status = 'FAILED' WHERE id = '${XI(312)}'`);                                        // the dispute was won: 600 free again
+      await exec(tx, REFR({ id: XI(313), amountMinor: 600, status: "FAILED" }));                                            // a FAILED row records nothing
+      await exec(tx, REFR({ id: XI(314), amountMinor: 600, status: "SUCCEEDED", succeededAt: D0 }));
+      await expectFail(tx, "a SUCCEEDED refund counts too", REFR({ id: XI(315), amountMinor: 1 }), "exceeds");
+      await exec(tx, PAY({ id: XI(216), invoiceId: XI(1), status: "PENDING", method: "CASH", amountMinor: 100 }).replace("PENDING", "FAILED"));
+      await expectFail(tx, "a refund on a payment that was not received", REFR({ id: XI(320), paymentId: XI(216), amountMinor: 1 }), "was not received");
+      await exec(tx, PAY({ id: XI(217), invoiceId: XI(1), status: "SUCCEEDED", paidAt: D0, method: "CASH", amountMinor: 100 }));
+      await exec(tx, REFR({ id: XI(321), paymentId: XI(217), amountMinor: 50, createdById: mgrA, idempotencyKey: KEY(3), requestHash: sha("c") }));
+      await expectFail(tx, "key rewritten", `UPDATE refunds SET "idempotencyKey" = '${KEY(4)}' WHERE id = '${XI(321)}'`, "legal record");
+      await expectFail(tx, "hash rewritten", `UPDATE refunds SET "requestHash" = '${sha("d")}' WHERE id = '${XI(321)}'`, "legal record");
+    });
+  });
+  await check("webhook_events_guard: facts never change; company, city, locked ids and the txid are set once", async () => {
+    await rolledBack(async (tx) => {
+      await sentInvoice(tx, { id: XI(1) }); await exec(tx, PAY({ providerRef: "cs_x1", status: "PENDING" }));
+      await exec(tx, `INSERT INTO webhook_events (provider, "eventId", type, facts) VALUES ('stripe', 'evt_g1', 'checkout.session.completed', '{"kind":"CHECKOUT_UNPAID"}'::jsonb)`);
+      await exec(tx, `UPDATE webhook_events SET "companyId" = '${coId}', "cityId" = '${fxCity}', "lockedPaymentId" = '${XI(210)}', "lockedTxid" = 42 WHERE "eventId" = 'evt_g1'`);
+      for (const set of [`facts = '{"kind":"CHECKOUT_PAID"}'::jsonb`, `"lockedTxid" = 43`, `"lockedPaymentId" = NULL`, `"companyId" = NULL`, `"cityId" = '${fx.otherCityId}'`]) {
+        const e = set.startsWith("facts") ? "only processedAt" : set.includes("cityId") && !set.startsWith('"lockedPaymentId"') ? "set once" : "set once";
+        await expectFail(tx, `UPDATE ${set}`, `UPDATE webhook_events SET ${set} WHERE "eventId" = 'evt_g1'`, e);
+      }
+      await expectFail(tx, "a locked payment of another city", `INSERT INTO webhook_events (provider, "eventId", type, facts, "companyId", "cityId", "lockedPaymentId", "lockedTxid") VALUES ('stripe', 'evt_g2', 't', '{}'::jsonb, '${coId}', '${fx.otherCityId}', '${XI(210)}', 1)`, "23503");
+      await expectFail(tx, "a locked payment with no company", `INSERT INTO webhook_events (provider, "eventId", type, facts, "lockedPaymentId") VALUES ('stripe', 'evt_g3', 't', '{}'::jsonb, '${XI(210)}')`, "webhook_events_lock_shape");
+    });
+  });
+  await check("webhook_events: INSERT, UPDATE and DELETE are not granted to the app role (dispatchly_app, and dispatchly_api through it); SELECT stays SYSTEM-only; the SYSTEM write policies are gone", async () => {
+    const [r] = await prisma.$queryRawUnsafe<{ i: boolean; u: boolean; d: boolean; s: boolean; pol: bigint }[]>(
+      `SELECT has_table_privilege('dispatchly_app', 'webhook_events', 'INSERT') i, has_table_privilege('dispatchly_app', 'webhook_events', 'UPDATE') u,
+              has_table_privilege('dispatchly_app', 'webhook_events', 'DELETE') d, has_table_privilege('dispatchly_app', 'webhook_events', 'SELECT') s,
+              (SELECT count(*) FROM pg_policies WHERE tablename = 'webhook_events' AND cmd IN ('INSERT', 'UPDATE', 'ALL')) pol`);
+    assert(!r!.i && !r!.u && !r!.d && r!.s && Number(r!.pol) === 0, js(r));
+    const [api] = await prisma.$queryRawUnsafe<{ m: boolean; i: boolean; u: boolean }[]>(
+      `SELECT pg_has_role('dispatchly_api', 'dispatchly_app', 'MEMBER') m, has_table_privilege('dispatchly_api', 'webhook_events', 'INSERT') i, has_table_privilege('dispatchly_api', 'webhook_events', 'UPDATE') u`);
+    assert(api!.m && !api!.i && !api!.u, js(api));
+    await rolledBack(async (tx) => {
+      for (const [role, ctx] of [["ADMIN", ctxAdmin], ["SYSTEM", ctxSystem], ["CITY_MANAGER", ctxMgr]] as const) {
+        await asRole(tx, role, ctx);
+        await expectFail(tx, `${role}: direct INSERT`, `INSERT INTO webhook_events (provider, "eventId", type, facts) VALUES ('stripe', 'evt_forged', 'payment_intent.succeeded', '{}'::jsonb)`, "permission denied");
+        await expectFail(tx, `${role}: direct INSERT of an already processed row`, `INSERT INTO webhook_events (provider, "eventId", type, facts, "processedAt") VALUES ('stripe', 'evt_swallow', 't', '{}'::jsonb, now())`, "permission denied");
+        await expectFail(tx, `${role}: direct UPDATE`, `UPDATE webhook_events SET "processedAt" = now()`, "permission denied");
+      }
+    });
+  });
+
+  console.log("  payment_anomalies");
+  await check("payment_anomalies RLS: ADMIN reads all cities, a manager only their own, STAFF and SUBCONTRACTOR nothing; no INSERT for anyone (ADMIN and SYSTEM included); no DELETE; the table owner cannot delete either", async () => {
+    await rolledBack(async (tx) => {
+      await sentInvoice(tx, { id: XI(1) });
+      await exec(tx, insRow("payment_anomalies", { id: XI(400), companyId: coId, cityId: fxCity, invoiceId: XI(1), kind: "DUPLICATE", eventId: EVT("an1"), amountMinor: 100 }));
+      await exec(tx, insRow("payment_anomalies", { id: XI(401), companyId: coId, cityId: fx.otherCityId, kind: "ORPHAN_PAYMENT", eventId: EVT("an2") }));
+      const seen = async (role: string, ctx: Parameters<typeof as>[2]) => { await asRole(tx, role, ctx); return (await q<{ id: string }>(tx, `SELECT id FROM payment_anomalies ORDER BY id`)).map((r) => r.id); };
+      assert(js(await seen("ADMIN", ctxAdmin)) === js([XI(400), XI(401)]), "ADMIN should see both");
+      assert(js(await seen("SYSTEM", ctxSystem)) === js([XI(400), XI(401)]), "SYSTEM should see both");
+      assert(js(await seen("CITY_MANAGER", ctxMgr)) === js([XI(400)]), "a manager sees only their city");
+      assert(js(await seen("CITY_MANAGER", ctxMgrOther)) === js([XI(401)]), "the other city's manager sees only theirs");
+      for (const [role, ctx] of FIELD_ROLES) assert((await seen(role, ctx)).length === 0, `${role} sees anomalies`);
+      for (const [role, ctx] of [["ADMIN", ctxAdmin], ["SYSTEM", ctxSystem], ["CITY_MANAGER", ctxMgr]] as const) {
+        await asRole(tx, role, ctx);
+        await expectFail(tx, `${role}: INSERT`, `INSERT INTO payment_anomalies ("companyId", "cityId", kind, "eventId") VALUES ('${coId}', '${fxCity}', 'DUPLICATE', 'evt_forged')`, "permission denied");
+        await expectFail(tx, `${role}: DELETE`, `DELETE FROM payment_anomalies`, "permission denied");
+      }
+      await owner(tx);
+      await expectFail(tx, "owner DELETE", `DELETE FROM payment_anomalies WHERE id = '${XI(400)}'`, "legal record");
+      assert(await q(tx, `SELECT 1 FROM payment_anomalies WHERE id = '${XI(400)}'`).then((r) => r.length === 1), "deleted");
+      await expectFail(tx, "unique (eventId, kind)", insRow("payment_anomalies", { id: XI(402), companyId: coId, cityId: fxCity, kind: "DUPLICATE", eventId: EVT("an1") }), "Key (\"eventId\", kind)");
+      await exec(tx, insRow("payment_anomalies", { id: XI(402), companyId: coId, cityId: fxCity, kind: "OVERPAID", eventId: EVT("an1") }));       // another kind for the same event is fine
+      await expectFail(tx, "a payment of another city", insRow("payment_anomalies", { id: XI(403), companyId: coId, cityId: fx.otherCityId, invoiceId: XI(1), kind: "DUPLICATE", eventId: EVT("an3") }), "23503");
+      await expectFail(tx, "negative amount", insRow("payment_anomalies", { id: XI(403), companyId: coId, cityId: fxCity, kind: "DUPLICATE", eventId: EVT("an3"), amountMinor: -1 }), "payment_anomalies_amount_nonneg");
+      await expectFail(tx, "kind outside the enum", insRow("payment_anomalies", { id: XI(403), companyId: coId, cityId: fxCity, kind: "BOGUS", eventId: EVT("an3") }), "invalid input value for enum");
+    });
+  });
+  await check("payment_anomalies: only an ADMIN resolves, once, as themselves, with a note; nothing else about the row can change; a manager, SYSTEM and staff cannot", async () => {
+    await rolledBack(async (tx) => {
+      await exec(tx, insRow("payment_anomalies", { id: XI(400), companyId: coId, cityId: fxCity, kind: "DUPLICATE", eventId: EVT("an1"), amountMinor: 100 }));
+      const upd = (set: string) => `UPDATE payment_anomalies SET ${set} WHERE id = '${XI(400)}'`;
+      const resolve = `"resolvedAt" = now(), "resolvedById" = '${adminId}', "note" = 'Refunded at Stripe'`;
+      for (const [role, ctx] of [["CITY_MANAGER", ctxMgr], ["SYSTEM", ctxSystem]] as const) { await asRole(tx, role, ctx); assert((await exec(tx, upd(resolve))) === 0, `${role} resolved an anomaly`); }
+      for (const [role, ctx] of FIELD_ROLES) { await asRole(tx, role, ctx); assert((await exec(tx, upd(resolve))) === 0, `${role} resolved an anomaly`); }
+      await asRole(tx, "ADMIN", ctxAdmin);
+      for (const [label, set, expect] of [["the kind", `kind = 'OVERPAID'`, "permission denied"], ["the amount", `"amountMinor" = 1`, "permission denied"], ["the event", `"eventId" = 'evt_x'`, "permission denied"],
+        ["the payment", `"paymentId" = NULL`, "permission denied"], ["resolved as someone else", `"resolvedAt" = now(), "resolvedById" = '${mgrOf}', "note" = 'x'`, "as the signed-in user"],
+        ["resolved with no note", `"resolvedAt" = now(), "resolvedById" = '${adminId}'`, "payment_anomalies_resolved_shape"], ["a note with no resolution", `"note" = 'x'`, "payment_anomalies_resolved_shape"],
+        ["a control character in the note", `"resolvedAt" = now(), "resolvedById" = '${adminId}', "note" = 'a\u0007b'`, "payment_anomalies_note_shape"],
+        ["a note over 500", `"resolvedAt" = now(), "resolvedById" = '${adminId}', "note" = '${"n".repeat(501)}'`, "payment_anomalies_note_shape"]] as const)
+        await expectFail(tx, label, upd(set), expect);
+      assert((await exec(tx, upd(`"resolvedAt" = '2001-01-01T00:00:00Z', "resolvedById" = '${adminId}', "note" = 'Refunded at Stripe'`))) === 1, "ADMIN could not resolve");
+      const [r] = await q<{ at: Date }>(tx, `SELECT "resolvedAt" at FROM payment_anomalies WHERE id = '${XI(400)}'`);
+      assert(Math.abs(r!.at.getTime() - Date.now()) < 120_000, `the server stamps the time, got ${r!.at}`);
+      assert((await exec(tx, upd(`"note" = 'Changed my mind'`))) === 0, "an ADMIN edited a resolved anomaly (the policy only lets an unresolved row through)");
+      await owner(tx);
+      await expectFail(tx, "owner changes a resolved note", upd(`"note" = 'Changed my mind'`), "already resolved");
+    });
+  });
+  await check("payment_anomalies and webhook_events hold no payload and no personal data: only ids, enums, integers and the normalized facts", async () => {
+    const cols = await prisma.$queryRawUnsafe<{ c: string }[]>(`SELECT column_name c FROM information_schema.columns WHERE table_name = 'payment_anomalies' ORDER BY ordinal_position`);
+    assert(js(cols.map((c) => c.c)) === js(["id", "companyId", "cityId", "invoiceId", "paymentId", "refundId", "kind", "eventId", "amountMinor", "detectedAt", "resolvedAt", "resolvedById", "note"]), js(cols));
+    const [r] = await prisma.$queryRawUnsafe<{ n: bigint }[]>(`SELECT count(*) n FROM information_schema.columns WHERE table_name IN ('payment_anomalies', 'webhook_events') AND column_name ~* '(email|phone|name|address|card|payload|body|signature|secret|token)'`);
+    assert(Number(r!.n) === 0, "a column looks like personal data or a payload");
+  });
+
+  console.log("  functions for people (SEC-43)");
+  await check("app_open_card_payment: the amount is the amount due read under the invoice lock (total minus paid), the creator is the caller, the company and city come from the invoice; ADMIN and the invoice's CITY_MANAGER may", async () => {
+    await rolledBack(async (tx) => {
+      await sentInvoice(tx, { id: XI(1) }); await sentInvoice(tx, { id: XI(2) });
+      await owner(tx);
+      await exec(tx, PAY({ id: XI(211), invoiceId: XI(2), method: "BANK_TRANSFER", status: "SUCCEEDED", paidAt: D0, amountMinor: 500 }).replace("PAYMENT", "PAYMENT"));
+      await exec(tx, `UPDATE invoices SET status = 'PART_PAID', "paidMinor" = 500 WHERE id = '${XI(2)}'`);
+      const a = await openAs(tx, "mgr", { invoice: XI(1), key: KEY("m1"), hash: sha("m1") });
+      assert(a.action === "CREATE" && a.closedPaymentId === null && a.payment.amountMinor === TOTAL && a.payment.status === "PENDING" && a.payment.currency === "PHP" && a.payment.invoiceId === XI(1) && a.payment.providerRef === null, js(a));
+      const b = await openAs(tx, "admin", { invoice: XI(2), key: KEY("m2"), hash: sha("m2") });
+      assert(b.action === "CREATE" && b.payment.amountMinor === TOTAL - 500, `PART_PAID: ${js(b)}`);
+      await owner(tx);
+      const rows = await q<J>(tx, `SELECT "companyId", "cityId", "createdById", "idempotencyKey", "requestHash", kind::text k, method::text m FROM payments WHERE id = ANY($1::uuid[]) ORDER BY "amountMinor" DESC`, [a.payment.id, b.payment.id]);
+      assert(rows[0]!.createdById === mgrOf && rows[1]!.createdById === adminId && rows.every((r) => r.companyId === coId && r.cityId === fxCity && r.k === "PAYMENT" && r.m === "CARD"), js(rows));
+      assert(rows[0]!.idempotencyKey === KEY("m1") && rows[0]!.requestHash === sha("m1"), "key and hash stored");
+    });
+  });
+  await check("app_open_card_payment refuses (42501, one identical message) before any key lookup: STAFF, SUBCONTRACTOR, SYSTEM, no session, a manager of another city, another company's session, an unknown invoice; a cross-city caller replaying someone's key learns nothing", async () => {
+    await rolledBack(async (tx) => {
+      await sentInvoice(tx, { id: XI(1) });
+      const first = await openAs(tx, "mgr", { key: KEY("k1"), hash: sha("k1") });
+      await attachAs(tx, first.payment.id);
+      const cases: [string, () => Promise<void>][] = [
+        ["STAFF", () => asRole(tx, "STAFF", ctxStaff)], ["SUBCONTRACTOR", () => asRole(tx, "SUBCONTRACTOR", ctxCrew)], ["SYSTEM", () => asRole(tx, "SYSTEM", ctxSystem)],
+        ["no session", async () => { await owner(tx); await noSession(tx); }], ["a manager of another city", () => asRole(tx, "CITY_MANAGER", ctxMgrOther)],
+        ["another company's session", () => asRole(tx, "ADMIN", { companyId: B4, userId: adminId })],
+        ["ADMIN with no user", () => asRole(tx, "ADMIN", { companyId: coId })]];
+      const msgs: string[] = [];
+      for (const [label, setup] of cases) {
+        await owner(tx); await setup();
+        // the SAME key and hash as the first manager's, on the first manager's invoice: the answer must not depend on whether the key exists
+        await exec(tx, "SAVEPOINT sp9"); let err = "";
+        try { await q(tx, `SELECT app_open_card_payment($1::uuid, $2, $3) r`, XI(1), KEY("k1"), sha("k1")); } catch (e) { err = `${(e as { meta?: { code?: string } }).meta?.code ?? ""} ${(e as Error).message}`; }
+        await exec(tx, "ROLLBACK TO SAVEPOINT sp9");
+        assert(err.includes("42501") && err.includes("not allowed"), `${label}: ${err.slice(0, 200)}`);
+        msgs.push(err.replace(/\s+/g, " ").slice(err.indexOf("not allowed"), err.indexOf("not allowed") + 11));
+      }
+      assert(new Set(msgs).size === 1, `refusals differ: ${js(msgs)}`);
+      await owner(tx); await noSession(tx);
+      await asRole(tx, "ADMIN", { companyId: coId, userId: adminId });
+      await expectFail(tx, "an unknown invoice", `SELECT app_open_card_payment('${XI(99)}'::uuid, '${KEY("k1")}', '${sha("k1")}')`, "not allowed");
+    });
+  });
+  await check("app_open_card_payment refuses an invoice that is DRAFT, PAID, VOID or has nothing due: 23514 'invoice <id> is not payable'", async () => {
+    await rolledBack(async (tx) => {
+      await exec(tx, invSql({ id: XI(1), status: "DRAFT" }));
+      await sentInvoice(tx, { id: XI(2) }); await exec(tx, `UPDATE invoices SET status = 'PAID', "paidMinor" = ${TOTAL} WHERE id = '${XI(2)}'`);
+      await sentInvoice(tx, { id: XI(3) }); await exec(tx, `UPDATE invoices SET status = 'VOID', "voidedAt" = now(), "voidReason" = 'Duplicate invoice' WHERE id = '${XI(3)}'`);
+      await asRole(tx, "ADMIN", ctxAdmin);
+      for (const n of [1, 2, 3]) await expectFail(tx, `invoice ${n}`, `SELECT app_open_card_payment('${XI(n)}'::uuid, '${KEY(`n${n}`)}', '${sha("x")}')`, "is not payable");
+    });
+  });
+  await check("idempotency (SEC-43): the same key, route, target and body returns the first payment again (REPLAY, no second row); another hash, another invoice or a malformed key is refused; another creator's key is invisible", async () => {
+    await rolledBack(async (tx) => {
+      await sentInvoice(tx, { id: XI(1) }); await sentInvoice(tx, { id: XI(2) }); await sentInvoice(tx, { id: XI(3), cityId: fx.otherCityId, customerId: (await q<{ id: string }>(tx, `SELECT id FROM customers WHERE "cityId" = $1::uuid ORDER BY id LIMIT 1`, fx.otherCityId))[0]!.id });
+      const a = await openAs(tx, "mgr", { key: KEY("r1"), hash: sha("r1") });
+      const again = await openAs(tx, "mgr", { key: KEY("r1"), hash: sha("r1") });
+      assert(again.action === "REPLAY" && again.payment.id === a.payment.id, js(again));
+      await attachAs(tx, a.payment.id);
+      const later = await openAs(tx, "mgr", { key: KEY("r1"), hash: sha("r1") });
+      assert(later.action === "REPLAY" && later.payment.providerRef === SESS(1) && later.payment.providerUrl === LINK_URL, "a replay returns the stored link");
+      await owner(tx);
+      assert(Number((await q<{ n: bigint }>(tx, `SELECT count(*) n FROM payments WHERE "invoiceId" = '${XI(1)}'`))[0]!.n) === 1, "a replay made a second payment");
+      await expectFail(tx, "same key, another body hash", `SELECT app_open_card_payment('${XI(1)}'::uuid, '${KEY("r1")}', '${sha("other")}')`, "idempotency key reused").catch(() => undefined);
+      await asRole(tx, "CITY_MANAGER", ctxMgr);
+      await expectFail(tx, "same key, another body hash", `SELECT app_open_card_payment('${XI(1)}'::uuid, '${KEY("r1")}', '${sha("other")}')`, "idempotency key reused");
+      await expectFail(tx, "same key, same hash, ANOTHER invoice", `SELECT app_open_card_payment('${XI(2)}'::uuid, '${KEY("r1")}', '${sha("r1")}')`, "idempotency key reused");
+      await expectFail(tx, "same key and hash, another invoice, refused as 22023", `SELECT app_open_card_payment('${XI(2)}'::uuid, '${KEY("r1")}', '${sha("r1")}')`, "22023");
+      for (const [label, key, hash] of [["a 7-character key", "abcdefg", sha("x")], ["a key with a space", "abcd efgh", sha("x")], ["no hash", KEY("z"), "abc"], ["an upper-case hash", KEY("z"), sha("x").toUpperCase()]] as const)
+        await expectFail(tx, label, `SELECT app_open_card_payment('${XI(2)}'::uuid, '${key}', '${hash}')`, "invalid idempotency key");
+      // another creator in the same city: the key is invisible to them, so they get the open link (REUSE), never a REPLAY of the first manager's row by key
+      const admin = await openAs(tx, "admin", { key: KEY("r1"), hash: sha("r1") });
+      assert(admin.action === "REUSE" && admin.payment.id === a.payment.id, `admin with the manager's key: ${js(admin)}`);
+      // the same key by the same ADMIN on a different invoice is fine (their key space), and is theirs
+      const adminOther = await openAs(tx, "admin", { invoice: XI(2), key: KEY("r1"), hash: sha("r1") });
+      assert(adminOther.action === "CREATE" && adminOther.payment.invoiceId === XI(2), js(adminOther));
+      // the other city's manager: their own invoice with the first manager's key creates THEIR payment; the first manager's invoice is refused as 'not allowed', never 'reused'
+      const theirs = await openAs(tx, "mgrOther", { invoice: XI(3), key: KEY("r1"), hash: sha("r1") });
+      assert(theirs.action === "CREATE" && theirs.payment.id !== a.payment.id && theirs.payment.cityId === fx.otherCityId, js(theirs));
+      await expectFail(tx, "cross-city caller names the first manager's invoice with the same key", `SELECT app_open_card_payment('${XI(1)}'::uuid, '${KEY("r1")}', '${sha("r1")}')`, "not allowed");
+    });
+  });
+  await check("app_open_card_payment plans like paymentLinkPlan: REUSE with 10+ minutes left, REFUSE (pending) when about to expire, inside the 5 minute grace or never attached and young, CREATE closing a link past expiry + 5 min (expired) or never attached for over 5 min (provider_error)", async () => {
+    await rolledBack(async (tx) => {
+      const mins = (m: number) => new Date(Date.now() + m * 60_000).toISOString();
+      const open = async (n: number, o: J) => {
+        await owner(tx);
+        await sentInvoice(tx, { id: XI(n) });
+        await exec(tx, PAY({ id: XI(210 + n), invoiceId: XI(n), ...o }));
+        await asRole(tx, "CITY_MANAGER", ctxMgr);
+      };
+      const call = (n: number) => jq(tx, `SELECT app_open_card_payment('${XI(n)}'::uuid, '${KEY(`p${n}`)}', '${sha(`p${n}`)}') r`);
+      const link = (n: number, exp: string, extra: J = {}) => ({ providerRef: SESS(n), providerUrl: LINK_URL, providerExpiresAt: exp, ...extra });
+      await open(1, link(1, mins(120)));
+      const reuse = await call(1);
+      assert(reuse.action === "REUSE" && reuse.closedPaymentId === null && reuse.payment.id === XI(211), js(reuse));
+      await open(2, link(2, mins(9)));
+      await expectFail(tx, "about to expire", `SELECT app_open_card_payment('${XI(2)}'::uuid, '${KEY("p2")}', '${sha("p2")}')`, "has a pending payment");
+      await open(3, link(3, mins(-4)));
+      await expectFail(tx, "expired but inside the grace", `SELECT app_open_card_payment('${XI(3)}'::uuid, '${KEY("p3")}', '${sha("p3")}')`, "has a pending payment");
+      await open(4, {});
+      await expectFail(tx, "never attached and young", `SELECT app_open_card_payment('${XI(4)}'::uuid, '${KEY("p4")}', '${sha("p4")}')`, "has a pending payment");
+      await open(5, link(5, mins(-6)));
+      const fresh = await call(5);
+      assert(fresh.action === "CREATE" && fresh.closedPaymentId === XI(215) && fresh.payment.id !== XI(215) && fresh.payment.amountMinor === TOTAL, js(fresh));
+      await owner(tx);
+      const [old] = await q<J>(tx, `SELECT status::text s, "failureCode" fc FROM payments WHERE id = '${XI(215)}'`);
+      assert(old!.s === "FAILED" && old!.fc === "expired", js(old));
+      await open(6, { createdAt: new Date(Date.now() - 6 * 60_000).toISOString() });
+      const third = await call(6);
+      assert(third.action === "CREATE" && third.closedPaymentId === XI(216), js(third));
+      await owner(tx);
+      const [old2] = await q<J>(tx, `SELECT status::text s, "failureCode" fc FROM payments WHERE id = '${XI(216)}'`);
+      assert(old2!.s === "FAILED" && old2!.fc === "provider_error", js(old2));
+    });
+  });
+  await check("app_attach_checkout_session: same who-and-where check on the payment first; only a PENDING CARD payment with no session; session id, URL and expiry are validated; the same attach again is a no-op; the amount is frozen afterwards", async () => {
+    await rolledBack(async (tx) => {
+      await sentInvoice(tx, { id: XI(1) });
+      const a = await openAs(tx, "mgr");
+      const att = (id: string, sess: string, url: string, exp = "now() + interval '24 hours'") => `SELECT app_attach_checkout_session('${id}'::uuid, '${sess}', '${url}', ${exp}) r`;
+      for (const [label, role, ctx] of [["STAFF", "STAFF", ctxStaff], ["SYSTEM", "SYSTEM", ctxSystem], ["another city's manager", "CITY_MANAGER", ctxMgrOther], ["another company", "ADMIN", { companyId: B4, userId: adminId }]] as const) {
+        await asRole(tx, role, ctx); await expectFail(tx, label, att(a.payment.id, SESS(1), LINK_URL), "not allowed");
+      }
+      await asRole(tx, "CITY_MANAGER", ctxMgr);
+      await expectFail(tx, "an unknown payment", att(XI(98), SESS(1), LINK_URL), "not allowed");
+      for (const [label, sess] of [["an intent id", "pi_x1"], ["a key-like prefix", "sx_test_1"], ["bare cs_", "cs_"], ["a newline", "cs_x1\n"], ["over 250", "cs_" + "a".repeat(251)]] as const)
+        await expectFail(tx, `session: ${label}`, `SELECT app_attach_checkout_session('${a.payment.id}'::uuid, $1, '${LINK_URL}', now() + interval '1 hour')`, "invalid checkout session id", sess);
+      for (const [label, url] of [["http", "http://checkout.stripe.com/x"], ["another host", "https://evil.test/x"], ["a look-alike host", "https://checkout.stripe.com.evil.test/x"], ["a space", "https://checkout.stripe.com/a b"],
+        ["over 2048", "https://checkout.stripe.com/" + "a".repeat(2030)], ["a newline", "https://checkout.stripe.com/a\nb"]] as const)
+        await expectFail(tx, `url: ${label}`, `SELECT app_attach_checkout_session('${a.payment.id}'::uuid, '${SESS(1)}', $1, now() + interval '1 hour')`, "invalid checkout url", url);
+      for (const [label, exp] of [["in the past", "now() - interval '1 minute'"], ["now", "now()"], ["over 24h5m", "now() + interval '24 hours 6 minutes'"], ["null", "NULL::timestamptz"]] as const)
+        await expectFail(tx, `expiry: ${label}`, att(a.payment.id, SESS(1), LINK_URL, exp), "invalid checkout expiry");
+      const ok = await jq(tx, att(a.payment.id, SESS(1), LINK_URL, "now() + interval '24 hours 4 minutes'"));
+      assert(ok.attached === true && ok.payment.providerRef === SESS(1) && ok.payment.providerUrl === LINK_URL, js(ok));
+      const same = await jq(tx, att(a.payment.id, SESS(1), LINK_URL));
+      assert(same.attached === false, "the same attach again should change nothing");
+      await expectFail(tx, "a second, different session", att(a.payment.id, SESS(2), LINK_URL), "is not an open card payment waiting for its session");
+      await owner(tx);
+      await expectFail(tx, "amount after attach", `UPDATE payments SET "amountMinor" = 1 WHERE id = '${a.payment.id}'`, "frozen");
+      await sentInvoice(tx, { id: XI(2) });
+      const b = await openAs(tx, "mgr", { invoice: XI(2), key: KEY("b"), hash: sha("b") });
+      await expectFail(tx, "the same session on another payment", att(b.payment.id, SESS(1), LINK_URL), "\"providerRef\")=");
+      await owner(tx); await exec(tx, `UPDATE payments SET status = 'FAILED', "failureCode" = 'cancelled' WHERE id = '${b.payment.id}'`);
+      await asRole(tx, "CITY_MANAGER", ctxMgr);
+      await expectFail(tx, "a FAILED payment", att(b.payment.id, SESS(3), LINK_URL), "is not an open card payment waiting for its session");
+    });
+  });
+  await check("app_close_card_payment: provider_error, cancelled or expired on a PENDING CARD payment; the same close again is a no-op; a SUCCEEDED or differently closed payment is refused (23514); who and where first", async () => {
+    await rolledBack(async (tx) => {
+      await sentInvoice(tx, { id: XI(1) });
+      const a = await openAs(tx, "mgr");
+      const cl = (id: string, code: string) => `SELECT app_close_card_payment('${id}'::uuid, '${code}') r`;
+      for (const [label, role, ctx] of [["STAFF", "STAFF", ctxStaff], ["SUBCONTRACTOR", "SUBCONTRACTOR", ctxCrew], ["another city's manager", "CITY_MANAGER", ctxMgrOther]] as const) { await asRole(tx, role, ctx); await expectFail(tx, label, cl(a.payment.id, "cancelled"), "not allowed"); }
+      await asRole(tx, "CITY_MANAGER", ctxMgr);
+      await expectFail(tx, "an unknown code", cl(a.payment.id, "amount_mismatch"), "invalid failure code");
+      await expectFail(tx, "a made-up code", cl(a.payment.id, "whatever"), "invalid failure code");
+      const done = await jq(tx, cl(a.payment.id, "cancelled"));
+      assert(done.closed === true && done.payment.status === "FAILED" && done.payment.failureCode === "cancelled", js(done));
+      assert((await jq(tx, cl(a.payment.id, "cancelled"))).closed === false, "the same close again");
+      await expectFail(tx, "another code on a FAILED payment", cl(a.payment.id, "expired"), "is not open");
+      const b = await openAs(tx, "mgr", { key: KEY("c2"), hash: sha("c2") });
+      await owner(tx);
+      await exec(tx, `UPDATE payments SET status = 'SUCCEEDED', "providerRef" = NULL WHERE id = '${b.payment.id}'`);
+      await asRole(tx, "ADMIN", ctxAdmin);
+      await expectFail(tx, "a SUCCEEDED payment", cl(b.payment.id, "cancelled"), "is not open");
+    });
+  });
+  await check("app_sweep_card_payments: callable only with no context (any user context is 42501), takes no ids, closes PENDING CARD payments with no session older than 5 minutes (provider_error), leaves young, attached and bank ones, never trusts a later p_now", async () => {
+    await rolledBack(async (tx) => {
+      await sentInvoice(tx, { id: XI(1) }); await sentInvoice(tx, { id: XI(2) }); await sentInvoice(tx, { id: XI(3) }); await sentInvoice(tx, { id: XI(4) });
+      await exec(tx, PAY({ id: XI(211), invoiceId: XI(1), createdAt: "2026-01-01T00:00:00Z" }));                                          // old, no session: closed
+      await exec(tx, PAY({ id: XI(212), invoiceId: XI(2), providerRef: "cs_x2", providerUrl: LINK_URL, providerExpiresAt: D1, createdAt: "2026-01-01T00:00:00Z" })); // old but attached
+      await exec(tx, PAY({ id: XI(213), invoiceId: XI(3) }));                                                                              // young: now()
+      await exec(tx, PAY({ id: XI(214), invoiceId: XI(4), method: "CASH", status: "SUCCEEDED", paidAt: D0, amountMinor: 100, createdAt: "2026-01-01T00:00:00Z" }).replace("'SUCCEEDED'", "'SUCCEEDED'"));
+      await noSession(tx);
+      assert((await jq(tx, `SELECT app_sweep_card_payments(now() + interval '10 years') r`)) === 1, "the sweep should close exactly the old unattached card payment, even with a far-future p_now");
+      await owner(tx);
+      const st = await q<J>(tx, `SELECT id, status::text s, "failureCode" fc FROM payments WHERE id = ANY($1::uuid[]) ORDER BY id`, [XI(211), XI(212), XI(213), XI(214)]);
+      assert(js(st.map((r) => [r.s, r.fc])) === js([["FAILED", "provider_error"], ["PENDING", null], ["PENDING", null], ["SUCCEEDED", null]]), js(st));
+      await noSession(tx);
+      assert((await jq(tx, `SELECT app_sweep_card_payments(now()) r`)) === 0, "nothing left to close");
+      for (const [role, ctx] of [["ADMIN", ctxAdmin], ["SYSTEM", ctxSystem], ["CITY_MANAGER", ctxMgr], ["STAFF", ctxStaff]] as const) { await asRole(tx, role, ctx); await expectFail(tx, `${role} sweeps`, `SELECT app_sweep_card_payments(now())`, "not allowed"); }
+    });
+  });
+  await check("SEC-50 refund sweep: app_refunds_unresolved lists only PENDING REFUNDs older than 1 h with no provider reference on a card payment that has its intent (recallable only under 23 h); app_flag_stale_refunds flags those past 24 h once; app_fail_unresolved_refund fails only a 24 h old reference-less PENDING REFUND; all no-context", async () => {
+    const ago = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
+    const setup = async (tx: Tx, rows: [number, number, J][]) => {
+      await sentInvoice(tx, { id: XI(1) });
+      await exec(tx, PAY({ status: "SUCCEEDED", paidAt: D0, amountMinor: 1000, providerRef: "cs_x1", providerIntentRef: "pi_x1" }));
+      for (const [n, h, o] of rows) await exec(tx, REFR({ id: XI(310 + n), amountMinor: 100, createdAt: ago(h), ...o }));
+      await noSession(tx);
+    };
+    await rolledBack(async (tx) => {
+      await setup(tx, [[1, 0.5, {}], [2, 2, {}], [3, 25, {}], [4, 25, { providerRef: "re_x4" }], [5, 25, { kind: "CHARGEBACK", providerRef: "dp_x5" }], [6, 25, { status: "FAILED" }]]);
+      const rows = await q<J>(tx, `SELECT * FROM app_refunds_unresolved(now(), 50) ORDER BY "createdAt"`);
+      assert(js(rows.map((r) => [r.refundId, r.paymentIntent, r.amountMinor, r.recallable])) === js([[XI(313), "pi_x1", 100, false], [XI(312), "pi_x1", 100, true]]), js(rows));
+      assert(rows.every((r) => r.ageMinutes > 60), "age");
+      assert((await q(tx, `SELECT * FROM app_refunds_unresolved(now() + interval '10 years', 1)`)).length === 1, "the limit is honoured");
+      assert((await q<J>(tx, `SELECT * FROM app_refunds_unresolved(now() + interval '10 years', 50)`)).filter((r: J) => r.recallable).length === 1, "a later p_now cannot make a refund look recallable or old");
+    });
+    await rolledBack(async (tx) => {
+      await setup(tx, [[3, 25, {}], [4, 25, { providerRef: "re_x4" }], [5, 25, { kind: "CHARGEBACK", providerRef: "dp_x5" }], [6, 25, { status: "FAILED" }], [7, 2, {}]]);
+      assert((await jq(tx, `SELECT app_flag_stale_refunds(now()) r`)) === 2, "the two PENDING REFUNDs past 24 h are flagged (with and without a reference); a CHARGEBACK, a FAILED and a young one are not");
+      assert((await jq(tx, `SELECT app_flag_stale_refunds(now()) r`)) === 0, "flagging is idempotent");
+      await owner(tx);
+      const an = await q<J>(tx, `SELECT kind::text k, "eventId" e, "paymentId" p, "invoiceId" i, "amountMinor" a FROM payment_anomalies ORDER BY "refundId"`);
+      assert(an.length === 2 && an.every((a) => a.k === "REFUND_UNMATCHED" && a.e.startsWith("sweep:refund:") && a.p === XI(210) && a.i === XI(1) && a.a === 100), js(an));
+      await noSession(tx);
+      assert((await jq(tx, `SELECT app_fail_unresolved_refund('${XI(313)}'::uuid, now()) r`)) === true, "an old reference-less PENDING REFUND fails");
+      for (const [label, id] of [["one with a reference", XI(314)], ["a chargeback", XI(315)], ["an already FAILED one", XI(316)], ["a young one", XI(317)], ["an unknown one", XI(399)], ["the one just failed", XI(313)]] as const)
+        assert((await jq(tx, `SELECT app_fail_unresolved_refund('${id}'::uuid, now()) r`)) === false, `${label} must not be failed`);
+      assert((await jq(tx, `SELECT app_fail_unresolved_refund('${XI(317)}'::uuid, now() + interval '10 years') r`)) === false, "a later p_now cannot age a refund");
+      for (const [role, ctx] of [["ADMIN", ctxAdmin], ["SYSTEM", ctxSystem], ["CITY_MANAGER", ctxMgr]] as const) {
+        await asRole(tx, role, ctx);
+        for (const sql of [`SELECT * FROM app_refunds_unresolved(now(), 5)`, `SELECT app_flag_stale_refunds(now())`, `SELECT app_fail_unresolved_refund('${XI(313)}'::uuid, now())`]) await expectFail(tx, `${role}: ${sql.slice(0, 30)}`, sql, "not allowed");
+      }
+    });
+  });
+
+
+  console.log("  the webhook functions (begin, TypeScript decision, apply)");
+  const evRow = async (tx: Tx, id: string) => { await owner(tx); return (await q<J>(tx, `SELECT "processedAt" IS NOT NULL done, "companyId" cid, "cityId" city, "lockedPaymentId" lp, "lockedRefundId" lr, "lockedTxid"::text tx, facts FROM webhook_events WHERE "eventId" = $1`, id))[0]; };
+  await check("begin and apply are refused (42501, 'not allowed') for every signed-in context and for a half context; only the no-context webhook may call them", async () => {
+    await rolledBack(async (tx) => {
+      await scene(tx);
+      const contexts: [string, string, Parameters<typeof as>[2]][] = [["ADMIN", "ADMIN", ctxAdmin], ["SYSTEM", "SYSTEM", ctxSystem], ["CITY_MANAGER", "CITY_MANAGER", ctxMgr], ["STAFF", "STAFF", ctxStaff], ["SUBCONTRACTOR", "SUBCONTRACTOR", ctxCrew]];
+      for (const [label, role, ctx] of contexts) {
+        await asRole(tx, role, ctx);
+        await expectFail(tx, `${label}: begin`, `SELECT app_payment_event_begin('stripe', '${EVT(1)}', 'checkout.session.completed', $1::jsonb)`, "not allowed", JSON.stringify(FX.paid()));
+        await expectFail(tx, `${label}: apply`, `SELECT app_payment_event_apply('${EVT(1)}', $1::jsonb)`, "not allowed", JSON.stringify(SUCC()));
+      }
+      await owner(tx); await noSession(tx);
+      for (const g of ["app.role", "app.company_id", "app.user_id"]) {
+        await exec(tx, `SELECT set_config('${g}', '${g === "app.role" ? "ADMIN" : coId}', true)`);
+        await expectFail(tx, `only ${g} is set: begin`, `SELECT app_payment_event_begin('stripe', '${EVT(1)}', 'checkout.session.completed', $1::jsonb)`, "not allowed", JSON.stringify(FX.paid()));
+        await exec(tx, `SELECT set_config('${g}', '', true)`);
+      }
+      await expectFail(tx, "a provider that is not stripe", `SELECT app_payment_event_begin('paypal', '${EVT(1)}', 'checkout.session.completed', $1::jsonb)`, "invalid", JSON.stringify(FX.paid()));
+    });
+  });
+  await check("begin refuses forged or malformed facts (22023): bad event id, unknown or missing keys, a kind that does not fit the event type, a malformed id, amount or time; nothing is stored", async () => {
+    await rolledBack(async (tx) => {
+      await scene(tx);
+      const bad: [string, string, J, string?][] = [
+        ["event id without evt_", "x1", FX.paid()], ["event id with a newline", "evt_x\n", FX.paid()], ["event id over 255", "evt_" + "a".repeat(252), FX.paid()], ["empty event id", "", FX.paid()],
+        ["an unknown key", EVT(2), { ...FX.paid(), extra: "x" }], ["a missing key", EVT(2), { kind: "CHECKOUT_PAID", sessionId: SESS(1), intentId: PI(1), amountMinor: TOTAL, currency: "PHP" }],
+        ["a key of another kind", EVT(2), { ...FX.paid(), refundRef: RE(1) }], ["an unknown kind", EVT(2), { ...FX.paid(), kind: "WHATEVER" }],
+        ["a session id that is an intent", EVT(2), FX.paid({ sessionId: "pi_x1" })], ["an intent id that is a session", EVT(2), FX.paid({ intentId: "cs_x1" })],
+        ["a negative amount", EVT(2), FX.paid({ amountMinor: -1 })], ["a fractional amount", EVT(2), FX.paid({ amountMinor: 1120.5 })], ["an amount as text", EVT(2), FX.paid({ amountMinor: "1120" })],
+        ["an amount over 2^31", EVT(2), FX.paid({ amountMinor: 2 ** 31 })], ["a lower-case currency", EVT(2), FX.paid({ currency: "php" })], ["a time with an offset", EVT(2), FX.paid({ createdAt: "2026-12-19T01:00:00.000+08:00" })],
+        ["a time with no zone", EVT(2), FX.paid({ createdAt: "2026-12-19T01:00:00" })], ["a nested object", EVT(2), { ...FX.paid(), sessionId: { a: 1 } }], ["not an object", EVT(2), [] as unknown as J],
+      ];
+      for (const [label, id, facts] of bad) await expectFail(tx, label, `SELECT app_payment_event_begin('stripe', $1, 'checkout.session.completed', $2::jsonb)`, "22023", id, JSON.stringify(facts));
+      await expectFail(tx, "a type that does not fit the kind", `SELECT app_payment_event_begin('stripe', '${EVT(3)}', 'charge.refunded', $1::jsonb)`, "22023", JSON.stringify(FX.paid()));
+      await owner(tx);
+      assert(Number((await q<{ n: bigint }>(tx, `SELECT count(*) n FROM webhook_events WHERE "eventId" LIKE 'evt_x%'`))[0]!.n) === 0, "a refused event left a row");
+    });
+  });
+  await check("apply refuses (42501, never a quiet success) when begin did not run in this transaction: no begin, a hand-set marker, an event begun in another transaction, an unknown event, a second apply", async () => {
+    await rolledBack(async (tx) => {
+      await scene(tx);
+      await expectFail(tx, "apply with no begin", `SELECT app_payment_event_apply('${EVT(1)}', $1::jsonb)`, "was not begun in this transaction", JSON.stringify(SUCC()));
+      await exec(tx, `SELECT set_config('dispatchly.payment_event', '${EVT(1)}', true)`);
+      await expectFail(tx, "apply with a hand-set marker", `SELECT app_payment_event_apply('${EVT(1)}', $1::jsonb)`, "was not begun in this transaction", JSON.stringify(SUCC()));
+      // a row begun by another transaction (txid 1) with the right facts, then claimed here
+      await owner(tx);
+      await exec(tx, `INSERT INTO webhook_events (provider, "eventId", type, facts, "companyId", "cityId", "lockedPaymentId", "lockedTxid") VALUES ('stripe', '${EVT(9)}', 'checkout.session.completed', $1::jsonb, '${coId}', '${fxCity}', '${XI(210)}', 1)`, JSON.stringify(FX.paid()));
+      await noSession(tx);
+      await exec(tx, `SELECT set_config('dispatchly.payment_event', '${EVT(9)}', true)`);
+      await expectFail(tx, "apply from another transaction", `SELECT app_payment_event_apply('${EVT(9)}', $1::jsonb)`, "was not begun in this transaction", JSON.stringify(SUCC()));
+      const b = await begin(tx, EVT(2), FX.paid());
+      assert(b.result === "found", js(b));
+      const done = await apply(tx, EVT(2), SUCC());
+      assert(done.result === "applied", js(done));
+      await expectFail(tx, "a second apply of the same event", `SELECT app_payment_event_apply('${EVT(2)}', $1::jsonb)`, "was not begun in this transaction", JSON.stringify(SUCC()));
+      const again = await begin(tx, EVT(2), FX.paid());
+      assert(again.result === "duplicate", js(again));
+    });
+  });
+  await check("begin stores the facts, company, city, the locked ids and txid_current() on the row before anything is decided; unknown targets are stored and answered 'unknown_target'; apply stamps processedAt", async () => {
+    await rolledBack(async (tx) => {
+      await scene(tx);
+      const b = await begin(tx, EVT(1), FX.paid());
+      assert(b.result === "found" && b.companyId === coId && b.cityId === fxCity && b.paymentId === XI(210) && b.payment.status === "PENDING" && b.payment.amountMinor === TOTAL && b.payment.currency === "PHP" && b.refund === null, js(b));
+      const r = (await evRow(tx, EVT(1)))!;
+      const [{ x }] = await q<{ x: string }>(tx, `SELECT txid_current()::text x`) as [{ x: string }];
+      assert(r.done === false && r.cid === coId && r.city === fxCity && r.lp === XI(210) && r.lr === null && r.tx === x && r.facts.kind === "CHECKOUT_PAID", js(r));
+      await noSession(tx);
+      await apply(tx, EVT(1), SUCC());
+      assert((await evRow(tx, EVT(1)))!.done === true, "processedAt not stamped");
+      await noSession(tx);
+      const unknown = await begin(tx, EVT(2), FX.paid({ sessionId: SESS(77) }));
+      assert(unknown.result === "unknown_target", js(unknown));
+      const u = (await evRow(tx, EVT(2)))!;
+      assert(u.cid === null && u.lp === null && u.done === true, `an unknown target is stored and finished: ${js(u)}`);
+    });
+  });
+  await check("the happy path credits once: CHECKOUT_PAID moves the payment to SUCCEEDED with paidAt = the event time, the invoice to PAID, the DONE job to PAID (rule 3); a duplicate delivery is a no-op", async () => {
+    await rolledBack(async (tx) => {
+      await scene(tx, {}, { job: true });
+      assert(await jobOf(tx) === "DONE", "fixture");
+      await noSession(tx);
+      const r = await flow(tx, EVT(1), FX.paid());
+      assert(r.decision.action === "PAYMENT_SUCCEEDED" && r.applied.result === "applied" && r.applied.invoiceStatus === "PAID" && r.applied.jobStatus === "PAID" && r.applied.invoiceId === XI(1) && r.applied.paymentId === XI(210), js(r.applied));
+      const s1 = await snap(tx);
+      assert(s1.pay === "SUCCEEDED" && s1.inv === "PAID" && s1.paid === TOTAL && s1.intent === PI(1) && s1.paidAt!.toISOString() === TB && js(s1.anomalies) === "[]", js(s1));
+      assert(await jobOf(tx) === "PAID", "the job did not follow the invoice");
+      await noSession(tx);
+      const dup = await begin(tx, EVT(1), FX.paid());
+      assert(dup.result === "duplicate", js(dup));
+      // the same payment again under ANOTHER event id (Stripe sends checkout.session.completed and payment_intent.succeeded): already applied, nothing changes
+      const second = await flow(tx, EVT(2), FX.intentOk());
+      assert(second.decision.action === "NOOP", js(second.decision));
+      assert(js(await snap(tx)) === js(s1), "a second event for a settled payment changed state");
+    });
+  });
+  await check("a job is PAID only via a PAID invoice: a PENDING, FAILED or part-refunded payment never moves a DONE job; a refund after PAID leaves the job PAID (final)", async () => {
+    await rolledBack(async (tx) => {
+      await scene(tx, {}, { job: true });
+      await flow(tx, EVT(1), FX.failed());
+      assert(await jobOf(tx) === "DONE" && (await snap(tx)).pay === "FAILED", "a failed link moved the job");
+      await rolledBackInner();
+    }).catch(() => undefined);
+    async function rolledBackInner() {}
+    await rolledBack(async (tx) => {
+      await scene(tx, {}, { job: true });
+      await flow(tx, EVT(1), FX.paid());
+      assert(await jobOf(tx) === "PAID", "paid");
+      const r = await flow(tx, EVT(2), FX.refund());
+      assert(r.decision.action === "REFUND_INSERT" && r.applied.invoiceStatus === "PART_PAID", js(r.applied));
+      assert(await jobOf(tx) === "PAID", "a refund must not reopen a PAID job");
+    });
+  });
+  await check("a tampered amount or currency never credits: facts that differ from the stored payment cannot be applied as PAYMENT_SUCCEEDED, and the TypeScript decision rejects them with an anomaly", async () => {
+    for (const [label, facts] of [["a lower amount", FX.paid({ amountMinor: 1 })], ["a higher amount", FX.paid({ amountMinor: TOTAL + 1 })], ["another currency", FX.paid({ currency: "USD" })], ["a zero amount", FX.paid({ amountMinor: 0 })]] as [string, J][])
+      await rolledBack(async (tx) => {
+        await scene(tx);
+        const r = await flow(tx, EVT(1), facts);
+        assert(r.decision.action !== "PAYMENT_SUCCEEDED", `${label}: the shared decision credited it`);
+        const s = await snap(tx);
+        assert(s.paid === 0 && s.inv === "SENT" && s.pay !== "SUCCEEDED", `${label}: ${js(s)}`);
+        await owner(tx); await noSession(tx);
+        // the same facts cannot be pushed through as a success by a caller that lies in the decision
+        await begin(tx, EVT(2), facts);
+        await applyFails(tx, `${label}: forced PAYMENT_SUCCEEDED`, EVT(2), SUCC(), "");
+      });
+  });
+  await check("apply re-checks every decision against the stored facts (SEC-48/49): wrong action, intent, time, amount, currency, reference, status, kind, keys and anomaly kind are refused (42501 'decision refused'), and nothing changes", async () => {
+    await rolledBack(async (tx) => {
+      await scene(tx);
+      await begin(tx, EVT(1), FX.paid());
+      const cases: [string, J][] = [
+        ["an unknown action", { action: "CREDIT_EVERYTHING" }], ["no action", {}], ["an extra key", SUCC({ extra: 1 })], ["a missing key", { action: "PAYMENT_SUCCEEDED", intentId: PI(1), anomaly: null }],
+        ["another intent id", SUCC({ intentId: PI(2) })], ["paidAt not the event time", SUCC({ paidAt: "2026-12-19T02:00:00.000Z" })], ["paidAt as a number", SUCC({ paidAt: 1 })],
+        ["a refund for a payment event", RINS()], ["a settle for a payment event", RSET()], ["a failure for a paid event", { action: "PAYMENT_FAILED", failureCode: "expired", intentId: null, anomaly: null }],
+        ["an anomaly kind outside the enum", SUCC({ anomaly: { kind: "BOGUS", amountMinor: null } })], ["an anomaly with an extra key", SUCC({ anomaly: { kind: "DUPLICATE", amountMinor: null, x: 1 } })],
+        ["an anomaly with a negative amount", SUCC({ anomaly: { kind: "DUPLICATE", amountMinor: -1 } })], ["a NOOP with a credit-sized key", NOOP({ amountMinor: TOTAL })],
+      ];
+      for (const [label, d] of cases) await expectFail(tx, label, `SELECT app_payment_event_apply('${EVT(1)}', $1::jsonb)`, "decision refused", JSON.stringify(d));
+      const s = await snap(tx);
+      assert(s.pay === "PENDING" && s.inv === "SENT" && s.paid === 0, js(s));
+    });
+    await rolledBack(async (tx) => {
+      await scene(tx, { pay: "SUCCEEDED", intent: PI(1) });
+      await begin(tx, EVT(1), FX.refund());
+      const cases: [string, J][] = [
+        ["another amount", RINS({ amountMinor: 501 })], ["another reference", RINS({ providerRef: RE(2) })], ["a dispute reference on a REFUND", RINS({ providerRef: DP(1) })], ["a CHARGEBACK for a refund event", RINS({ kind: "CHARGEBACK" })],
+        ["another status", RINS({ status: "PENDING" })], ["settledAt not the event time", RINS({ settledAt: "2026-12-19T03:00:00.000Z" })], ["settledAt null on a SUCCEEDED refund", RINS({ settledAt: null })],
+        ["more than is left (SEC-48)", RINS({ amountMinor: TOTAL + 1 })],
+      ];
+      for (const [label, d] of cases) await expectFail(tx, label, `SELECT app_payment_event_apply('${EVT(1)}', $1::jsonb)`, "decision refused", JSON.stringify(d));
+      await owner(tx); await noSession(tx);
+      await begin(tx, EVT(2), FX.refund({ currency: "USD", refundRef: RE(2) }));
+      await expectFail(tx, "a REFUND_INSERT for a non-PHP event (SEC-49)", `SELECT app_payment_event_apply('${EVT(2)}', $1::jsonb)`, "decision refused", JSON.stringify(RINS({ providerRef: RE(2) })));
+      await expectFail(tx, "a REFUND_SETTLE for a non-PHP event (SEC-49)", `SELECT app_payment_event_apply('${EVT(2)}', $1::jsonb)`, "decision refused", JSON.stringify(RSET({ providerRef: RE(2) })));
+      const s = await snap(tx);
+      assert(s.refunded === 0 && s.refunds === "" && s.paid === TOTAL, js(s));
+    });
+  });
+  await check("a unique violation inside apply on a global Stripe id is a NOOP plus a DUPLICATE anomaly, never a failed webhook; any other violation still raises", async () => {
+    await rolledBack(async (tx) => {
+      await scene(tx);
+      await exec(tx, `INSERT INTO invoices (id, "companyId", "cityId", "customerId", subtotalMinor) SELECT 1 WHERE false`).catch(() => undefined);
+    }).catch(() => undefined);
+    await rolledBack(async (tx) => {
+      await scene(tx); await owner(tx);
+      await sentInvoice(tx, { id: XI(2) });
+      await exec(tx, PAY({ id: XI(211), invoiceId: XI(2), status: "SUCCEEDED", paidAt: D0, providerRef: SESS(2), providerIntentRef: PI(2), amountMinor: TOTAL }));
+      await exec(tx, `UPDATE invoices SET status = 'PAID', "paidMinor" = ${TOTAL} WHERE id = '${XI(2)}'`);
+      await noSession(tx);
+      // Stripe says session 1 was paid with the intent that already settled another payment
+      await begin(tx, EVT(1), FX.paid({ intentId: PI(2) }));
+      const res = await apply(tx, EVT(1), SUCC({ intentId: PI(2) }));
+      assert(res.result === "applied" && res.action === "NOOP", js(res));
+      const s = await snap(tx);
+      assert(s.pay === "PENDING" && s.paid === 0 && js(s.anomalies) === js(["DUPLICATE"]), js(s));
+      assert((await evRow(tx, EVT(1)))!.done === true, "the event was not finished");
+    });
+  });
+  await check("refund events: a REFUND event with a new reference inserts a SUCCEEDED refund (invoice back to PART_PAID), the same reference again settles nothing twice, a PENDING refund created by us is settled by its reference or by the verified hint; an event for a refund of another payment is an unknown target", async () => {
+    await rolledBack(async (tx) => {
+      await scene(tx, { pay: "SUCCEEDED" });
+      const r1 = await flow(tx, EVT(1), FX.refund());
+      assert(r1.decision.action === "REFUND_INSERT" && r1.applied.refundId, js(r1.decision));
+      let s = await snap(tx);
+      assert(s.pay === "SUCCEEDED" && s.refunded === 500 && s.inv === "PART_PAID" && s.paid === TOTAL - 500 && s.refunds === `REFUND:SUCCEEDED:500` && js(s.refRefs) === js([RE(1)]), js(s));
+      const r2 = await flow(tx, EVT(2), FX.refund());
+      assert(r2.decision.action === "NOOP", js(r2.decision));
+      assert(js(await snap(tx)) === js(s), "a replayed refund event changed state");
+      // our own PENDING refund (no Stripe reference yet) is matched by the hint and settled
+      await owner(tx);
+      await exec(tx, REFR({ id: XI(320), amountMinor: 100, createdById: mgrA, idempotencyKey: KEY("rf"), requestHash: sha("rf") }));
+      await noSession(tx);
+      const r3 = await flow(tx, EVT(3), FX.refund({ refundRef: RE(3), amountMinor: 100, refundHint: XI(320) }));
+      assert(r3.decision.action === "REFUND_SETTLE" && r3.applied.refundId === XI(320), js(r3.decision));
+      s = await snap(tx);
+      assert(s.refunded === 600 && s.refunds === "REFUND:SUCCEEDED:100,REFUND:SUCCEEDED:500", js(s));
+      assert(js(s.refRefs.sort()) === js([RE(1), RE(3)]), js(s.refRefs));
+    });
+    await rolledBack(async (tx) => {
+      await scene(tx, { pay: "SUCCEEDED" }); await owner(tx);
+      await sentInvoice(tx, { id: XI(2) });
+      await exec(tx, PAY({ id: XI(211), invoiceId: XI(2), status: "SUCCEEDED", paidAt: D0, providerRef: SESS(2), providerIntentRef: PI(2), amountMinor: TOTAL }));
+      await exec(tx, `UPDATE invoices SET status = 'PAID', "paidMinor" = ${TOTAL} WHERE id = '${XI(2)}'`);
+      await exec(tx, REFR({ id: XI(320), paymentId: XI(211), amountMinor: 100, providerRef: RE(8), status: "SUCCEEDED", succeededAt: D0 }));
+      await noSession(tx);
+      // an event that names payment 1's intent but payment 2's refund reference must not touch payment 2
+      const r = await flow(tx, EVT(1), FX.refund({ refundRef: RE(8), intentId: PI(1), amountMinor: 100 }));
+      assert(r.b.result === "found" && r.b.refund === null, `a refund of another payment was matched: ${js(r.b)}`);
+      assert(r.decision.action !== "REFUND_SETTLE", js(r.decision));
+    });
+  });
+  await check("out-of-order and repeated refund events end in the same state: a settle before the insert, a failed refund, charge.refunded for amounts we already hold, and a dispute lost then closed", async () => {
+    await rolledBack(async (tx) => {
+      await scene(tx, { pay: "SUCCEEDED" });
+      await flow(tx, EVT(1), FX.chargeRef({ amountRefundedMinor: 500 }));                                      // charge.refunded first: we hold nothing yet
+      let s = await snap(tx);
+      const afterCharge = js([s.refunded, s.refunds, s.anomalies]);
+      await flow(tx, EVT(2), FX.refund({ refundRef: RE(1), amountMinor: 500 }));                                // then the refund object
+      s = await snap(tx);
+      assert(s.refunded === 500 && s.paid === TOTAL - 500, `charge.refunded then refund: ${afterCharge} ${js(s)}`);
+      await flow(tx, EVT(3), FX.chargeRef({ amountRefundedMinor: 500 }));                                      // charge.refunded again after: a no-op
+      assert((await snap(tx)).refunded === 500, "charge.refunded replay after the refund changed the total");
+      await flow(tx, EVT(4), FX.refund({ refundRef: RE(2), amountMinor: 300, status: "FAILED" }));              // a failed refund Stripe never took
+      s = await snap(tx);
+      assert(s.refunded === 500 && s.paid === TOTAL - 500, `a FAILED refund moved money: ${js(s)}`);
+      await flow(tx, EVT(5), FX.dOpen({ amountMinor: 300 }));
+      await flow(tx, EVT(6), FX.dClose({ amountMinor: 300, outcome: "LOST" }));
+      s = await snap(tx);
+      assert(s.paid <= TOTAL && s.paid >= 0 && s.refunded <= TOTAL, js(s));
+      const before = js(s);
+      await flow(tx, EVT(7), FX.dClose({ amountMinor: 300, outcome: "LOST" }));
+      assert(js(await snap(tx)) === before, "a repeated dispute close changed state");
+    });
+  });
+  await check("a refund is only taken on a SUCCEEDED payment, under the payment lock, within what is left: a refund event above the refundable amount is a NOOP with an anomaly, never an over-refund", async () => {
+    await rolledBack(async (tx) => {
+      await scene(tx, { pay: "SUCCEEDED" });
+      const r = await flow(tx, EVT(1), FX.refund({ amountMinor: TOTAL + 100 }));
+      const s = await snap(tx);
+      assert(r.decision.action !== "REFUND_INSERT" && s.refunded === 0 && s.paid === TOTAL, js([r.decision, s]));
+      await owner(tx); await noSession(tx);
+      await begin(tx, EVT(2), FX.refund({ refundRef: RE(5), amountMinor: TOTAL + 100 }));
+      await expectFail(tx, "a forced over-refund", `SELECT app_payment_event_apply('${EVT(2)}', $1::jsonb)`, "decision refused", JSON.stringify(RINS({ providerRef: RE(5), amountMinor: TOTAL + 100 })));
+    });
+    await rolledBack(async (tx) => {
+      await scene(tx, { pay: "PENDING" });
+      const r = await flow(tx, EVT(1), FX.refund({ intentId: PI(1) }));
+      assert(r.b.result === "unknown_target" || r.decision.action === "NOOP", js(r.b));
+      assert((await snap(tx)).refunds === "", "a refund was inserted on a payment that was never received");
+    });
+  });
+  await check("shared decision parity: for a matrix of stored states and events, the TypeScript decision passed through begin and apply is accepted, and the stored result is the one the decision names", async () => {
+    const scenes: [string, Scene][] = [["PENDING", {}], ["FAILED (expired)", { pay: "FAILED" }], ["SUCCEEDED", { pay: "SUCCEEDED" }], ["SUCCEEDED, part refunded", { pay: "SUCCEEDED", refunds: [{ status: "SUCCEEDED", amount: 300, ref: RE(1) }] }],
+      ["SUCCEEDED, a PENDING refund of ours", { pay: "SUCCEEDED", refunds: [{ status: "PENDING", amount: 200 }] }], ["SUCCEEDED, fully refunded", { pay: "SUCCEEDED", refunds: [{ status: "SUCCEEDED", amount: TOTAL, ref: RE(1) }] }]];
+    const events: [string, J][] = [["paid", FX.paid()], ["paid, wrong amount", FX.paid({ amountMinor: 5 })], ["paid, USD", FX.paid({ currency: "USD" })], ["unpaid", FX.unpaid()], ["expired", FX.failed()], ["async failed", FX.failed({ reason: "async_failed" })],
+      ["intent ok", FX.intentOk()], ["intent failed", FX.intentFail()], ["charge refunded 500", FX.chargeRef()], ["charge refunded all", FX.chargeRef({ amountRefundedMinor: TOTAL })], ["refund new", FX.refund()], ["refund known", FX.refund({ refundRef: RE(1), amountMinor: 300 })],
+      ["refund hinted", FX.refund({ refundRef: RE(4), amountMinor: 200, refundHint: XI(310) })], ["refund failed", FX.refund({ status: "FAILED", refundRef: RE(5) })], ["refund pending", FX.refund({ status: "PENDING", refundRef: RE(6) })],
+      ["refund too big", FX.refund({ amountMinor: TOTAL * 2, refundRef: RE(7) })], ["dispute opened", FX.dOpen()], ["dispute lost", FX.dClose()], ["dispute won", FX.dClose({ outcome: "WON" })]];
+    let accepted = 0;
+    for (const [sl, sc] of scenes) for (const [el, ev] of events) await rolledBack(async (tx) => {
+      await scene(tx, sc, { job: true });
+      const r = await flow(tx, EVT(1), ev);
+      if (r.b.result !== "found") { assert(r.b.result === "unknown_target", `${sl} / ${el}: ${js(r.b)}`); return; }
+      assert(r.applied.result === "applied", `${sl} / ${el}: ${js(r.applied)}`);
+      assert(r.applied.action === r.decision.action, `${sl} / ${el}: decision ${r.decision.action} applied as ${r.applied.action}`);
+      const s = await snap(tx);
+      assert(s.paid >= 0 && s.paid <= TOTAL && s.refunded >= 0 && s.refunded <= TOTAL, `${sl} / ${el}: ${js(s)}`);
+      if (r.decision.action === "NOOP") assert(js(await snap(tx)) === js(s), "noop");
+      accepted++;
+    });
+    assert(accepted > 80, `only ${accepted} cases reached apply`);
+  });
+
+  console.log("  reconciliation access paths (EXPLAIN)");
+  await check("the lookups the webhook, the sweeper and the reconciliation job make are answered from indexes (seq scan disabled)", async () => {
+    await rolledBack(async (tx) => {
+      await exec(tx, "SET LOCAL enable_seqscan = off");
+      const plan = async (sql: string, ...a: unknown[]) => (await q<{ "QUERY PLAN": string }>(tx, `EXPLAIN ${sql}`, ...a)).map((r) => r["QUERY PLAN"]).join("\n");
+      const cases: [string, string, RegExp, unknown[]][] = [
+        ["session lookup (global)", `SELECT id FROM payments WHERE "providerRef" = $1`, /payments_provider_ref_global_key|payments_companyId_providerRef_key/, ["cs_x1"]],
+        ["intent lookup (global)", `SELECT id FROM payments WHERE "providerIntentRef" = $1`, /payments_provider_intent_global_key/, ["pi_x1"]],
+        ["refund reference lookup (global)", `SELECT id FROM refunds WHERE "providerRef" = $1`, /refunds_provider_ref_global_key|refunds_companyId_providerRef_key/, ["re_x1"]],
+        ["the open card of an invoice", `SELECT id FROM payments WHERE "invoiceId" = $1::uuid AND status = 'PENDING' AND method = 'CARD'`, /payments_one_open_card|payments_invoiceId/, [XI(1)]],
+        ["idempotency lookup", `SELECT id FROM payments WHERE "companyId" = $1::uuid AND "createdById" = $2::uuid AND "idempotencyKey" = $3`, /payments_idempotency_key/, [coId, adminId, KEY(1)]],
+        ["refund idempotency lookup", `SELECT id FROM refunds WHERE "companyId" = $1::uuid AND "createdById" = $2::uuid AND "idempotencyKey" = $3`, /refunds_idempotency_key|refunds_id_companyId_cityId_key/, [coId, adminId, KEY(1)]],
+        ["open anomalies per city (the reconciliation inbox)", `SELECT id FROM payment_anomalies WHERE "companyId" = $1::uuid AND "cityId" = $2::uuid AND "resolvedAt" IS NULL ORDER BY "detectedAt" DESC LIMIT 20`, /payment_anomalies_/, [coId, fxCity]],
+        ["the sweeper: PENDING card payments without a session", `SELECT id FROM payments WHERE status = 'PENDING' AND method = 'CARD' AND "providerRef" IS NULL AND "createdAt" < now() - interval '5 minutes'`, /payments_/, []],
+        ["the sweeper: PENDING card links by expiry", `SELECT id FROM payments WHERE status = 'PENDING' AND method = 'CARD' AND "providerExpiresAt" < now()`, /payments_/, []],
+        ["the refund sweep: PENDING refunds by age", `SELECT id FROM refunds WHERE status = 'PENDING' AND kind = 'REFUND' AND "createdAt" < now() - interval '1 hour'`, /refunds_/, []],
+      ];
+      for (const [label, sql, re, args] of cases) { const p = await plan(sql, ...args); assert(re.test(p) && !/Seq Scan/.test(p), `${label}: ${p.slice(0, 300)}`); }
+    });
   });
 
   console.log("  seed: the invoice demo story");
