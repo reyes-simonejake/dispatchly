@@ -111,6 +111,18 @@ test.describe("the address on the job page (SEC-32)", () => {
 test.describe("start, tick and finish on a phone", () => {
   const farStart = () => inHours(24 * randomInt(40, 340) + randomInt(0, 20));
 
+  /**
+   * Starts the job and waits until the screen has the started job (the "I'm finished" button only exists for a started job).
+   * The steps can be ticked before Start has answered, but the answer to Start then replaces the page's copy of the job with one that
+   * does not have that tick yet. CI runs 50027968663 and 50369908822 clicked the first step 80 ms after Start; the step showed as ticked,
+   * went back to "Needed" when Start answered, and the next click on "the first needed step" ticked it off again (Expected 3, Received 5).
+   * See the test.fail below for the screen's side of that.
+   */
+  async function startCleaning(page: Page) {
+    await page.getByRole("button", { name: "Start cleaning" }).click();
+    await expect(page.getByRole("button", { name: "I’m finished" })).toBeVisible();
+  }
+
   /** Ticks every "Needed before you can finish" step but the last one; returns the locator of the steps still needed. */
   async function tickAllButLast(page: Page) {
     const needed = page.getByRole("listitem").filter({ hasText: "Needed before you can finish" });
@@ -128,7 +140,7 @@ test.describe("start, tick and finish on a phone", () => {
   test("start, tick the required steps, finish: the job is DONE in the database and the page says so", async ({ browser }) => {
     const { jobId } = await bookJob(api, manager, customerId, staff.userId, farStart(), street());
     const { page, context } = await openAs(browser, STAFF_A["Bea Guevarra"]!, jobId);
-    await page.getByRole("button", { name: "Start cleaning" }).click();
+    await startCleaning(page);
     const finish = page.getByRole("button", { name: "I’m finished" });
     await expect(finish).toBeDisabled();
     await expect(page.getByTestId("finish-reason")).toBeVisible();
@@ -147,7 +159,7 @@ test.describe("start, tick and finish on a phone", () => {
   test("REGRESSION (#72): 'I'm finished' stays shut while the last tick is still being saved, and no finish is sent early", async ({ browser }) => {
     const { jobId } = await bookJob(api, manager, customerId, staff.userId, farStart(), street());
     const { page, context } = await openAs(browser, STAFF_A["Bea Guevarra"]!, jobId);
-    await page.getByRole("button", { name: "Start cleaning" }).click();
+    await startCleaning(page);
     const finish = page.getByRole("button", { name: "I’m finished" });
     const needed = await tickAllButLast(page);
 
@@ -180,6 +192,45 @@ test.describe("start, tick and finish on a phone", () => {
     expect(finishRequests).toEqual(["POST"]);
     expect((await (await manager.get(`/jobs/${jobId}`)).json()).status).toBe("DONE");
     await context.close();
+  });
+
+  // Found while reproducing the CI flake. Not a finish-gating hole (the server counts the saved ticks and "I'm finished" stays shut while a save
+  // is in flight), but the screen shows the wrong "Needed" list: handoffs/2026-12-19-qa-to-frontend-start-answer-reverts-tick.md.
+  test.fail("DEFECT: a step ticked while Start is still answering goes back to 'Needed' when Start answers", async ({ browser }) => {
+    test.info().annotations.push({ type: "handoff", description: "2026-12-19-qa-to-frontend-start-answer-reverts-tick" });
+    const { jobId } = await bookJob(api, manager, customerId, staff.userId, farStart(), street());
+    const { page, context } = await openAs(browser, STAFF_A["Bea Guevarra"]!, jobId);
+    const gates: Array<() => void> = [];
+    const gate = () => new Promise<void>((resolve) => gates.push(resolve));
+    const startAnswers = gate();
+    const tickSaved = gate();
+    try {
+      // Start reaches the server but its answer is held; the tick's save is held too, so no re-read of the job can repair the screen meanwhile.
+      await page.route(`${API_URL}/crew/jobs/${jobId}/start`, async (route) => {
+        const answer = await route.fetch();
+        await startAnswers;
+        await route.fulfill({ response: answer });
+      });
+      await page.route(
+        (url) => url.origin === API_URL && /\/crew\/jobs\/[^/]+\/checklist\//.test(url.pathname),
+        async (route) => {
+          if (route.request().method() === "PATCH") await tickSaved;
+          await route.continue();
+        },
+      );
+      await page.getByRole("button", { name: "Start cleaning" }).click();
+      const needed = page.getByRole("listitem").filter({ hasText: "Needed before you can finish" });
+      const total = await needed.count();
+      await needed.first().locator("label").click();
+      await expect(needed).toHaveCount(total - 1); // ticked at once
+      gates[0]!(); // Start answers
+      await expect(page.getByRole("button", { name: "I’m finished" })).toBeVisible();
+      // The tick is still being saved and is still the person's tick: it must stay shown as done.
+      await expect(needed).toHaveCount(total - 1, { timeout: 3_000 });
+    } finally {
+      gates.forEach((release) => release());
+      await context.close();
+    }
   });
 });
 void body;
