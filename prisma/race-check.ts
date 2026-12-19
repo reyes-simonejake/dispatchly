@@ -131,7 +131,7 @@ async function main() {
     const asAdmin = async (tx: Tx) => { await as(tx, "ADMIN"); };
     const vInv = (k: number) => `00000000-0000-4000-8000-0000000f${String(k).padStart(4, "0")}`;
     const vPay = (k: number) => `00000000-0000-4000-8000-0000000a${String(k).padStart(4, "0")}`;
-    const [qrow] = (await sql(prisma, `SELECT id FROM quotes WHERE "companyId" = $1::uuid AND "cityId" = $2::uuid ORDER BY id LIMIT 1`, co!.id, city!.id)) as { id: string }[];
+    const [qrow, qrow2] = (await sql(prisma, `SELECT id FROM quotes WHERE "companyId" = $1::uuid AND "cityId" = $2::uuid ORDER BY id LIMIT 2`, co!.id, city!.id)) as { id: string }[];   // two quotes: app_carry_deposits carries every deposit of ONE quote, and one invoice holds one open card payment
     const mkInvoice = async (k: number, status: "SENT" | "DRAFT") => {
       await prisma.$executeRawUnsafe(`INSERT INTO invoices (id, "companyId", "cityId", "customerId", "subtotalMinor", "totalMinor", "taxMinor", "updatedAt") VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 0, 0, 0, now())`, vInv(k), co!.id, city!.id, cust!.id);
       if (status === "SENT") await prisma.$executeRawUnsafe(`UPDATE invoices SET status = 'SENT', "issuedAt" = now(), "dueAt" = now() + interval '7 days' WHERE id = $1::uuid`, vInv(k));
@@ -143,14 +143,14 @@ async function main() {
     }, { timeout: 20_000 }).then(() => "committed", (e: Error) => String(e.message).includes("has a pending payment") ? "refused (pending payment)" : "other: " + e.message.slice(0, 200));
     const insertPay = (k: number, pk: number, holdMs: number) => prisma.$transaction(async (tx) => {
       await asAdmin(tx);
-      await sql(tx, `INSERT INTO payments (id, "companyId", "cityId", "invoiceId", kind, status, method, "amountMinor", currency, "updatedAt") VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 'PAYMENT', 'PENDING', 'CARD', 500, 'PHP', now())`, vPay(pk), co!.id, city!.id, vInv(k));
+      await sql(tx, `INSERT INTO payments (id, "companyId", "cityId", "invoiceId", kind, status, method, "amountMinor", currency, "updatedAt", "createdById") VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 'PAYMENT', 'PENDING', 'BANK_TRANSFER', 500, 'PHP', now(), $5::uuid)`, vPay(pk), co!.id, city!.id, vInv(k), mgr!.id);   // SEC-51: the app role writes manual payments only, as itself
       await sleep(holdMs);
     }, { timeout: 20_000 }).then(() => "committed", (e: Error) => String(e.message).includes("this one is VOID") ? "refused (VOID invoice)" : "other: " + e.message.slice(0, 200));
     const carryPay = (k: number, pk: number, holdMs: number) => prisma.$transaction(async (tx) => {
       await asAdmin(tx);
-      await sql(tx, `UPDATE payments SET "invoiceId" = $1::uuid WHERE id = $2::uuid`, vInv(k), vPay(pk));
+      await sql(tx, `SELECT app_carry_deposits($1::uuid)`, vInv(k));   // SEC-51: a card deposit is only carried by the definer function, as the API does (pk is the deposit seeded for this invoice)
       await sleep(holdMs);
-    }, { timeout: 20_000 }).then(() => "committed", (e: Error) => String(e.message).includes("DRAFT invoice") ? "refused (not a DRAFT invoice)" : "other: " + e.message.slice(0, 200));
+    }, { timeout: 20_000 }).then(() => "committed", (e: Error) => String(e.message).includes("deposits cannot be carried") ? "refused (not a DRAFT invoice)" : "other: " + e.message.slice(0, 200));
     const voidStatus = async (k: number) => ((await sql(prisma, `SELECT status::text s FROM invoices WHERE id = $1::uuid`, vInv(k)))[0] as { s: string }).s;
     const pendingOn = async (k: number) => Number(((await sql(prisma, `SELECT count(*) n FROM payments WHERE "invoiceId" = $1::uuid AND status = 'PENDING'`, vInv(k)))[0] as { n: bigint }).n);
     const cleanup3 = async () => prisma.$transaction(async (tx) => {
@@ -162,8 +162,9 @@ async function main() {
     try {
       await mkInvoice(1, "SENT"); await mkInvoice(2, "SENT"); await mkInvoice(3, "DRAFT"); await mkInvoice(4, "DRAFT");
       // 3c / 3d need a deposit with no invoice yet (same quote and city as the invoice)
-      await prisma.$executeRawUnsafe(`UPDATE invoices SET "quoteId" = $1::uuid WHERE id = ANY($2::uuid[])`, qrow!.id, [vInv(3), vInv(4)]);
-      for (const pk of [3, 4]) await prisma.$executeRawUnsafe(`INSERT INTO payments (id, "companyId", "cityId", "quoteId", kind, status, method, "amountMinor", currency, "updatedAt") VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 'DEPOSIT', 'PENDING', 'CARD', 500, 'PHP', now())`, vPay(pk), co!.id, city!.id, qrow!.id);
+      await prisma.$executeRawUnsafe(`UPDATE invoices SET "quoteId" = $1::uuid WHERE id = $2::uuid`, qrow!.id, vInv(3));
+      await prisma.$executeRawUnsafe(`UPDATE invoices SET "quoteId" = $1::uuid WHERE id = $2::uuid`, qrow2!.id, vInv(4));
+      for (const pk of [3, 4]) await prisma.$executeRawUnsafe(`INSERT INTO payments (id, "companyId", "cityId", "quoteId", kind, status, method, "amountMinor", currency, "updatedAt") VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 'DEPOSIT', 'PENDING', 'CARD', 500, 'PHP', now())`, vPay(pk), co!.id, city!.id, pk === 3 ? qrow!.id : qrow2!.id);
       const run = async (first: () => Promise<string>, second: () => Promise<string>) => { const a = first(); await sleep(300); const b = second(); return Promise.all([a, b]); };
       const [a1, a2] = await run(() => insertPay(1, 1, 1000), () => voidTx(1, 0));
       const [b1, b2] = await run(() => voidTx(2, 1000), () => insertPay(2, 2, 0));
@@ -249,7 +250,7 @@ async function main() {
       const payId = ((await sql(prisma, `SELECT id FROM payments WHERE "invoiceId" = $1::uuid AND status = 'SUCCEEDED'`, pInv(1)))[0] as { id: string }).id;
       const refundTx = (k: number, holdMs: number) => prisma.$transaction(async (tx) => {
         await as(tx, "ADMIN");
-        await sql(tx, `INSERT INTO refunds (id, "companyId", "cityId", "paymentId", kind, status, "amountMinor", reason) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 'REFUND', 'PENDING', 700, 'race check')`, pRef(k), co!.id, city!.id, payId);
+        await sql(tx, `INSERT INTO refunds (id, "companyId", "cityId", "paymentId", kind, status, "amountMinor", reason, "createdById") VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 'REFUND', 'PENDING', 700, 'race check', $5::uuid)`, pRef(k), co!.id, city!.id, payId, mgr!.id);
         await sleep(holdMs);
       }, { timeout: 20_000 }).then(() => "committed", (e: Error) => String(e.message).includes("exceeds the") ? "refused (exceeds)" : "other: " + e.message.slice(0, 160));
       const f1 = refundTx(1, 800); await sleep(150); const f2 = refundTx(2, 0);
