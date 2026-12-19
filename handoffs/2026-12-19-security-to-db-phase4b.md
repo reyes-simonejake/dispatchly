@@ -49,3 +49,10 @@
 - EXPLAIN on the global lookups shows an index scan
 
 Severity: SEC-43 and SEC-44 Medium; the rest Low. All must be in the 4b migration.
+
+## Re-check addendum (PR #99 at `cfa2599`; verdict MERGE)
+The amended backend handoff matches this list. Add to the migration:
+1. **SEC-49 (Low):** `apply` also requires `f.currency = 'PHP'` for `REFUND_INSERT` and `REFUND_SETTLE`, and `settledAt = f.createdAt` (SUCCEEDED inserts and settles).
+2. **`webhook_events_guard`:** create it if it does not exist yet (the backend handoff says "extend"). The new columns and `processedAt` are set once; `facts` is immutable.
+
+**Acceptance:** verify.ts refuses a `REFUND_INSERT` whose stored facts are not PHP.

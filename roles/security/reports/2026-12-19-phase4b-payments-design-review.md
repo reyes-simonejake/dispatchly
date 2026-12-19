@@ -224,3 +224,79 @@ The payer is not a Dispatchly user, so point it at a public "thank you" page tha
 
 - SEC-44 makes `begin` take more parameters and adds columns to `webhook_events`. This changes the db handoff, which is why the verdict asks for the design text to be fixed before merge rather than after.
 - Data held at Stripe (payer email, card details) is outside our erasure path. The GDPR export and delete docs should say that payer details entered at Stripe Checkout are Stripe's to delete, and our records keep only ids.
+
+---
+
+## Addendum: re-check of the amended design (PR #99 at `cfa2599`)
+
+**Re-read:**
+- `docs/PAYMENTS.md` §2, §4, §6, §7, §9, §11, §12, §14
+- the rewritten `handoffs/2026-12-19-backend-to-db-phase4b-payments.md`
+- QA cases 17 to 25 in `handoffs/2026-12-19-backend-to-qa-phase4b-payments.md`
+- the fixture change in `packages/shared/src/payments.test.ts`
+
+**Run:**
+- `vitest run src/payments.test.ts` at `cfa2599`: 69 of 69 passed.
+- A grep for `sk_|rk_|whsec_` followed by 6+ alphanumerics in the test file found no key-shaped literals. The keys are built at run time from `"x".repeat(24)`, still match the boot regex, and the trailing-newline case is now covered.
+- `payments.ts` is unchanged.
+
+### Verdict: MERGE
+
+Every finding is closed in the design text. The amendments introduce two new Lows and one note (below). None blocks the design merge; they must land in the 4b DB and API PRs.
+
+### Each finding against the new text
+
+| ID | Closed? | Where |
+|---|---|---|
+| SEC-43 | **Yes** | §4 "Functions for people" and db handoff §1, §3, §6.3. See below. |
+| SEC-44 | **Yes** | §4, the db handoff and §14. See below. |
+| SEC-45 | **Yes** | §4 "The gate" states it is a correctness gate, not a boundary, and is never widened to SYSTEM. §6.5: the sweeper never uses `runAsSystem`, calls the no-context `app_sweep_card_payments(now)`, and filters `events.list` on `livemode` and the session id. |
+| SEC-46 | **Yes** | §4 steps 4 and 5. §7 manual step 4. §9.1, §9.3. Db handoff §1 and §2. Refund prefix and kind CHECKs are in. |
+| SEC-47 | **Yes** | §2 step 1: the limiter, then `express.raw`, both before `setup-app.ts:22`. A 40 KB event test is in §14 API item 12 and QA case 21. |
+| SEC-48 | **Yes** | §12 lists audit actions written in the same transaction, with no card data. The webhook writes carry `eventId`. QA case 22. |
+
+**SEC-43 details:**
+- The who-and-where check on the named target runs before the key lookup.
+- The key lookup is filtered by company, `createdById = app_user_id()` and the key.
+- A row is returned only when the hash and the target are equal. Otherwise 22023, then 422.
+- The hash is `sha256("<METHOD> <route template>\n<path id>\n<canonical JSON>")`, so the pay-link `{}` body is now bound to the invoice.
+- Uniqueness is `(companyId, createdById, idempotencyKey)` on payments and refunds.
+- Manual payments under RLS (D1 = no) follow the same rules (§7 step 2).
+- QA case 17 covers same user on two invoices, another user in the same city, another city, and refunds.
+
+**SEC-44 details:**
+- `begin(p_provider, p_event_id, p_event_type, p_event jsonb)` validates the shapes and stores `facts`, `lockedPaymentId`, `lockedRefundId`, `companyId`, `cityId` and `lockedTxid = txid_current()` on the `webhook_events` row. There is no GUC.
+- `apply` loads the row by `eventId`, `processedAt IS NULL` and `lockedTxid = txid_current()`, ignores settings, acts only on the locked ids, and re-checks every decision against the §4 table.
+- `PAYMENT_SUCCEEDED` requires CHECKOUT_PAID, PENDING/CARD/PAYMENT, an equal amount, PHP on both sides, the same intent, and `paidAt = f.createdAt`.
+- `REVOKE INSERT, UPDATE ON webhook_events FROM dispatchly_app`. A guard makes the new columns and `processedAt` set-once and `facts` immutable.
+- A refused decision is 42501, then 500, never silently applied.
+- Verify asks include a hand-set `dispatchly.payment_event` and a direct INSERT being refused.
+
+### New findings from the amendments
+
+**[LOW] SEC-49: `apply` does not re-check currency or the settle time on refund decisions.**
+- **Location:** `docs/PAYMENTS.md` §4, the `REFUND_INSERT` and `REFUND_SETTLE` rows.
+- **Problem:** `PAYMENT_SUCCEEDED` checks `f.currency = 'PHP'`, but the two refund rows do not. If the TypeScript drifted, a refund or dispute reported in another currency could be booked as PHP centavos and reduce `paidMinor`. That is money out, not a false credit. Also, `settledAt` is not pinned to `f.createdAt`.
+- **Fix:** add `f.currency = 'PHP'` to both rows. For `REFUND_INSERT`, add `settledAt = f.createdAt` when the status is SUCCEEDED, otherwise null. For `REFUND_SETTLE`, add `settledAt = f.createdAt`.
+- **Owner:** db (in the migration) and backend (one line in §4).
+- **Proof:** reading.
+
+**[LOW] SEC-50: Retries after an unknown outcome can call Stripe again too late, and a refund can stay PENDING forever.**
+- **Location:** `docs/PAYMENTS.md` §7 refund step 4 ("a retry with the same key reaches the same Stripe refund through `refund:<id>`") and §6 step 3 (the same for `checkout:<paymentId>`).
+- **Problem 1, duplicate refund:** Stripe keeps idempotency keys for about 24 hours. A retry after that, on a refund still PENDING with no `re_`, makes a second real refund at Stripe. Its webhook is then inserted as a "dashboard" refund, or flagged REFUND_UNMATCHED. The customer is refunded twice.
+- **Problem 2, stuck refund:** if the timed-out request never reached Stripe, the refund stays PENDING with no ref forever. It is counted in `refundableMinor`, so it blocks further refunds, and nothing resolves or flags it.
+- **Problem 3, pay link:** a pay-link retry whose payment the sweeper has already closed must not create a session for a FAILED payment.
+- **Fix:**
+  - Re-call Stripe on a retry only while the refund (or payment) is PENDING with no ref and was created less than 23 hours ago.
+  - Otherwise, and in the sweeper for PENDING refunds with no ref older than 1 hour, look the refund up at Stripe with `stripe.refunds.list({ payment_intent })`, matching `metadata.dispatchly_refund_id`. Feed a found refund's event through `begin`/`apply`. Mark the refund FAILED only when Stripe has none after 24 hours.
+  - Flag a PENDING refund older than 24 hours in reconciliation, for example as REFUND_UNMATCHED.
+  - On a pay-link replay, call Stripe only if the returned payment is PENDING with no `providerRef`.
+- **Owner:** backend. QA: add to case 24.
+- **Proof:** reading.
+
+**[INFO] The 23505 catch (§2 step 6) must be narrow.** Retry as NOOP + DUPLICATE only for the named constraints: the global unique on `payments.providerIntentRef` and on `refunds.providerRef`. Any other 23505 (for example `payment_anomalies (eventId, kind)`) stays a logged 500. A NOOP decision is always accepted by `apply`, so a broad catch could quietly mark a real event processed. That would not credit money, but a payment would stay PENDING until STALE_PENDING flags it.
+
+**Db handoff note:** §4 says "Extend `webhook_events_guard`". If no such trigger exists on main, create it.
+
+### Handoffs
+SEC-49 and SEC-50 are added to `handoffs/2026-12-19-security-to-backend-phase4b.md` and `handoffs/2026-12-19-security-to-db-phase4b.md` (see the "Re-check addendum" sections), for the 4b API and DB PRs.
