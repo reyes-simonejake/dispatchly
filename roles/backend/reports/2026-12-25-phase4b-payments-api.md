@@ -1,5 +1,5 @@
 # backend: Phase 4b payments API
-**Status:** partial: built and tested; two items below are not built, and security has not reviewed it
+**Status:** built and tested; the fixes for the security review (SEC-54 to SEC-60) await a security re-check
 **Files changed:** `apps/api/src/payments/**` (new), `app.module.ts`, `setup-app.ts`, `config/env.ts`, `db/db-context.service.ts`, `common/db-errors.ts`, `packages/shared/src/payments.ts` and `problem-codes.ts`, `docs/PAYMENTS.md`, `apps/api/README.md`, tests.
 
 **What works:** pay links, cancel link, cash and bank payments, refunds, the signed Stripe webhook, `GET /payments`, reconciliation, anomalies, and the 15-minute sweeper. Design: `docs/PAYMENTS.md`.
@@ -13,8 +13,6 @@
 
 **Changed from the design:** Stripe SDK v23 removed `payment_method_types`. Checkout now sends `allowed_payment_method_types: ["card"]`, a filter on the methods enabled in the Stripe dashboard.
 
-**Not built:**
-- The "payment received" message after a webhook commits (`docs/PAYMENTS.md` section 2, step 8).
-- The sweep of attached links past their expiry. It needs a database function and is skipped until that exists. Until then Stripe's own `expired` webhook, or the next pay-link call, closes such links.
+**After the security review (same day):** SEC-54 to SEC-60 are fixed, each with a test. The "payment received" message is built (queued after the webhook commits; the sweep writes any that were missed in the last 48 hours). The sweep of links past expiry works once PR #112 is merged; tested with #107 and #112 applied. The payment integration file now has 38 tests; the totals above are from before these fixes.
 
 **Needs from other roles:** db, devops, security, qa: `handoffs/2026-12-25-backend-to-*-phase4b-api.md`.
