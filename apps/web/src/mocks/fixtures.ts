@@ -6,7 +6,7 @@
  * odd amounts, gaps) but stable between reloads. Times are relative to the seed moment,
  * so "today" always has jobs and the last 60 days give real period-over-period deltas.
  */
-import { computeInvoiceTotals, type InvoiceDetail, isInvoiceOverdue, type InvoicePaymentInput, type RoutingDecision } from "@dispatchly/shared";
+import { computeInvoiceTotals, type InvoiceDetail, isInvoiceOverdue, type InvoicePaymentInput, type PaymentFailureCode, type ReconciliationMismatchKind, type Refund, type RoutingDecision } from "@dispatchly/shared";
 import type {
   City,
   CompanySettings,
@@ -25,6 +25,14 @@ export interface CampaignSpend {
   spendMinor: number;
 }
 
+/** What the payments table holds beyond the contract's `Payment`, plus refunds, flags and used idempotency keys. */
+export interface MockPayments {
+  meta: Record<string, { url?: string; expiresAt?: string; failureCode?: PaymentFailureCode }>;
+  refunds: Refund[];
+  anomalies: Array<{ invoiceId: string; kind: ReconciliationMismatchKind; paymentId: string | null; refundId: string | null; amountMinor: number | null }>;
+  keys: Record<string, { what: string; resultId: string }>;
+}
+
 export interface MockDb {
   seededOn: string;
   /** Which dev data set this copy was built from; see mocks/db.ts. */
@@ -40,6 +48,8 @@ export interface MockDb {
   routing?: Record<string, RoutingDecision[]>;
   jobs: Job[];
   invoices: InvoiceDetail[];
+  /** The Phase 4b side of payments, filled by mocks/phase4b.ts the first time it is needed. */
+  payments?: MockPayments;
   campaigns: CampaignSpend[];
   /** Ids of notifications the user has read. Notifications themselves are derived. */
   readNotifications: string[];
@@ -270,7 +280,8 @@ export function createSeed(now: Date = new Date()): MockDb {
     let paidAt: string | null = null;
     let isDraft = false;
     if (job.status === "PAID") {
-      paidAt = new Date(Math.min(issued + int(2, 26) * 24 * 3600_000 + int(0, 600) * 60_000, ms - 3600_000)).toISOString();
+      // Recent ones are capped just before now, a little apart from each other, so the payments list does not show one shared minute.
+      paidAt = new Date(Math.max(issued, Math.min(issued + int(2, 26) * 24 * 3600_000 + int(0, 600) * 60_000, ms - 3600_000 - (completed.length - i) * 47 * 60_000))).toISOString();
     } else if (ms - issued < 3 * 24 * 3600_000 && r() < 0.6) isDraft = true;
     if (!isDraft && !paidAt && due < ms && i % 3 === 0) int(2, 6);
 

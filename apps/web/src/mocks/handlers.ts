@@ -6,6 +6,7 @@ import type { AppNotification, DashboardRange, DashboardSummary, Job, Lead, Lead
 import { contractHandlers } from "./contract";
 import { demoWorkingWindows, phase3Handlers } from "./phase3";
 import { phase4Handlers } from "./phase4";
+import { phase4bHandlers } from "./phase4b";
 import { resetP3 } from "./phase3-data";
 import { getDb, resetDb, save } from "./db";
 import { type Ctx, guarded, inScope, MANAGERS, problem } from "./guard";
@@ -184,6 +185,7 @@ export const handlers = [
   ...contractHandlers,
   ...phase3Handlers,
   ...phase4Handlers,
+  ...phase4bHandlers,
 
   // Personas are public in the demo: the role switcher needs them before "login".
   http.get("/api/demo/personas", async () => {

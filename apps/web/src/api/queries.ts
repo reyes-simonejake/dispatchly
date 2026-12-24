@@ -2,6 +2,7 @@ import { keepPreviousData, queryOptions } from "@tanstack/react-query";
 import { crm, referenceFromApi } from "./crm";
 import { p3 } from "./phase3";
 import { p4 } from "./phase4";
+import { p4b, type PaymentFilters, type ReconciliationFilters } from "./phase4b";
 import { api, type Scope } from "./index";
 import type { DashboardRange } from "./types";
 
@@ -76,7 +77,27 @@ export const queries = {
   },
   /** One invoice with its lines and payments. */
   invoice: (personaId: string, invoiceId: string) =>
-    queryOptions({ queryKey: [personaId, "invoices", "detail", invoiceId], queryFn: ({ signal }) => p4.invoices.get(invoiceId, { signal }) }),
+    queryOptions({
+      queryKey: [personaId, "invoices", "detail", invoiceId],
+      queryFn: ({ signal }) => p4.invoices.get(invoiceId, { signal }),
+      // While a card link is out, look again now and then: only the server knows when the customer has paid.
+      refetchInterval: (query) => (query.state.data?.payments.some((p) => p.status === "PENDING" && p.method === "CARD") ? 10_000 : false),
+    }),
+  /** Money in (ADMIN all cities, CITY_MANAGER own). Paged and filtered by the server. */
+  payments: (s: QueryScope, filters: PaymentFilters) =>
+    queryOptions({
+      queryKey: [s.personaId, "payments", { ...scopeKey(s), ...filters }],
+      queryFn: ({ signal }) => p4b.list({ ...filters, cityId: s.cityId ?? undefined }, { signal }),
+      placeholderData: keepPreviousData,
+      refetchInterval: LIVE_MS,
+    }),
+  reconciliation: (s: QueryScope, filters: ReconciliationFilters) =>
+    queryOptions({
+      queryKey: [s.personaId, "reconciliation", { ...scopeKey(s), ...filters }],
+      queryFn: ({ signal }) => p4b.reconciliation({ ...filters, cityId: s.cityId ?? undefined }, { signal }),
+      placeholderData: keepPreviousData,
+      refetchInterval: 60_000,
+    }),
   /** The invoices of one job (a voided one can be followed by a new one). */
   jobInvoices: (personaId: string, jobId: string) =>
     queryOptions({ queryKey: [personaId, "invoices", "job", jobId], queryFn: ({ signal }) => p4.invoices.list({ jobId }, { signal }) }),
