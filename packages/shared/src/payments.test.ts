@@ -699,6 +699,13 @@ describe("4b schemas", () => {
     expect(ReconciliationQuery.safeParse({ from: "2026-13-45", to: "2026-12-31" }).success).toBe(false);
   });
   it("Phase4bProblemCode lists the new codes", () => {
-    expect(Phase4bProblemCode.options).toEqual(["idempotency_key_required", "idempotency_key_reused", "received_at_in_future", "webhook_event_unsupported"]);
+    expect(Phase4bProblemCode.options).toEqual([
+      "idempotency_key_required",
+      "idempotency_key_reused",
+      "received_at_in_future",
+      "webhook_event_unsupported",
+      "reconciliation_too_large",
+      "anomaly_already_resolved",
+    ]);
   });
 });

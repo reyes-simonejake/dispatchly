@@ -109,5 +109,9 @@ export const Phase4bProblemCode = z.enum([
   "received_at_in_future",
   /** 400. Webhook only: the event is signed but does not have the fields we need (API version drift). No detail is given. */
   "webhook_event_unsupported",
+  /** 422. More invoices than RECONCILIATION_MAX_INVOICES in the chosen range: pick fewer days or one city. */
+  "reconciliation_too_large",
+  /** 409. The anomaly was already resolved (it is resolved once, never edited). */
+  "anomaly_already_resolved",
 ]);
 export type Phase4bProblemCode = z.infer<typeof Phase4bProblemCode>;

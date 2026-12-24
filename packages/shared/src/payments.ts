@@ -266,6 +266,59 @@ export const ReconciliationReport = z.object({
 });
 export type ReconciliationReport = z.infer<typeof ReconciliationReport>;
 
+/** Owner: backend. More invoices than this in one reconciliation range answers 422 `reconciliation_too_large` (narrow the dates or pick a city). */
+export const RECONCILIATION_MAX_INVOICES = 5_000;
+
+/**
+ * Owner: backend. One stored anomaly (`payment_anomalies`): what the webhook or the sweeper found wrong with money, for a person to check.
+ * Never deleted; an ADMIN resolves it once with a note. No payload, no card data, no provider ids.
+ */
+export const PaymentAnomaly = z.object({
+  id: Uuid,
+  cityId: Uuid,
+  invoiceId: Uuid.nullable(),
+  paymentId: Uuid.nullable(),
+  refundId: Uuid.nullable(),
+  kind: ReconciliationMismatchKind,
+  /** The amount the event or the sweep reported, when one applies (minor units). */
+  amountMinor: z.number().int().min(0).nullable(),
+  detectedAt: IsoDateTime,
+  resolvedAt: IsoDateTime.nullable(),
+  resolvedById: Uuid.nullable(),
+  note: z.string().nullable(),
+});
+export type PaymentAnomaly = z.infer<typeof PaymentAnomaly>;
+
+/** Owner: backend. `GET /reconciliation/anomalies` (ADMIN all cities, CITY_MANAGER own cities). Newest first. Default: unresolved only. */
+export const PaymentAnomalyListQuery = z.object({
+  page: z.coerce.number().int().min(1).max(MAX_PAGE).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(25),
+  cityId: Uuid.optional(),
+  invoiceId: Uuid.optional(),
+  kind: ReconciliationMismatchKind.optional(),
+  resolved: z.enum(["true", "false"]).default("false").transform((v) => v === "true"),
+});
+export type PaymentAnomalyListQuery = z.infer<typeof PaymentAnomalyListQuery>;
+
+/** Owner: backend. `POST /reconciliation/anomalies/:id/resolve` (ADMIN): what was checked or done, 3 to 500 characters, no control characters. */
+export const ResolveAnomalyInput = z.strictObject({
+  note: z
+    .string()
+    .trim()
+    .min(3, "Say what you checked or did, in at least 3 characters.")
+    .max(500, "Keep the note under 500 characters.")
+    .regex(/^[^\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]*$/, "The note cannot contain control characters."),
+});
+export type ResolveAnomalyInput = z.infer<typeof ResolveAnomalyInput>;
+
+/** Owner: backend. `POST /payments/:id/cancel-link` (ADMIN, CITY_MANAGER of the city): empty body (strict). */
+export const CancelPaymentLinkInput = z.strictObject({});
+export type CancelPaymentLinkInput = z.infer<typeof CancelPaymentLinkInput>;
+
+/** Owner: backend. What `POST /webhooks/stripe` answers when it accepts an event (applied, duplicate, ignored or a business mismatch). */
+export const WebhookAck = z.object({ received: z.literal(true) });
+export type WebhookAck = z.infer<typeof WebhookAck>;
+
 function daysBetween(from: string, to: string): number {
   const a = Date.parse(`${from}T00:00:00Z`);
   const b = Date.parse(`${to}T00:00:00Z`);
