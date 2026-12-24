@@ -5,10 +5,11 @@ import type { Request } from "express";
 import { Public } from "../auth/decorators.js";
 import { mapDatabaseError } from "../common/db-errors.js";
 import { ProblemException } from "../common/problem-details.js";
-import { SkipRateLimit } from "../common/rate-limit.guard.js";
+import { RateLimit } from "../common/rate-limit.guard.js";
 import { APP_CONFIG, type AppConfig } from "../config/config.module.js";
 import { DecisionRefusedError, PaymentEventService } from "./payment-event.service.js";
 import { paymentsUnavailable } from "./payment-problems.js";
+import { WEBHOOK_RATE_LIMIT } from "./webhook-front-door.js";
 import { verifyStripeWebhook } from "./webhook-verify.js";
 
 const ACK: WebhookAck = { received: true };
@@ -19,7 +20,7 @@ const signatureInvalid = () =>
 /**
  * `POST /webhooks/stripe` (docs/PAYMENTS.md §2). Public (no JWT), no tenant transaction, no CORS allowance, and kept out of the OpenAPI
  * "try it" document on purpose (§2: it only accepts Stripe-signed bodies; its contract is §2.1 and the `WebhookAck` schema). Its own rate
- * limit and the raw-body parser run in front of it (webhook-front-door.ts), so the global per-address limit is skipped here.
+ * limit and the raw-body parser run in front of it (webhook-front-door.ts), so this route has its own limit instead of the global one.
  *
  * What it answers, so Stripe retries correctly (§2.1): 200 for applied, no-op, duplicate, unknown target, unhandled, not ours, livemode and
  * every business mismatch; 400 for a bad signature or an unparseable handled event; 503 when payments are off or the database cannot take
@@ -37,7 +38,8 @@ export class WebhooksController {
   ) {}
 
   @Public()
-  @SkipRateLimit()
+  // SEC-58: the front door matches one exact path; Express also routes `/Webhooks/Stripe/` here, so the handler counts too.
+  @RateLimit({ ...WEBHOOK_RATE_LIMIT, onDown: "closed" })
   @Post("stripe")
   @HttpCode(200)
   async stripe(@Req() req: Request): Promise<WebhookAck> {

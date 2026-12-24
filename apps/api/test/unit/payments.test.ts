@@ -8,6 +8,7 @@ import type { DbContextService } from "../../src/db/db-context.service.js";
 import { linkExpiresAt, needsSession } from "../../src/payments/pay-links.service.js";
 import { refusedCheck } from "../../src/payments/payment-db.js";
 import { DecisionRefusedError, PaymentEventService } from "../../src/payments/payment-event.service.js";
+import { buildPaymentReceivedMessage } from "../../src/payments/payment-message.js";
 import { DisabledPaymentProvider, ProviderError } from "../../src/payments/payment-provider.js";
 import { pickSessionEvent, sweptRefundEvent } from "../../src/payments/payment-sweeper.service.js";
 import { createPaymentProvider } from "../../src/payments/payments.module.js";
@@ -131,7 +132,8 @@ describe("Stripe adapter", () => {
   it.each([
     ["StripeInvalidRequestError", 400, "refused"],
     ["StripeCardError", 402, "refused"],
-    ["StripeAuthenticationError", 401, "refused"],
+    ["StripeAuthenticationError", 401, "unknown"],
+    ["StripePermissionError", 403, "unknown"],
     ["StripeInvalidRequestError", 409, "unknown"],
     ["StripeRateLimitError", 429, "unknown"],
     ["StripeConnectionError", undefined, "unknown"],
@@ -205,6 +207,12 @@ describe("database refusals", () => {
     expect(mapped).toMatchObject({ status, code });
     expect(mapped!.detail).not.toContain(A);
   });
+  it("SEC-59, SEC-60: a key raced onto two targets is 422; an unreachable database is 503", () => {
+    const p2002 = (target: string[]) => Object.assign(new Error("Unique constraint failed"), { code: "P2002", meta: { modelName: "Refund", target } });
+    expect(mapDatabaseError(p2002(["companyId", "createdById", "idempotencyKey"]))).toMatchObject({ status: 422, code: "idempotency_key_reused" });
+    expect(mapDatabaseError(p2002(["providerRef"]))).toMatchObject({ status: 409, code: "unique_violation" });
+    expect(mapDatabaseError(Object.assign(new Error("Can't reach database server"), { name: "PrismaClientInitializationError" }))).toMatchObject({ status: 503, code: "db_unavailable" });
+  });
   it("the 4a void refusal keeps its own words", () => {
     expect(mapDatabaseError(raw("23514", `invoice ${A} has a pending payment: it cannot be voided until the payment succeeds or fails`))?.detail).toMatch(/void/);
   });
@@ -212,10 +220,21 @@ describe("database refusals", () => {
     expect(refusedCheck(raw("42501", "payment event evt_1 decision refused: amount differs from the stored payment"))).toBe("amount differs from the stored payment");
     expect(refusedCheck(new Error("connection reset"))).toBeNull();
     const event = { kind: "INTENT_FAILED", intentId: "pi_1", occurredAt: new Date(T * 1000) } as const;
-    const failing = (err: unknown) => new PaymentEventService({ runWithoutContext: () => Promise.reject(err) } as unknown as DbContextService).process("evt_1", "payment_intent.payment_failed", event);
+    const failing = (err: unknown) => new PaymentEventService({ runWithoutContext: () => Promise.reject(err) } as unknown as DbContextService, { enqueue: async () => undefined }).process("evt_1", "payment_intent.payment_failed", event);
     await expect(failing(raw("42501", "payment event evt_1 decision refused: shape"))).rejects.toBeInstanceOf(DecisionRefusedError);
     const down = new Error("down");
     await expect(failing(down)).rejects.toBe(down);
+  });
+});
+
+describe("the payment received message", () => {
+  const base = { companyName: "Fixture Co", invoiceNumber: "INV-000123", amountMinor: 560_000, email: null, phone: null };
+  it("goes by e-mail, else SMS, else is skipped with a reason; the address is masked", () => {
+    const mail = buildPaymentReceivedMessage({ ...base, email: "teresa@example.test", phone: "0917 444 0041" });
+    expect(mail).toMatchObject({ channel: "EMAIL", status: "SENT", recipientMasked: "te***@example.test" });
+    expect(mail.body).toContain("INV-000123");
+    expect(buildPaymentReceivedMessage({ ...base, phone: "0917 444 0041" })).toMatchObject({ channel: "SMS", subject: null, recipientMasked: "*** *** 0041" });
+    expect(buildPaymentReceivedMessage(base)).toMatchObject({ status: "SKIPPED", failureReason: expect.any(String) });
   });
 });
 

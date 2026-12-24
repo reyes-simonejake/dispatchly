@@ -52,8 +52,8 @@ export interface ProviderRefund {
 }
 
 /**
- * Why a provider call failed. `refused`: the provider answered and did NOT do it (an explicit 4xx: invalid request, card error, bad or
- * restricted key). `unknown`: a timeout, a network error, a 5xx, a rate limit or an idempotency clash: it may or may not have happened, so
+ * Why a provider call failed. `refused`: the provider answered and did NOT do it (an explicit 4xx: invalid request or card
+ * error). `unknown`: a bad or restricted key, a timeout, a network error, a 5xx, a rate limit or an idempotency clash: it may or may not have happened, so
  * nothing is marked failed (§7 refund step 4).
  */
 export class ProviderError extends Error {

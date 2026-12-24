@@ -58,8 +58,11 @@ export class FakePaymentProvider implements PaymentProvider {
   refundsCreated: RefundInput[] = [];
   next: "refuse" | "timeout" | null = null;
   sessionState: CheckoutSessionState = "open";
+  /** Stripe refused to expire the session and it is still open. */
+  expireFails = false;
   events: unknown[] = [];
   readonly sessions = new Map<string, CheckoutSessionResult>();
+  private readonly inputs = new Map<string, string>();
   readonly refunds = new Map<string, ProviderRefund>();
 
   reset(): void {
@@ -67,6 +70,7 @@ export class FakePaymentProvider implements PaymentProvider {
     this.refundsCreated = [];
     this.next = null;
     this.sessionState = "open";
+    this.expireFails = false;
     this.events = [];
   }
 
@@ -79,6 +83,10 @@ export class FakePaymentProvider implements PaymentProvider {
 
   async createCheckoutSession(input: CheckoutSessionInput): Promise<CheckoutSessionResult> {
     this.sessionsCreated.push(input);
+    // As Stripe: the same idempotency key with other parameters is an error (SEC-56).
+    const same = JSON.stringify(input);
+    if ((this.inputs.get(input.paymentId) ?? same) !== same) throw new ProviderError("unknown", "StripeIdempotencyError", null, null);
+    this.inputs.set(input.paymentId, same);
     this.fail();
     const made = this.sessions.get(input.paymentId) ?? { id: stripeId("cs_test"), url: `https://checkout.stripe.com/c/pay/${random()}`, expiresAt: input.expiresAt };
     this.sessions.set(input.paymentId, made);
@@ -86,6 +94,7 @@ export class FakePaymentProvider implements PaymentProvider {
   }
   async expireCheckoutSession(): Promise<CheckoutSessionState> {
     this.fail();
+    if (this.expireFails) return "open";
     return this.sessionState === "open" ? "expired" : this.sessionState;
   }
   async retrieveCheckoutSessionState(): Promise<CheckoutSessionState> {

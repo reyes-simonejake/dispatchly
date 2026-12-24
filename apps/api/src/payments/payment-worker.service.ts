@@ -2,10 +2,10 @@ import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnApplica
 import { type Job, Queue, Worker } from "bullmq";
 import { Redis } from "ioredis";
 import { APP_CONFIG, type AppConfig } from "../config/config.module.js";
+import { PAYMENT_MESSAGE, PAYMENT_QUEUE, PaymentMessageData, PaymentMessagesService } from "./payment-message.js";
 import { PaymentSweeper } from "./payment-sweeper.service.js";
 
-/** The payments queue and its one repeatable job (docs/PAYMENTS.md §6 step 5). */
-export const PAYMENT_QUEUE = "payment-jobs";
+/** The queue's repeatable job (docs/PAYMENTS.md §6 step 5). */
 export const SWEEP_LINKS_JOB = "payments:sweep-links";
 /** BullMQ scheduler ids may not contain ":". */
 export const SWEEP_LINKS_SCHEDULER = "payments-sweep-links";
@@ -21,8 +21,8 @@ export const SWEEP_JOB_OPTIONS = {
 export const REGISTER_RETRY_MS = 30_000;
 
 /**
- * Registers the payment sweep and consumes it in this process when QUEUE_WORKER_ENABLED=true. The job carries no data (the sweeper takes no
- * ids). The worker connection has maxRetriesPerRequest null (a Redis blip must not stop it); concurrency 1, so two sweeps never overlap on
+ * Registers the payment sweep and consumes it in this process when QUEUE_WORKER_ENABLED=true. The sweep carries no data (it takes no
+ * ids); a message job carries two ids. The worker connection has maxRetriesPerRequest null (a Redis blip must not stop it); concurrency 1, so two sweeps never overlap on
  * one instance (and every database step is idempotent and SKIP LOCKED, so two instances are safe too).
  */
 @Injectable()
@@ -37,6 +37,7 @@ export class PaymentWorker implements OnApplicationBootstrap, OnModuleDestroy, O
 
   constructor(
     private readonly sweeper: PaymentSweeper,
+    private readonly messages: PaymentMessagesService,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
 
@@ -44,16 +45,22 @@ export class PaymentWorker implements OnApplicationBootstrap, OnModuleDestroy, O
     if (!this.config.QUEUE_WORKER_ENABLED) return;
     this.connection = new Redis(this.config.REDIS_URL, { maxRetriesPerRequest: null, connectTimeout: 5_000, enableReadyCheck: true });
     this.connection.on("error", (err: Error) => this.log.warn(`Redis worker error: ${err.name}`));
-    this.worker = new Worker(PAYMENT_QUEUE, (job: Job) => this.handle(job.name), { connection: this.connection, prefix: this.config.QUEUE_PREFIX, concurrency: 1 });
+    this.worker = new Worker(PAYMENT_QUEUE, (job: Job) => this.handle(job.name, job.data), { connection: this.connection, prefix: this.config.QUEUE_PREFIX, concurrency: 1 });
     this.worker.on("failed", (job, err) => this.log.warn(`job ${job?.name ?? "?"} failed (attempt ${job?.attemptsMade ?? "?"}): ${err.name}`));
     this.worker.on("stalled", (jobId) => this.log.warn(`job ${jobId} stalled`));
     this.worker.on("error", (err) => this.log.warn(`worker error: ${err.name}`));
     void this.register();
   }
 
-  async handle(name: string): Promise<void> {
+  async handle(name: string, data: unknown): Promise<void> {
+    if (name === PAYMENT_MESSAGE) {
+      const d = PaymentMessageData.parse(data);
+      await this.messages.write(d.companyId, d.paymentId);
+      return;
+    }
     if (name !== SWEEP_LINKS_JOB) return;
     await this.sweeper.run(new Date());
+    await this.messages.catchUp();
   }
 
   /** Idempotent: upserts the one scheduler. Retries in the background until Redis answers; boot never waits on it. */

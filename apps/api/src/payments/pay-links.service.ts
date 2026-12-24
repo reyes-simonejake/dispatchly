@@ -17,9 +17,12 @@ export const LINK_CLOCK_MARGIN_SECONDS = 120;
 /** SEC-50: a replay calls the provider again only for a link this young (the provider forgets idempotency keys after about 24 h). */
 export const PROVIDER_RECALL_HOURS = 23;
 
-/** Pure. When a new link expires (unix seconds): the shared TTL less a small clock margin. */
-export function linkExpiresAt(nowMs: number): number {
-  return Math.floor(nowMs / 1000) + PAYMENT_LINK_TTL_MINUTES * 60 - LINK_CLOCK_MARGIN_SECONDS;
+/**
+ * Pure. When a link expires (unix seconds): the shared TTL after the payment was made, less a small clock margin. From the stored time, not
+ * the clock: Stripe refuses a retry whose parameters differ under the same idempotency key (SEC-56).
+ */
+export function linkExpiresAt(createdAtMs: number): number {
+  return Math.floor(createdAtMs / 1000) + PAYMENT_LINK_TTL_MINUTES * 60 - LINK_CLOCK_MARGIN_SECONDS;
 }
 
 /** Pure. Does this stored payment still need its Checkout Session (PENDING, no session yet, young enough to call the provider again)? */
@@ -96,7 +99,7 @@ export class PayLinksService {
         paymentId: payment.id,
         invoiceNumber: opened.invoiceNumber,
         amountMinor: payment.amountMinor,
-        expiresAt: linkExpiresAt(Date.now()),
+        expiresAt: linkExpiresAt(Date.parse(payment.createdAt)),
         successUrl,
         cancelUrl,
       });
@@ -115,6 +118,11 @@ export class PayLinksService {
         // The provider handed back a session another payment already holds: never reuse a session. Close this one and answer 503.
         this.log.error({ msg: "checkout session already belongs to another payment", paymentId: payment.id, sessionId: session.id });
         await this.closeAfterRefusal(caller, payment);
+        throw paymentsUnavailable();
+      }
+      if (err instanceof Error && /invalid checkout (?:session id|url|expiry)/.test(err.message)) {
+        // The database refused what Stripe returned (e.g. a custom Checkout domain): our setup, not the caller's input.
+        this.log.error({ msg: "checkout session refused by the database", paymentId: payment.id, sessionId: session.id });
         throw paymentsUnavailable();
       }
       throw err;
@@ -158,6 +166,8 @@ export class PayLinksService {
         throw paymentsUnavailable("The payment page could not be reached to cancel the link. Try again in a minute.");
       }
       if (state === "complete") throw conflict("payment_state_conflict", DETAIL.link_already_paid);
+      // SEC-55: only a session Stripe says is expired may be closed here, or the customer could still pay a "cancelled" link.
+      if (state !== "expired") throw paymentsUnavailable("The link could not be cancelled yet. Try again in a minute.");
     }
     return this.callerTx.run(caller, async (tx) => {
       const rows = await tx.$queryRaw<Array<{ r: unknown }>>`SELECT app_close_card_payment(${paymentId}::uuid, 'cancelled') AS r`;

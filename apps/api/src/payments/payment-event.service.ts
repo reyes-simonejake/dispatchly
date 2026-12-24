@@ -1,6 +1,7 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { Inject, Injectable, Logger } from "@nestjs/common";
 import { decidePaymentEvent, type PaymentProviderEvent, type StripeHandledEventType } from "@dispatchly/shared";
 import { DbContextService } from "../db/db-context.service.js";
+import { PAYMENT_MESSAGE_PORT, type PaymentMessagePort } from "./payment-message.js";
 import { ApplyResult, BeginResult, decisionJson, eventFacts, refusedCheck, targetFromBegin } from "./payment-db.js";
 
 /** What happened to one verified event. Logged with the event id and type only. */
@@ -32,16 +33,21 @@ export class DecisionRefusedError extends Error {
 export class PaymentEventService {
   private readonly log = new Logger(PaymentEventService.name);
 
-  constructor(private readonly db: DbContextService) {}
+  constructor(
+    private readonly db: DbContextService,
+    @Inject(PAYMENT_MESSAGE_PORT) private readonly messages: PaymentMessagePort,
+  ) {}
 
   async process(eventId: string, type: StripeHandledEventType, event: PaymentProviderEvent): Promise<PaymentEventOutcome> {
     const facts = JSON.stringify(eventFacts(event));
+    let companyId: string | null = null;
     let decided: { action: string; reason: string | null; anomaly: string | null } | null = null;
     try {
       const outcome = await this.db.runWithoutContext(async (tx): Promise<PaymentEventOutcome> => {
         const begun = await tx.$queryRaw<Array<{ r: unknown }>>`SELECT app_payment_event_begin('stripe', ${eventId}, ${type}, ${facts}::jsonb) AS r`;
         const found = BeginResult.parse(begun[0]?.r);
         if (found.result !== "found") return found;
+        companyId = found.companyId;
         const decision = decidePaymentEvent(event, targetFromBegin(found));
         decided = { action: decision.action, reason: decision.action === "NOOP" ? decision.reason : null, anomaly: decision.anomaly?.kind ?? null };
         const applied = await tx.$queryRaw<Array<{ r: unknown }>>`SELECT app_payment_event_apply(${eventId}, ${JSON.stringify(decisionJson(decision))}::jsonb) AS r`;
@@ -58,6 +64,11 @@ export class PaymentEventService {
         };
       });
       this.log.log({ msg: "payment event", eventId, type, ...summary(outcome) });
+      if (outcome.result === "applied" && outcome.action === "PAYMENT_SUCCEEDED" && outcome.paymentId !== null && companyId !== null) {
+        // After the commit and never awaited: a slow Redis must not hold up Stripe. A lost job is caught up by the next sweep.
+        const { paymentId } = outcome;
+        void this.messages.enqueue({ companyId, paymentId }).catch(() => this.log.warn({ msg: "payment message not queued (the sweep will write it)", paymentId }));
+      }
       return outcome;
     } catch (err) {
       const check = refusedCheck(err);

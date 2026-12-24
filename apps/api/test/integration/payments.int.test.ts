@@ -11,8 +11,12 @@ import request from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { DbContextService } from "../../src/db/db-context.service.js";
 import { refusedCheck } from "../../src/payments/payment-db.js";
+import { PAYMENT_MESSAGE_PORT, type PaymentMessageData, PaymentMessagesService } from "../../src/payments/payment-message.js";
 import { PAYMENT_PROVIDER } from "../../src/payments/payment-provider.js";
 import { PaymentSweeper } from "../../src/payments/payment-sweeper.service.js";
+import { toProviderError } from "../../src/payments/stripe-payment-provider.js";
+import { WebhooksController } from "../../src/payments/webhooks.controller.js";
+import { RATE_LIMIT } from "../../src/common/rate-limit.guard.js";
 import { QUEUE_PORT } from "../../src/queue/queue.port.js";
 import { checkoutSession, FakePaymentProvider, fakeStripeKey, fakeWebhookSecret, nowSeconds, refundObject, signature, signHeader, stripeEvent, stripeId } from "../support/fake-stripe.js";
 import { bootApp } from "./app.js";
@@ -21,6 +25,11 @@ import { cleanup, emailOf, F, id, ownerClient, PASSWORD, seedFixtures } from "./
 
 const owner: PrismaClient = ownerClient();
 const provider = new FakePaymentProvider();
+/** Records the message jobs (no Redis). */
+const messages = { jobs: [] as PaymentMessageData[], fail: false, async enqueue(d: PaymentMessageData) {
+  if (this.fail) throw new Error("redis down");
+  this.jobs.push(d);
+} };
 const secret = fakeWebhookSecret();
 const ON = { STRIPE_SECRET_KEY: fakeStripeKey(), STRIPE_WEBHOOK_SECRET: secret, PAYMENT_RETURN_URL: "https://app.example.test/pay" };
 let app: INestApplication;
@@ -108,7 +117,7 @@ async function paidByCard() {
 
 beforeAll(async () => {
   await seedFixtures(owner);
-  ({ app, close } = await bootApp((b) => b.overrideProvider(QUEUE_PORT).useValue(new FakeQueue()).overrideProvider(PAYMENT_PROVIDER).useValue(provider), ON));
+  ({ app, close } = await bootApp((b) => b.overrideProvider(QUEUE_PORT).useValue(new FakeQueue()).overrideProvider(PAYMENT_PROVIDER).useValue(provider).overrideProvider(PAYMENT_MESSAGE_PORT).useValue(messages), ON));
   for (const [who, name] of [["admin", "Ana Admin"], ["mgrA", "Mia Manager A"], ["mgrB", "Max Manager B"], ["staff1", "Sam Staff One"], ["sub", "Subi Crew"]] as const) {
     tokens[who] = (await http().post("/auth/login").send({ email: emailOf(name), password: PASSWORD, companySlug: F.slug }).expect(200)).body.accessToken;
   }
@@ -125,7 +134,11 @@ beforeAll(async () => {
     ],
   });
 });
-beforeEach(() => provider.reset());
+beforeEach(() => {
+  provider.reset();
+  messages.jobs = [];
+  messages.fail = false;
+});
 afterAll(async () => {
   await close?.();
   await cleanup(owner);
@@ -188,6 +201,7 @@ describe("pay links", () => {
     await link("mgrA", slow.id, key).expect(503);
     const pending = await owner.payment.findFirstOrThrow({ where: { invoiceId: slow.id } });
     expect(pending).toMatchObject({ status: "PENDING", providerRef: null });
+    await new Promise((r) => setTimeout(r, 1_100)); // SEC-56: a later retry must still send Stripe the same request
     expect((await link("mgrA", slow.id, key).expect(201)).body.paymentId).toBe(pending.id);
   });
 
@@ -198,6 +212,10 @@ describe("pay links", () => {
     provider.sessionState = "complete";
     expect((await post("mgrA", `/payments/${l.paymentId}/cancel-link`).expect(409)).body.code).toBe("payment_state_conflict");
     provider.sessionState = "open";
+    provider.expireFails = true; // SEC-55: Stripe still has it open, so the payment must stay open here too
+    await post("mgrA", `/payments/${l.paymentId}/cancel-link`).expect(503);
+    expect((await stored(l.paymentId)).status).toBe("PENDING");
+    provider.expireFails = false;
     expect(Payment.parse((await post("mgrA", `/payments/${l.paymentId}/cancel-link`).expect(200)).body).status).toBe("FAILED");
     await post("mgrA", `/payments/${l.paymentId}/cancel-link`).expect(200);
     expect(await audits(l.paymentId)).toEqual(["payment_link.created", "payment_link.cancelled"]);
@@ -301,6 +319,15 @@ describe("the Stripe webhook", () => {
   it("SEC-47: a 40 KB signed event passes the front door, 257 KB does not", async () => {
     await deliver(stripeEvent("customer.created", { id: "cus_1", pad: "x".repeat(40_000) })).expect(200);
     await deliver(stripeEvent("customer.created", { id: "cus_1", pad: "x".repeat(257 * 1024) })).expect(413);
+  });
+
+  it("SEC-58: other spellings of the path are counted too, and apply nothing", async () => {
+    const one = await http().post("/Webhooks/Stripe/").set("Content-Type", "application/json").send("{}");
+    expect(one.status).toBe(400);
+    const rest = await Promise.all(Array.from({ length: 20 }, () => http().post("/Webhooks/Stripe/").send({})));
+    expect(rest.every((r) => r.status === 400)).toBe(true);
+    const guard = Reflect.getMetadata(RATE_LIMIT, WebhooksController.prototype.stripe);
+    expect(guard).toEqual({ limit: 600, windowSec: 60, onDown: "closed" });
   });
 
   it("SEC-44: the database refuses a credit the stored event does not support", async () => {
@@ -420,6 +447,29 @@ describe("refunds", () => {
     expect(await audits(failed.id)).toEqual(["refund.requested", "refund.refused"]);
   });
 
+  it("SEC-54: a rejected Stripe key on a retry never says the refund failed", async () => {
+    const l = await paidByCard();
+    const key = randomUUID();
+    provider.next = "timeout";
+    const first = await refund("admin", l.paymentId, 200_000, key).expect(202);
+    const real = provider.createRefund;
+    provider.createRefund = () => Promise.reject(toProviderError({ type: "StripeAuthenticationError", statusCode: 401 }));
+    try {
+      expect((await refund("admin", l.paymentId, 200_000, key).expect(202)).body).toMatchObject({ id: first.body.id, status: "PENDING" });
+    } finally {
+      provider.createRefund = real;
+    }
+  });
+
+  it("SEC-59: one key used at once on two payments refunds one of them", async () => {
+    const [one, two] = [await paidByCard(), await paidByCard()];
+    const key = randomUUID();
+    const got = await Promise.all([refund("admin", one.paymentId, 100, key), refund("admin", two.paymentId, 100, key)]);
+    expect(got.map((r) => [r.status, r.body.code ?? null]).sort()).toEqual([[201, null], [422, "idempotency_key_reused"]]);
+    expect(got.find((r) => r.status === 422)!.body.code).toBe("idempotency_key_reused");
+    expect(provider.refundsCreated).toHaveLength(1);
+  });
+
   it("a cash refund settles at once and reopens the balance", async () => {
     const inv = await invoice();
     const paid = await manual("admin", inv.id, inv.total).expect(201);
@@ -437,6 +487,35 @@ describe("refunds", () => {
     const key = randomUUID();
     await refund("admin", one.paymentId, 100, key).expect(201);
     expect((await refund("admin", two.paymentId, 100, key).expect(422)).body.code).toBe("idempotency_key_reused");
+  });
+});
+
+describe("the payment received message", () => {
+  const rows = (invoiceId: string) => owner.message.findMany({ where: { invoiceId, kind: "PAYMENT_RECEIVED" } });
+
+  it("is queued once per payment after the webhook, and written once", async () => {
+    const l = await paidByCard();
+    expect(messages.jobs).toEqual([{ companyId: F.company, paymentId: l.paymentId }]);
+    const svc = app.get(PaymentMessagesService);
+    expect([await svc.write(F.company, l.paymentId), await svc.write(F.company, l.paymentId)]).toEqual([true, false]);
+    expect(await rows(l.inv.id)).toMatchObject([{ channel: "SMS", status: "SENT", recipientCustomerId: CUST.a, recipientMasked: "*** *** 0041" }]);
+  });
+
+  it("a full Redis outage does not fail the webhook, and the sweep writes the message later", async () => {
+    messages.fail = true;
+    const l = await paidByCard();
+    expect(await rows(l.inv.id)).toEqual([]);
+    await app.get(PaymentMessagesService).catchUp();
+    await app.get(PaymentMessagesService).catchUp();
+    expect(await rows(l.inv.id)).toHaveLength(1);
+  });
+
+  it("is not written for an unpaid link or for another company", async () => {
+    const open = await linked();
+    const paid = await paidByCard();
+    const svc = app.get(PaymentMessagesService);
+    expect(await svc.write(F.company, open.paymentId)).toBe(false);
+    expect(await svc.write(F.otherCompany, paid.paymentId)).toBe(false);
   });
 });
 
@@ -475,6 +554,20 @@ describe("the sweeper (SEC-45, SEC-50)", () => {
     expect([await status(0), await status(1), await status(2)]).toEqual(["SUCCEEDED", "SUCCEEDED", "FAILED"]);
     await sweep(); // nothing left to do
     expect(await owner.refund.count({ where: { id: { in: made } } })).toBe(3);
+  });
+
+  it("finds a link past its expiry by itself, once the database can list them (PR #112)", async () => {
+    const [{ ok }] = await owner.$queryRaw<[{ ok: boolean }]>`SELECT to_regprocedure('app_card_links_past_expiry(timestamptz,integer)') IS NOT NULL AS ok`;
+    const l = await linked();
+    await owner.$transaction([
+      owner.$executeRaw`SET LOCAL session_replication_role = replica`,
+      owner.$executeRaw`UPDATE "payments" SET "createdAt" = now() - interval '25 hours', "providerExpiresAt" = now() - interval '1 hour' WHERE "id" = ${l.paymentId}::uuid`,
+    ]);
+    provider.sessionState = "expired";
+    provider.events = [stripeEvent("checkout.session.expired", checkoutSession(l.session, l.inv.total, l.intent, { payment_status: "unpaid", payment_intent: null }))];
+    const report = await sweep();
+    expect(report.expiredLinksChecked).toBe(ok ? 1 : 0);
+    expect((await stored(l.paymentId)).status).toBe(ok ? "FAILED" : "PENDING");
   });
 
   it("reads a session at Stripe and applies Stripe's own event for that session only", async () => {
@@ -524,8 +617,12 @@ describe("payments off (no Stripe keys)", () => {
       const server = off.app.getHttpServer();
       const token = (await request(server).post("/auth/login").send({ email: emailOf("Ana Admin"), password: PASSWORD, companySlug: F.slug }).expect(200)).body.accessToken;
       const inv = await invoice();
+      const card = await paidByCard();
       const send = (path: string, body: object) => request(server).post(path).set("Authorization", `Bearer ${token}`).set("Idempotency-Key", randomUUID()).send(body);
       expect((await send(`/invoices/${inv.id}/payment-link`, {}).expect(503)).body.code).toBe("payments_unavailable");
+      // SEC-57: refused, and no refund is kept to be sent later
+      await send(`/payments/${card.paymentId}/refunds`, { amountMinor: 100, reason: "Customer was not happy" }).expect(503);
+      expect(await owner.refund.count({ where: { paymentId: card.paymentId } })).toBe(0);
       await request(server).post("/webhooks/stripe").set("Content-Type", "application/json").send("{}").expect(503);
       await send(`/invoices/${inv.id}/payments`, { method: "CASH", amountMinor: 100, receivedAt: new Date(Date.now() - 60_000).toISOString() }).expect(201);
       expect(await owner.payment.count({ where: { invoiceId: inv.id, method: "CARD" } })).toBe(0);

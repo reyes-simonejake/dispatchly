@@ -12,8 +12,11 @@ import {
 /** One Stripe call never holds a request longer than this (the SDK retries once, reusing the same idempotency key). */
 export const STRIPE_TIMEOUT_MS = 15_000;
 
-/** Stripe error types that mean "Stripe answered and did not do it". Everything else is an unknown outcome (§7 refund step 4). */
-const REFUSED_TYPES = new Set(["StripeInvalidRequestError", "StripeCardError", "StripeAuthenticationError", "StripePermissionError"]);
+/**
+ * Stripe error types that mean "Stripe answered and did not do it". Everything else is an unknown outcome (§7 refund step 4). An auth or
+ * permission error is NOT here (SEC-54): it says nothing about an earlier try with the same key that may have gone through.
+ */
+const REFUSED_TYPES = new Set(["StripeInvalidRequestError", "StripeCardError"]);
 
 /** Pure. Reduces any thrown value to a ProviderError holding only the type, the code and the request id (never `raw`, never the message). */
 export function toProviderError(err: unknown): ProviderError {

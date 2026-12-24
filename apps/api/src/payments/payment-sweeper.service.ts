@@ -114,7 +114,7 @@ export class PaymentSweeper {
     const links = await this.db.runWithoutContext(async (tx) => {
       const exists = await tx.$queryRaw<Array<{ ok: boolean }>>`SELECT to_regprocedure(${EXPIRED_LINKS_FUNCTION}) IS NOT NULL AS "ok"`;
       if (exists[0]?.ok !== true) return [];
-      return tx.$queryRaw<Array<{ paymentId: string; sessionId: string }>>`SELECT t."paymentId"::text AS "paymentId", t."sessionId" FROM app_card_links_past_expiry(${now}::timestamptz, 50) AS t`;
+      return tx.$queryRaw<Array<{ paymentId: string; sessionId: string }>>`SELECT t."paymentId"::text AS "paymentId", t."sessionId" FROM app_card_links_past_expiry(${now}::timestamptz, 200) AS t`;
     });
     for (const link of links) await this.resolveSession(link.sessionId);
     return links.length;

@@ -137,6 +137,19 @@ function isLiveInvoicePerJob(e: ErrorLike): boolean {
   return e.meta?.modelName === "Invoice" && onJob;
 }
 
+const KEY_REUSED: MappedDbError = {
+  status: 422,
+  title: "Unprocessable Content",
+  detail: "This Idempotency-Key was already used for a different request. Use a new key for a new action.",
+  code: "idempotency_key_reused",
+};
+
+/** 23505 on payments_idempotency_key / refunds_idempotency_key: one key used at the same moment on two targets (SEC-59). */
+function isIdempotencyKey(e: ErrorLike): boolean {
+  if (mentions(e, "payments_idempotency_key") || mentions(e, "refunds_idempotency_key")) return true;
+  return Array.isArray(e.meta?.target) && e.meta.target.includes("idempotencyKey");
+}
+
 /** The definer functions' refusal with no further text (`not allowed`), never the longer "not allowed to ..." messages. */
 function isBareNotAllowed(e: ErrorLike): boolean {
   if (e.meta?.message === "not allowed") return true;
@@ -196,6 +209,11 @@ export function mapDatabaseError(err: unknown): MappedDbError | null {
     return { status: 503, title: "Service Unavailable", detail: "The database is unavailable. Try again shortly.", code: "db_unavailable" };
   }
 
+  // The database could not be reached at all (no P-code on this class).
+  if (e.name === "PrismaClientInitializationError") {
+    return { status: 503, title: "Service Unavailable", detail: "The database is unavailable. Try again shortly.", code: "db_unavailable" };
+  }
+
   const state = extractSqlState(err) ?? commitTimeTriggerState(e);
   if (!state) return null;
   const message = messageOf(e);
@@ -230,6 +248,7 @@ export function mapDatabaseError(err: unknown): MappedDbError | null {
       if (isLiveInvoicePerJob(e)) {
         return { status: 409, title: "Conflict", detail: "This job already has an invoice. Open it, or void it first to make a new one.", code: "job_has_invoice" };
       }
+      if (isIdempotencyKey(e)) return KEY_REUSED;
       return { status: 409, title: "Conflict", detail: "A record with the same unique value already exists.", code: "unique_violation" };
     case "23503": {
       // Postgres reports a RESTRICT on deleting a parent as 23503 too ("update or delete on table ..."), not 23001.
@@ -254,7 +273,7 @@ export function mapDatabaseError(err: unknown): MappedDbError | null {
     case "22023": {
       // app_open_card_payment (SEC-43): the key belongs to another request, invoice or body. Same answer as the API's own check.
       if (/idempotency key reused/i.test(message)) {
-        return { status: 422, title: "Unprocessable Content", detail: "This Idempotency-Key was already used for a different request. Use a new key for a new action.", code: "idempotency_key_reused" };
+        return KEY_REUSED;
       }
       if (/nothing to override/i.test(message)) {
         return { status: 409, title: "Conflict", detail: "There is no conflict to override any more. Try the booking again.", code: "nothing_to_override" };

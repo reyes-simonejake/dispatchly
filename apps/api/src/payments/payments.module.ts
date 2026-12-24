@@ -6,6 +6,7 @@ import { InvoicePaymentsController } from "./invoice-payments.controller.js";
 import { ManualPaymentsService } from "./manual-payments.service.js";
 import { PayLinksService } from "./pay-links.service.js";
 import { PaymentEventService } from "./payment-event.service.js";
+import { PAYMENT_MESSAGE_PORT, PaymentMessageProducer, PaymentMessagesService } from "./payment-message.js";
 import { DisabledPaymentProvider, PAYMENT_PROVIDER, type PaymentProvider } from "./payment-provider.js";
 import { PaymentSweeper } from "./payment-sweeper.service.js";
 import { PaymentWorker } from "./payment-worker.service.js";
@@ -30,6 +31,9 @@ export function createPaymentProvider(config: Pick<AppConfig, "PAYMENTS_ENABLED"
     ManualPaymentsService,
     PayLinksService,
     PaymentEventService,
+    PaymentMessageProducer,
+    PaymentMessagesService,
+    { provide: PAYMENT_MESSAGE_PORT, useExisting: PaymentMessageProducer },
     PaymentSweeper,
     PaymentWorker,
     ReconciliationService,

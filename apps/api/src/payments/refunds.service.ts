@@ -77,7 +77,7 @@ export class RefundsService {
     if (!prepared.callProvider) return { status: refundStatusCode(refund, isCard), refund: toRefund(refund) };
 
     if (!this.config.PAYMENTS_ENABLED) {
-      // Stripe is not configured: the refund stays PENDING (nothing was sent); the sweeper fails it after 24 hours if it never goes out.
+      // A replay of a refund made while payments were on: it stays PENDING. A new one is refused in `prepare`, before any row exists.
       throw paymentsUnavailable("Card refunds are not available right now. Try again later with the same request.");
     }
     try {
@@ -124,6 +124,9 @@ export class RefundsService {
     const isCard = payment.method === "CARD";
     if (isCard && payment.providerIntentRef === null) throw conflict("payment_not_refundable", "This card payment has no provider record to refund against. Refund it at the provider and record it there.");
 
+    // SEC-57: never keep a refund we said we could not make; it would be sent later, once the keys are back.
+    if (isCard && !this.config.PAYMENTS_ENABLED) throw paymentsUnavailable("Card refunds are not available right now. Nothing was refunded.");
+
     const refund = await tx.refund.create({
       data: {
         companyId: caller.principal.companyId,
@@ -137,6 +140,10 @@ export class RefundsService {
         idempotencyKey: key,
         requestHash: hash,
       },
+    }).catch((err: unknown) => {
+      // SEC-59: the same key used at the same moment on another payment (refunds_idempotency_key; a new row has no other unique value).
+      if (typeof err === "object" && err !== null && (err as { code?: unknown }).code === "P2002") throw idempotencyKeyReused();
+      throw err;
     });
     await this.audit.record({
       action: "CREATE",
