@@ -116,3 +116,60 @@ Paths are under `apps/api/src/`.
 - The BullMQ schedule running on Redis; I called the sweeper directly.
 - The two parts that are not built: the "payment received" message and the expired-link sweep.
 - `race-check.ts` from PR #107, and a line-by-line verdict on that PR.
+
+---
+
+## Re-check addendum, 2026-12-25 (PR #111 at `683535e`, fixes in `99f15e0`)
+
+**Verdict: MERGE**, after PR #107 and PR #112. No Critical, High or Medium finding is open. The paths that could move money twice are closed. What remains is Low or Info; the SEC-59 rest is one line and worth adding to this PR.
+
+| ID | Status | What I ran |
+|---|---|---|
+| SEC-54 | **fixed** | Timeout, then 403 on the retry: 202 and PENDING. A second refund above the balance: 422. After a sweep: one refund sent, one stored. |
+| SEC-55 | **fixed** | Stripe refuses to expire (invalid request, and permission) with the session still open: 503, payment still PENDING, cash refused (409), and the later card payment credits the invoice. |
+| SEC-56 | **fixed** | Real SDK 23.4.0 against a local server that refuses changed parameters: 503, then 201 after 1.2 s. |
+| SEC-57 | **fixed** | Payments off: 503 and no refund row. A replay of a refund made while payments were on still answers 503 and stays PENDING, which is right. |
+| SEC-58 | **fixed** | 650 requests on a variant: 600 x 400, then 429. All spellings share one counter. |
+| SEC-59 | **partly fixed** | Refunds and manual payments: 422 in 6 of 6 races each. **Pay links: still 409 `unique_violation`** in 6 of 6. See below. |
+| SEC-60 | **fixed** | Database unreachable: 503 twice, then the event applied on redelivery. A refused Checkout URL: 503. |
+
+### [LOW] SEC-59, the rest: pay links are not covered
+- **Where:** `apps/api/src/common/db-errors.ts:148` (`isIdempotencyKey`).
+- **Why:** the pay link uses `$queryRaw`, so the error is P2010 with no `target` and no index name. Its text is `Key ("companyId", "createdById", "idempotencyKey")=(...) already exists.` Manual payments are covered by their own P2002 catch.
+- **Effect:** wrong code only. One link is made, the other request is refused.
+- **Fix (tested, 8 of 8 races gave 422):** add as the first line of `isIdempotencyKey`:
+  `if (/Key \([^)]*"idempotencyKey"\)=/.test(messageOf(e))) return true;`
+
+### [LOW] SEC-61 (new): the expired-link sweep can miss a paid session (CWE-754, A10:2025)
+- **Where:** `apps/api/src/payments/stripe-payment-provider.ts:97-99` (`listRecentEvents`: newest 100 events, last 3 days, first page only); `payment-sweeper.service.ts:117` (oldest 200 links each run).
+- **Scenario:** webhooks are lost in an outage. A customer paid, but over 100 newer `checkout.session.completed` events exist on the Stripe account (a link is swept only about 24 hours after it was made), or the event is over 3 days old. The sweep finds no event and leaves the payment PENDING, with only a count in the log. The next pay-link request closes it as `expired` and makes a new link, so the customer can pay twice. If 200 such links build up, they fill every run and newer links are never checked.
+- **Reproduced:** with the event at position 101 the invoice stayed SENT and a new link was made (201). With 200 stuck rows, a payable link was not reached. The normal case works: a paid session with a lost webhook was credited.
+- **Fix:** read every page and use Stripe's 30-day event history:
+  `const since = Math.floor(Date.now() / 1000) - 30 * 24 * 3600;`
+  `return (await this.stripe.events.list({ type, limit: 100, created: { gte: since } }).autoPagingToArray({ limit: 10_000 })) as unknown[];`
+  Also log a warning with the payment id when a session is `complete` and no event is found. I have not run this fix.
+- **Gate:** follow-up; it needs an outage first.
+
+### [INFO] SEC-62 (new): the message catch-up can miss a late payment
+- **Where:** `apps/api/src/payments/payment-message.ts:118`. It filters on `paidAt`, which is Stripe's event time. An event delivered more than 48 hours late while Redis is down never gets its message (reproduced). No money or security effect.
+- **Fix:** filter on `p."updatedAt"` instead of `p."paidAt"`; the dedupe key already prevents a second message.
+
+### What is new, and held
+- **SYSTEM use:** the webhook request never becomes SYSTEM. Only the queue job and the catch-up do, one company at a time, and they only read the payment and insert into `messages`. This does not break the "never SYSTEM for payment events" rule.
+- **Forged queue jobs:** another company's id with a real payment id wrote nothing; a malformed job was refused by the schema.
+- **Once only:** the same event twice gave one message; five concurrent writes gave one row.
+- **Personal data:** the job holds two ids; the row holds a masked recipient; the captured logs had no name, phone or secret. RLS lets only ADMIN and the city's manager read the row.
+- **Fire and forget:** with a Redis that accepts connections but never answers, the webhook returned 200 in 36 ms.
+- **`refund.create` catch:** it treats every P2002 as key reuse. That is correct today, because a new row has no other unique value.
+- **PR #112 function:** no-context gate, clamped clock and limit, fixed `search_path`, execute granted to `dispatchly_app` only.
+
+### How it was verified
+- Scratch copy of `683535e` with the `prisma/` changes of #107 and #112, on throwaway containers (removed), API logged in as `dispatchly_api`.
+- `payments.int.test.ts` 38 of 38; all API unit tests 611 of 611; typecheck clean; `openapi` 4 of 4; `verify.ts` 227 of 227.
+- `security-rls` and `invoices` fail 4 tests with #107's migration and this branch's old test files, and pass (62 and 37) with the test files from #107. So #107 must merge first.
+
+### Not checked
+- Real Stripe, as before.
+- The other integration files. Several use the default Redis address, which is a protected container.
+- The repeatable schedule firing on its own; I called the sweep and catch-up directly.
+- `race-check.ts`, and how a customer erasure treats the text of these messages.
