@@ -31,6 +31,7 @@ Cause: `secret-scan`, 4 gitleaks findings. `dependency-review` and `no-local-sto
 **Contract changes:** none
 **Needs from other roles:** owner: fix GitHub billing, then re-run checks. frontend: see `handoffs/2026-12-25-devops-to-frontend-typescript7.md`.
 **Risks / open questions:**
-- Full `pnpm audit` shows 1 high, `deepmerge-ts` below 8.0.0 (GHSA-ggr8-5vv4-36mx), through the Prisma CLI's config loader. The production audit is clean and no request input reaches it. Neither open Dependabot PR changes it.
+- Full `pnpm audit` shows 1 high, `deepmerge-ts` below 8.0.0 (GHSA-ggr8-5vv4-36mx), through the Prisma CLI's config loader. The production audit is clean and no request input reaches it. Neither open Dependabot PR changes it. GitHub's Dependabot alert 2 is this advisory and labels its scope `runtime`.
+- `main` has no branch protection, so a red check does not block a merge (see PR #99).
 - Not done: a gitleaks rule for `whsec_` values (item 4 of the 2026-12-19 backend handoff); the default rules cover `sk_` and `rk_`.
 - Seen, not changed: the load-balanced stack runs two replicas with local photo storage, a read-only filesystem and no shared `STORAGE_SIGNING_SECRET`, so photo upload there is unlikely to work (untested).
