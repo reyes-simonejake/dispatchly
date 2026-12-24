@@ -17,6 +17,11 @@ x-api-env: &api-env
   JWT_ACCESS_SECRET: ${LB_JWT_ACCESS_SECRET:?run pnpm lb:up}
   JWT_REFRESH_SECRET: ${LB_JWT_REFRESH_SECRET:?run pnpm lb:up}
   CORS_ORIGINS: ${LB_CORS_ORIGINS:-http://localhost:5173}
+  # Card payments (Stripe test mode) are off unless you add the LB_ values to .env.lb; an empty value counts as unset.
+  STRIPE_SECRET_KEY: ${LB_STRIPE_SECRET_KEY:-}
+  STRIPE_WEBHOOK_SECRET: ${LB_STRIPE_WEBHOOK_SECRET:-}
+  STRIPE_WEBHOOK_TOLERANCE_SECONDS: ${LB_STRIPE_WEBHOOK_TOLERANCE_SECONDS:-}
+  PAYMENT_RETURN_URL: ${LB_PAYMENT_RETURN_URL:-}
   # Exactly one proxy (nginx) in front. nginx overwrites X-Forwarded-For with the real peer address.
   TRUST_PROXY: "1"
 
