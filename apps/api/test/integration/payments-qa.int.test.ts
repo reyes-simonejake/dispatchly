@@ -341,7 +341,7 @@ describe("refunds up to and over the balance (cases 15, 16)", () => {
   });
 
   /** QA-4B-02: the duplicate check compares amounts of every received card payment and ignores what was refunded. */
-  it.fails("QA-4B-02: paid by card, fully refunded, paid by card again: reconciliation is MATCHED, not DUPLICATE", async () => {
+  it("QA-4B-02: paid by card, fully refunded, paid by card again: reconciliation is MATCHED, not DUPLICATE", async () => {
     const first = await h.paidByCard();
     const made = await h.refund("admin", first.paymentId, first.inv.total).expect(201);
     await h.deliver(h.refundEvent(first, provider.refunds.get(made.body.id)!.id, first.inv.total)).expect(200);
@@ -557,7 +557,7 @@ describe("roles, cities and companies", () => {
 
 describe("date filters at the edge", () => {
   /** QA-4B-03: the day after 9999-12-31 is year 10000, which the query engine cannot take. */
-  it.fails("QA-4B-03: the last day the schema accepts answers 200 or 400, never 500", async () => {
+  it("QA-4B-03: the last day the schema accepts answers 200 or 400, never 500", async () => {
     expect((await h.get("admin", "/payments?to=9999-12-31")).status).toBeLessThan(500);
     expect((await h.get("admin", "/reconciliation?from=9999-12-01&to=9999-12-31")).status).toBeLessThan(500);
   });
