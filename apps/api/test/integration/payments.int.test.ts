@@ -470,6 +470,14 @@ describe("refunds", () => {
     expect(provider.refundsCreated).toHaveLength(1);
   });
 
+  it("SEC-59: one key used at once for links on two invoices makes one link", async () => {
+    const [one, two] = [await invoice(), await invoice()];
+    const key = randomUUID();
+    const got = await Promise.all([link("mgrA", one.id, key), link("mgrA", two.id, key)]);
+    expect(got.map((r) => [r.status, r.body.code ?? null]).sort()).toEqual([[201, null], [422, "idempotency_key_reused"]]);
+    expect(await owner.payment.count({ where: { invoiceId: { in: [one.id, two.id] } } })).toBe(1);
+  });
+
   it("a cash refund settles at once and reopens the balance", async () => {
     const inv = await invoice();
     const paid = await manual("admin", inv.id, inv.total).expect(201);
@@ -506,6 +514,17 @@ describe("the payment received message", () => {
     const l = await paidByCard();
     expect(await rows(l.inv.id)).toEqual([]);
     await app.get(PaymentMessagesService).catchUp();
+    await app.get(PaymentMessagesService).catchUp();
+    expect(await rows(l.inv.id)).toHaveLength(1);
+  });
+
+  it("SEC-62: a payment whose event came days late still gets its message", async () => {
+    messages.fail = true;
+    const l = await paidByCard();
+    await owner.$transaction([
+      owner.$executeRaw`SET LOCAL session_replication_role = replica`,
+      owner.$executeRaw`UPDATE "payments" SET "paidAt" = now() - interval '4 days' WHERE "id" = ${l.paymentId}::uuid`,
+    ]);
     await app.get(PaymentMessagesService).catchUp();
     expect(await rows(l.inv.id)).toHaveLength(1);
   });

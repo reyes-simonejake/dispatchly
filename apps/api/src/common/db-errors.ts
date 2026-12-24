@@ -146,6 +146,8 @@ const KEY_REUSED: MappedDbError = {
 
 /** 23505 on payments_idempotency_key / refunds_idempotency_key: one key used at the same moment on two targets (SEC-59). */
 function isIdempotencyKey(e: ErrorLike): boolean {
+  // A raw query (pay links) reports only the columns: `Key ("companyId", "createdById", "idempotencyKey")=(...) already exists.`
+  if (/Key \([^)]*"idempotencyKey\\?"\)=/.test(messageOf(e))) return true;
   if (mentions(e, "payments_idempotency_key") || mentions(e, "refunds_idempotency_key")) return true;
   return Array.isArray(e.meta?.target) && e.meta.target.includes("idempotencyKey");
 }

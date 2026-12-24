@@ -101,9 +101,9 @@ export class FakePaymentProvider implements PaymentProvider {
     this.fail();
     return this.sessionState;
   }
-  async listRecentEvents(): Promise<unknown[]> {
+  async findEvent(_type: string, match: (event: unknown) => boolean): Promise<unknown> {
     this.fail();
-    return this.events;
+    return this.events.find(match) ?? null;
   }
   async createRefund(input: RefundInput): Promise<ProviderRefund> {
     this.refundsCreated.push(input);

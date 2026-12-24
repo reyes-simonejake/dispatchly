@@ -82,10 +82,11 @@ export interface PaymentProvider {
   expireCheckoutSession(sessionId: string): Promise<CheckoutSessionState>;
   retrieveCheckoutSessionState(sessionId: string): Promise<CheckoutSessionState>;
   /**
-   * The most recent events of one type (stripe.events.list), as raw JSON. The caller keeps only `livemode: false` events whose object is
+   * The newest event of one type that `match` accepts (stripe.events.list, page after page over the 30 days Stripe keeps, SEC-61), as raw
+   * JSON, or null. The caller accepts only `livemode: false` events whose object is
    * the session it asked about, then feeds them through the same signature-free but authenticated path (§6 step 5, SEC-45).
    */
-  listRecentEvents(type: string): Promise<unknown[]>;
+  findEvent(type: string, match: (event: unknown) => boolean): Promise<unknown>;
   /** stripe.refunds.create with idempotency key `refund:<refundId>`. */
   createRefund(input: RefundInput): Promise<ProviderRefund>;
   /** stripe.refunds.list({ payment_intent }): for the SEC-50 sweep of refunds that never got a reference. */
@@ -106,7 +107,7 @@ export class DisabledPaymentProvider implements PaymentProvider {
   retrieveCheckoutSessionState(): Promise<CheckoutSessionState> {
     return this.off();
   }
-  listRecentEvents(): Promise<unknown[]> {
+  findEvent(): Promise<unknown> {
     return this.off();
   }
   createRefund(): Promise<ProviderRefund> {

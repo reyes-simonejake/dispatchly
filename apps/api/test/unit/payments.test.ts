@@ -1,4 +1,5 @@
 /** Phase 4b payments: the pure pieces and the webhook's front door. The database and HTTP behaviour is in test/integration/payments.int.test.ts. */
+import Stripe from "stripe";
 import express from "express";
 import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
@@ -245,6 +246,23 @@ describe("sweeper and link rules", () => {
     const good = ev();
     expect(pickSessionEvent([null, ev({ livemode: true }), ev({}, "cs_test_2"), ev({ type: "checkout.session.completed" }), good], "checkout.session.expired", session)).toBe(good);
     expect(pickSessionEvent([ev({ livemode: undefined })], "checkout.session.expired", session)).toBeNull();
+  });
+  it("SEC-61: looks through every page of Stripe's events, 30 days back, and stops at the match", async () => {
+    const urls: URL[] = [];
+    const page = (n: number) => Array.from({ length: 100 }, (_, i) => ({ id: `evt_${n}_${i}`, object: "event" }));
+    const fetchFn = async (url: string | URL | Request) => {
+      urls.push(new URL(String(url)));
+      return new Response(JSON.stringify({ object: "list", url: "/v1/events", has_more: true, data: page(urls.length) }), { status: 200, headers: { "content-type": "application/json" } });
+    };
+    const p = new StripePaymentProvider(fakeStripeKey());
+    Object.assign(p, { stripe: new Stripe(fakeStripeKey(), { httpClient: Stripe.createFetchHttpClient(fetchFn as typeof fetch), telemetry: false }) });
+    expect(await p.findEvent("checkout.session.completed", (e) => (e as { id: string }).id === "evt_3_50")).toMatchObject({ id: "evt_3_50" });
+    expect(urls.map((u) => u.searchParams.get("starting_after"))).toEqual([null, "evt_1_99", "evt_2_99"]);
+    const since = Number(urls[0]!.searchParams.get("created[gte]"));
+    expect(Math.abs(nowSeconds() - 30 * 86_400 - since)).toBeLessThan(10);
+    urls.length = 0;
+    expect(await p.findEvent("checkout.session.completed", () => false)).toBeNull(); // gives up at the limit
+    expect(urls).toHaveLength(100);
   });
   it("a refund found at Stripe gets a stable event id and is dropped when it is for another payment", () => {
     const r = { id: "re_1", amountMinor: 100, currency: "php", status: "succeeded", paymentIntent: "pi_1", created: T, refundHint: A };

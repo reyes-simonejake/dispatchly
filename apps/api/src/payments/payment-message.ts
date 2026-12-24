@@ -15,7 +15,8 @@ export const PaymentMessageData = z.object({ companyId: Uuid, paymentId: Uuid })
 export type PaymentMessageData = z.infer<typeof PaymentMessageData>;
 /** One message per payment, however often the job runs. */
 export const paymentMessageDedupeKey = (paymentId: string) => `payment-received:${paymentId}`;
-/** How far back the catch-up looks for card payments whose message was never queued (Redis was down). */
+/** How far back the catch-up looks for card payments whose message was never queued (Redis was down). By when WE last changed the payment, not
+ * Stripe's `paidAt`: a webhook can arrive days late (SEC-62). */
 export const MESSAGE_CATCH_UP_HOURS = 48;
 const ENQUEUE_TIMEOUT_MS = 3_000;
 
@@ -115,9 +116,9 @@ export class PaymentMessagesService {
           tx.$queryRaw<Array<{ id: string }>>`
             SELECT p."id"::text AS "id" FROM "payments" p
              WHERE p."companyId" = ${companyId}::uuid AND p."method" = 'CARD' AND p."kind" = 'PAYMENT' AND p."status" IN ('SUCCEEDED', 'REFUNDED')
-               AND p."paidAt" >= ${since}::timestamptz AND p."providerIntentRef" IS NOT NULL
+               AND p."updatedAt" >= ${since}::timestamptz AND p."providerIntentRef" IS NOT NULL
                AND NOT EXISTS (SELECT 1 FROM "messages" m WHERE m."companyId" = p."companyId" AND m."dedupeKey" = 'payment-received:' || p."id"::text)
-             ORDER BY p."paidAt" LIMIT 200`,
+             ORDER BY p."updatedAt" LIMIT 200`,
         );
         for (const { id } of missing) if (await this.write(companyId, id, now)) written += 1;
       } catch (err) {

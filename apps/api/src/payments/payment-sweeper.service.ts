@@ -126,9 +126,13 @@ export class PaymentSweeper {
       const state = await this.provider.retrieveCheckoutSessionState(sessionId);
       if (state === "open") return "open";
       const type = state === "expired" ? "checkout.session.expired" : "checkout.session.completed";
-      const picked = pickSessionEvent(await this.provider.listRecentEvents(type), type, sessionId);
+      const picked = await this.provider.findEvent(type, (e) => pickSessionEvent([e], type, sessionId) !== null);
       const n = picked === null ? null : normalizeStripeEvent(picked);
-      if (n === null || !n.ok) return "no_event";
+      if (n === null || !n.ok) {
+        // A finished session we cannot settle: a person must compare it with Stripe before a new link is made (SEC-61).
+        this.log.warn({ msg: "session finished at the provider but no usable event was found", sessionId, state });
+        return "no_event";
+      }
       await this.events.process(n.eventId, n.type, n.event);
       return "applied";
     } catch (err) {

@@ -12,6 +12,10 @@ import {
 /** One Stripe call never holds a request longer than this (the SDK retries once, reusing the same idempotency key). */
 export const STRIPE_TIMEOUT_MS = 15_000;
 
+/** Stripe keeps events for 30 days. A search reads at most this many (100 a page) before it gives up. */
+const EVENT_HISTORY_DAYS = 30;
+const EVENT_SEARCH_LIMIT = 10_000;
+
 /**
  * Stripe error types that mean "Stripe answered and did not do it". Everything else is an unknown outcome (§7 refund step 4). An auth or
  * permission error is NOT here (SEC-54): it says nothing about an earlier try with the same key that may have gone through.
@@ -95,11 +99,15 @@ export class StripePaymentProvider implements PaymentProvider {
     }
   }
 
-  async listRecentEvents(type: string): Promise<unknown[]> {
+  async findEvent(type: string, match: (event: unknown) => boolean): Promise<unknown> {
     try {
-      const since = Math.floor(Date.now() / 1000) - 3 * 24 * 3600;
-      const page = await this.stripe.events.list({ type, limit: 100, created: { gte: since } });
-      return page.data as unknown[];
+      const since = Math.floor(Date.now() / 1000) - EVENT_HISTORY_DAYS * 24 * 3600;
+      let seen = 0;
+      for await (const event of this.stripe.events.list({ type, limit: 100, created: { gte: since } })) {
+        if (match(event)) return event;
+        if (++seen >= EVENT_SEARCH_LIMIT) break;
+      }
+      return null;
     } catch (err) {
       throw toProviderError(err);
     }
