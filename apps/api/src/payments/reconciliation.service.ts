@@ -178,7 +178,7 @@ export class ReconciliationService {
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         skip: (query.page - 1) * query.pageSize,
         take: query.pageSize,
-        include: { invoice: { select: { number: true, customer: { select: { name: true } } } }, quote: { select: { customer: { select: { name: true } } } } },
+        include: { invoice: { select: { number: true, customer: { select: { name: true } } } }, quote: { select: { customer: { select: { name: true } } } }, refunds: { where: { status: "PENDING" }, select: { amountMinor: true } } },
       }),
       tx.payment.count({ where }),
     ]);
@@ -192,6 +192,7 @@ export class ReconciliationService {
           customerName: p.invoice?.customer?.name ?? p.quote?.customer?.name ?? "Customer",
           failureCode: failure.success ? failure.data : null,
           linkOpen: p.status === "PENDING" && p.method === "CARD" && p.providerExpiresAt !== null && p.providerExpiresAt.getTime() > now.getTime(),
+          pendingRefundMinor: p.refunds.reduce((sum, r) => sum + r.amountMinor, 0),
         };
       }),
       total,

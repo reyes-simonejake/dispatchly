@@ -143,6 +143,8 @@ export const PaymentListItem = Payment.extend({
   failureCode: PaymentFailureCode.nullable(),
   /** True while the pay link of a PENDING card payment is still open. */
   linkOpen: z.boolean(),
+  /** Refunds asked for and not settled yet (minor units). It is already taken off what can still be refunded. 0 when none. */
+  pendingRefundMinor: z.number().int().min(0),
 });
 export type PaymentListItem = z.infer<typeof PaymentListItem>;
 

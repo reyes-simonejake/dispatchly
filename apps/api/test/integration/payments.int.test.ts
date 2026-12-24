@@ -603,6 +603,21 @@ describe("the sweeper (SEC-45, SEC-50)", () => {
 });
 
 describe("lists and reconciliation", () => {
+  it("the payments list shows a refund still in progress, and nothing once it settles", async () => {
+    const l = await paidByCard();
+    const row = async () => paged(PaymentListItem.strict()).parse((await get("admin", "/payments").query({ invoiceId: l.inv.id }).expect(200)).body).items[0]!;
+    expect((await row()).pendingRefundMinor).toBe(0);
+    provider.next = "timeout";
+    const key = randomUUID();
+    await refund("admin", l.paymentId, 1_000, key).expect(202);
+    expect(await row()).toMatchObject({ status: "SUCCEEDED", pendingRefundMinor: 1_000 });
+    await owner.$transaction([
+      owner.$executeRaw`SET LOCAL session_replication_role = replica`,
+      owner.$executeRaw`UPDATE "refunds" SET "status" = 'FAILED' WHERE "paymentId" = ${l.paymentId}::uuid`,
+    ]);
+    expect((await row()).pendingRefundMinor).toBe(0);
+  });
+
   it("a manager sees own cities only, whatever cityId says; crew see nothing", async () => {
     const [a, b] = [await linked(F.cityA), await linked(F.cityB)];
     const list = await get("mgrA", "/payments").query({ pageSize: 100 }).expect(200);
