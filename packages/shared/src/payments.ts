@@ -979,7 +979,8 @@ export function reconcile(
   }
   for (const r of refunds) if (!paymentIds.has(r.paymentId)) add("REFUND_UNMATCHED", null, r.id, null, nonNeg(r.amountMinor));
 
-  // duplicates: the same provider object counted twice, or two equal card payments that together pay more than the total
+  // duplicates: the same provider object counted twice, or two equal card payments that together still hold more than the total
+  // (one refunded in full holds nothing: paying again after a refund is not a duplicate, QA-4B-02)
   const seen = new Map<string, string>();
   for (const p of counted) {
     for (const ref of [p.providerRef, p.providerIntentRef ?? null]) {
@@ -989,12 +990,13 @@ export function reconcile(
       else seen.set(ref, p.id);
     }
   }
-  const cards = counted.filter((p) => p.method === "CARD");
+  const held = (p: ReconcilePayment) => Math.max(0, nonNeg(p.amountMinor) - nonNeg(p.refundedMinor));
+  const cards = counted.filter((p) => p.method === "CARD" && held(p) > 0);
   for (let i = 0; i < cards.length; i++)
     for (let j = 0; j < i; j++) {
       const a = cards[j]!;
       const b = cards[i]!;
-      if (a.amountMinor === b.amountMinor && a.amountMinor + b.amountMinor > total && a.providerRef !== b.providerRef)
+      if (a.amountMinor === b.amountMinor && held(a) + held(b) > total && a.providerRef !== b.providerRef)
         add("DUPLICATE", b.id, null, null, nonNeg(b.amountMinor));
     }
 

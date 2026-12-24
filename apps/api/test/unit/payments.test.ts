@@ -10,6 +10,7 @@ import { linkExpiresAt, needsSession } from "../../src/payments/pay-links.servic
 import { refusedCheck } from "../../src/payments/payment-db.js";
 import { DecisionRefusedError, PaymentEventService } from "../../src/payments/payment-event.service.js";
 import { buildPaymentReceivedMessage } from "../../src/payments/payment-message.js";
+import { PaymentListQuery } from "@dispatchly/shared";
 import { DisabledPaymentProvider, ProviderError } from "../../src/payments/payment-provider.js";
 import { pickSessionEvent, sweptRefundEvent } from "../../src/payments/payment-sweeper.service.js";
 import { createPaymentProvider } from "../../src/payments/payments.module.js";
@@ -236,6 +237,16 @@ describe("the payment received message", () => {
     expect(mail.body).toContain("INV-000123");
     expect(buildPaymentReceivedMessage({ ...base, phone: "0917 444 0041" })).toMatchObject({ channel: "SMS", subject: null, recipientMasked: "*** *** 0041" });
     expect(buildPaymentReceivedMessage(base)).toMatchObject({ status: "SKIPPED", failureReason: expect.any(String) });
+  });
+});
+
+describe("reconciliation dates", () => {
+  it("QA-4B-03: the last day of year 9999 stays a date the database accepts", () => {
+    expect(utcDayRange("9999-12-01", "9999-12-31").lt.toISOString()).toBe("9999-12-31T23:59:59.999Z");
+  });
+  it("a date that does not exist is refused by the contract, not by the database", () => {
+    for (const from of ["2026-13-01", "2026-02-31", "2026-00-10"]) expect(PaymentListQuery.safeParse({ from }).success).toBe(false);
+    for (const from of ["2028-02-29", "9999-12-31"]) expect(PaymentListQuery.safeParse({ from }).success).toBe(true);
   });
 });
 

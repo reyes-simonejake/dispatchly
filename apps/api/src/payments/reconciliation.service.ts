@@ -24,9 +24,12 @@ import { anomalyNotFound, conflict, unprocessable } from "./payment-problems.js"
 
 const DAY_MS = 86_400_000;
 
+/** The last instant the database client can send (year 10000 is refused, QA-4B-03). */
+const LAST_INSTANT = Date.parse("9999-12-31T23:59:59.999Z");
+
 /** Pure. [from 00:00Z, to+1 00:00Z): the UTC days of a range, inclusive. */
 export function utcDayRange(from: string, to: string): { gte: Date; lt: Date } {
-  return { gte: new Date(`${from}T00:00:00.000Z`), lt: new Date(Date.parse(`${to}T00:00:00.000Z`) + DAY_MS) };
+  return { gte: new Date(`${from}T00:00:00.000Z`), lt: new Date(Math.min(Date.parse(`${to}T00:00:00.000Z`) + DAY_MS, LAST_INSTANT)) };
 }
 
 /** Pure. The city filter every manager read gets: ADMIN all cities (optionally one), anyone else only their own whatever `cityId` says. */

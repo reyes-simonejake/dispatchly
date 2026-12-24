@@ -46,7 +46,7 @@ export class ReconciliationController {
   @ApiResponse({ status: 403, ...problemResponse("`role_forbidden`: only an ADMIN resolves anomalies.") })
   @ApiResponse({ status: 404, ...problemResponse("No such anomaly.") })
   @ApiResponse({ status: 409, ...problemResponse("`anomaly_already_resolved`.") })
-  @ApiResponse({ status: 422, ...problemResponse("`validation_failed`: the note.") })
+  @ApiResponse({ status: 400, ...problemResponse("`validation_failed`: the note.") })
   resolve(@Param("id", { schema: Uuid }) id: string, @Body({ schema: ResolveAnomalyInput }) body: ResolveAnomalyInput, @CurrentPrincipal() principal: Principal) {
     return this.reconciliation.resolve(id, body, principal);
   }
