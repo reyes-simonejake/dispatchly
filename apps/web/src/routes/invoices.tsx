@@ -5,6 +5,7 @@ import { type ReactNode, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 import { toast } from "sonner";
 import { queries } from "@/api/queries";
+import { BillingTabs } from "@/components/billing/billing-tabs";
 import { SecondaryActions } from "@/components/header-actions";
 import { SwitchPanel } from "@/components/common/switch-panel";
 import { FilterSelect, SearchInput, SegmentTabs } from "@/components/data-table/toolbar";
@@ -166,19 +167,22 @@ function InvoicesWorkspace({ invoices, everything }: { invoices: Invoice[]; ever
 
 function InvoicesHeader({ onExport }: { onExport?: () => void }) {
   return (
-    <header className="flex items-center justify-between gap-3 sm:items-end">
-      <div className="min-w-0">
-        <h1 className="text-[1.75rem] leading-tight font-normal tracking-[-0.02em] sm:text-[2rem]">Invoices</h1>
-        {/* A phone keeps the title and the one action; the explanation is for the wider screens. */}
-        <p className="mt-1.5 hidden max-w-[65ch] text-sm text-muted-foreground text-pretty sm:block">Bills made from finished jobs: who owes you, who is late and what is still a draft.</p>
-      </div>
-      <div className="flex shrink-0 items-center gap-2">
-        <SecondaryActions actions={[{ label: "Download list", icon: Download, disabled: !onExport, onSelect: () => onExport?.() }]} />
-        <LinkButton to="/jobs?seg=done" variant="default">
-          Invoice a job
-        </LinkButton>
-      </div>
-    </header>
+    <>
+      <BillingTabs />
+      <header className="flex items-center justify-between gap-3 sm:items-end">
+        <div className="min-w-0">
+          <h1 className="text-[1.75rem] leading-tight font-normal tracking-[-0.02em] sm:text-[2rem]">Invoices</h1>
+          {/* A phone keeps the title and the one action; the explanation is for the wider screens. */}
+          <p className="mt-1.5 hidden max-w-[65ch] text-sm text-muted-foreground text-pretty sm:block">Bills made from finished jobs: who owes you, who is late and what is still a draft.</p>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <SecondaryActions actions={[{ label: "Download list", icon: Download, disabled: !onExport, onSelect: () => onExport?.() }]} />
+          <LinkButton to="/jobs?seg=done" variant="default">
+            Invoice a job
+          </LinkButton>
+        </div>
+      </header>
+    </>
   );
 }
 

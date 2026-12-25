@@ -11,6 +11,7 @@ const BY_CODE: Record<string, string> = {
   invoice_lines_from_quote: "This job was booked from a quote, so the invoice copies the quote. Nothing to type.",
   invoice_invalid_transition: "This invoice was already sent or voided. We’ve reloaded it.",
   invoice_has_payments: "Money was received on this invoice. Refund it before voiding.",
+  invoice_has_pending_payment: "A pay link is out on this invoice. Cancel it before voiding.",
   invoice_frozen: "A sent invoice can’t be changed. Void it and make a new one.",
   discount_reason_required: "A discount needs a reason. Say why, so the next person knows.",
   discount_reason_without_discount: "A reason only goes with a discount. Clear it or add the discount.",

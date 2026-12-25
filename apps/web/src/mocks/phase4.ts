@@ -255,6 +255,7 @@ export const phase4Handlers = [
       if (reason.length < INVOICE_VOID_REASON_MIN) return invalid("reason", `Say why in at least ${INVOICE_VOID_REASON_MIN} characters.`);
       if (reason.length > INVOICE_VOID_REASON_MAX) return invalid("reason", `Keep the reason under ${INVOICE_VOID_REASON_MAX} characters.`);
       if (inv.status === "VOID") return issue(409, "invoice_invalid_transition", "This invoice was already sent or voided.", { invoiceStatus: inv.status });
+      if (inv.payments.some((p) => p.status === "PENDING" && p.method === "CARD")) return issue(409, "invoice_has_pending_payment", "A pay link is out. Cancel it before voiding.", { invoiceStatus: inv.status });
       if (inv.paidMinor > 0) return issue(409, "invoice_has_payments", "Money was received on this invoice. Refund it before voiding.", { invoiceStatus: inv.status });
       inv.status = "VOID";
       inv.voidedAt = new Date().toISOString();
