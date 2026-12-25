@@ -80,7 +80,7 @@ export function InvoiceDetailBody({ invoiceId, lk, onPreview, inSheet = false }:
   const blocked = i.paidMinor > 0 || linkOut;
   const steps = timelineOf(i);
   return (
-    <div className="flex flex-col gap-4">
+    <div tabIndex={-1} data-focus-home className="flex flex-col gap-4 rounded-xl outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
       <div className={cn("flex flex-wrap items-start justify-between gap-4", inSheet && "hidden")}>
         <div className="grid min-w-0 gap-1">
           <span className="text-sm text-muted-foreground">Invoice</span>

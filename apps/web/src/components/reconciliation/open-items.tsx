@@ -75,7 +75,7 @@ export function OpenItems({ scope }: { scope: QueryScope }) {
           )
         }
       </QueryView>
-      <ResolveDialog target={resolving} onClose={() => setResolving(null)} fallbackFocus={() => heading.current?.focus()} />
+      <ResolveDialog target={resolving} onClose={() => setResolving(null)} fallbackFocus={() => heading.current} />
     </section>
   );
 }

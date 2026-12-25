@@ -8,8 +8,14 @@ import { contract, request } from "./client";
 
 type Opts = { signal?: AbortSignal };
 const id = encodeURIComponent;
+/**
+ * A request that is never answered must end, or a dialog waiting on it could never be closed. Longer than the server's
+ * own wait for the card company (15 s, tried twice). Running out is an unknown outcome, like a lost connection.
+ */
+const MONEY_TIMEOUT_MS = 45_000;
 const post = (body: unknown, idempotencyKey?: string): RequestInit => ({
   method: "POST",
+  signal: AbortSignal.timeout(MONEY_TIMEOUT_MS),
   body: JSON.stringify(body),
   ...(idempotencyKey ? { headers: { "Idempotency-Key": idempotencyKey } } : {}),
 });
