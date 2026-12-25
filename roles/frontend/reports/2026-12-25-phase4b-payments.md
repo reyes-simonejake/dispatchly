@@ -1,6 +1,6 @@
 # frontend: Phase 4b payment screens
 
-**Status:** done against mock mode. Nothing has run against the real API (PR #111 is not merged).
+**Status:** done, with one API blocker handed to backend: its CORS list refuses `Idempotency-Key`, so pay links, recording a payment and refunds fail from a browser on another origin (see below).
 
 **Skills used (in order):** react-patterns, tailwind-v4-shadcn, tanstack-query-best-practices, typescript-react-reviewer, frontend-design, impeccable (its launcher was not run), ui-ux-pro-max, web-design-guidelines, dataviz. All were invoked at the start of the task. They led to: per-action mutation state with keys held across retries, existing tokens and components only, one dark list panel per screen as on invoices, 44 px touch targets, labelled controls, and a books summary made of words and figures rather than a chart.
 
@@ -15,36 +15,50 @@
 
 **Files changed:** `apps/web/src/` only: `api/phase4b.ts`, `api/queries.ts`, `app/router.tsx`, `components/{billing,payments,reconciliation}/`, `components/invoices/invoice-detail.tsx`, `components/common/confirm-dialog.tsx`, `lib/{action-keys,date-range,money-input,payment-words,use-return-focus,invoice-errors}`, `routes/{payments,books,invoices}.tsx`, `mocks/{phase4b,phase4,handlers,fixtures}.ts`, and two test files. One existing fixture behaviour changed: paid jobs no longer all share the same paid-at minute.
 
-**Verified** (2026-12-25, local; GitHub Actions is unavailable)
-- `pnpm typecheck`: clean.
-- `pnpm lint`: 24 warnings, none on new files.
-- `pnpm test` (apps/web): 16 files, 107 of 107 passed.
-- `pnpm build`: succeeds, with the existing warning about chunks over 500 kB.
-- e2e `invoices`, `a11y`, `access`, `smoke`, `flows`, `data-modes` on port 5392: 170 of 170 passed.
-- Throwaway browser scripts at 1440 and 360 px, light and dark: axe (WCAG 2.2 AA) found 0 violations on payments, books, invoice detail, link, record and refund dialogs; focus returns to the opening button after record and refund; cancel link works by keyboard.
-- Loading, empty and error states at 360 px; long names and very large amounts at both widths.
-- City manager: pay link only. Crew: both new screens refused.
-- 503 `payments_unavailable`, forced in the browser: pay link says nothing was charged; a failed cancel leaves the link shown as open; a failed card refund says nothing was refunded.
+## Second pass: finishing against the merged API (2026-12-25)
 
-Fixed during the browser pass: the link card overflowing at 360 px, a wrapped status pill, a squeezed city filter, date boxes dropping typed digits, focus lost after dialogs, and a too-large amount being reported as "above zero".
+**Built**
+- Refunds in progress come from `PaymentListItem.pendingRefundMinor`: shown as "waiting for the bank", taken off the refund maximum, Refund hidden when nothing is left. The session-only memory is gone. The refund dialog reads the newest row, so its maximum is not an old figure.
+- "Check the books" has "Open items to check": plain words and one next step per kind, invoice and customer, city for the owner, 5 a page. The owner marks one handled with a note (`ResolveAnomalyInput`); the 409 and 400 answers have their own words. City managers read only. The list does not depend on the date boxes.
+- `CancelPaymentLinkInput` from the contract types the request and is checked by the mock. There was no local copy.
+- Mock: `pendingRefundMinor`, the two anomaly routes, and a new storage key so old demo data is re-seeded.
 
+**Skills:** the same set as above was loaded again at the start of this pass; no separate Skill tool calls were made. context7, playwright and shadcn MCPs failed to connect again; no new primitives were needed.
+
+**Verified against mocks** (Playwright scripts, 1440 and 360 px, light and dark)
+- axe (WCAG 2.0 to 2.2 AA tags) 0 violations on open items (filled, empty, error, long text, city manager), the resolve dialog (empty, filled, 409), payments with a refund waiting, the refund dialog and a bad date range.
+- Keyboard: Enter opens the dialog; Escape returns focus to the button; after handling, focus goes to the section heading.
+- A card refund still reads "waiting for the bank" after a reload, and the maximum drops by it.
+
+**Run against the real API** (own Postgres and Redis, repo seed, no Stripe keys, `dispatchly_api` login so RLS applies)
+- With the API as merged: reconciliation and open items load; pay link and record payment fail on the CORS preflight.
+- The rest ran through a local test proxy that only added `Idempotency-Key` to the preflight answer: record cash 201, cash refund 201 and the row reads part refunded, pay link 503, card refund 503, cancel link 503 (each with its own clear message, nothing changed), resolve 200, 400 and 409, city manager read only and scoped to their city.
+- The seed has no anomalies, waiting card link or dispute, so those rows were inserted by hand into the throwaway database. A dispute reads as "waiting for the bank" (handoff).
+- Not run for real: a successful pay link, a card payment, a card refund and the webhook (they need Stripe test keys).
+
+**Final checks** (local)
+- `pnpm typecheck`: 6 of 6 tasks. `pnpm lint`: 24 warnings in apps/web, none in new files. `pnpm build`: succeeds, with the existing chunk size warning.
+- `pnpm test`: web 16 files, 109 of 109; shared 234 of 234. API 612 of 614 under load: two timeouts in `audit-coverage.test.ts`, which passed 3 of 3 alone (API code is untouched).
+- e2e `invoices`, `a11y`, `access`, `smoke`, `flows`, `data-modes` (170 tests) on port 5392, on a machine with a load average above 300 at one point: 168 of 170 with 3 workers, 169 of 170 with 2 (a different test), then `data-modes` and `invoices` with 1 worker 84 of 84, which includes all three. No single run was 170 of 170.
+
+**Screenshots** (mock data, all fictional)
+
+![Open items](screenshots/2026-12-25-phase4b-payments/books-1440-light.png)
+![Open items, phone, dark](screenshots/2026-12-25-phase4b-payments/books-360-dark.png)
+![Mark handled](screenshots/2026-12-25-phase4b-payments/resolve-360-light.png)
+![Refund waiting](screenshots/2026-12-25-phase4b-payments/refund-waiting-360-light.png)
 ![Pay link](screenshots/2026-12-25-phase4b-payments/pay-link-1440-light.png)
 ![Pay link, phone, dark](screenshots/2026-12-25-phase4b-payments/pay-link-360-dark.png)
 ![Record payment](screenshots/2026-12-25-phase4b-payments/record-payment-360-light.png)
 ![Payments](screenshots/2026-12-25-phase4b-payments/payments-1440-light.png)
-![Refund waiting](screenshots/2026-12-25-phase4b-payments/refund-waiting-360-light.png)
-![Check the books](screenshots/2026-12-25-phase4b-payments/books-1440-light.png)
-![Check the books, phone, dark](screenshots/2026-12-25-phase4b-payments/books-360-dark.png)
 ![Failed cancel](screenshots/2026-12-25-phase4b-payments/cancel-failed-360-light.png)
 
 **Contract changes:** none.
 
 **Needs from other roles**
-- backend: pending refunds on the payments list, and the anomaly contract on `main`. See `handoffs/2026-12-25-frontend-to-backend-phase4b-payments.md`.
-- qa: e2e specs. See `handoffs/2026-12-25-frontend-to-qa-phase4b-payments.md`.
+- backend: allow `Idempotency-Key` in CORS (blocker); report disputes apart from pending refunds. `handoffs/2026-12-25-frontend-to-backend-phase4b-live.md`.
+- qa: e2e specs, now also for open items. `handoffs/2026-12-25-frontend-to-qa-phase4b-payments.md`.
 
 **Risks / open questions**
-- Not done: resolving anomalies (its contract is only on PR #111).
-- A refund that is waiting for the bank is remembered only in the browser session that asked for it.
-- The mock does not produce 503 answers; those paths were forced in the browser and their wording is unit tested.
-- Routes, status codes and problem codes were read from PR #111 at `683535e`; a later change there needs a check here.
+- The demo's disputed payment also reads "waiting for the bank", because the mock mirrors the API.
+- The mock does not produce 503 answers on its own.
