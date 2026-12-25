@@ -2,6 +2,7 @@
 import { type Payment, type PaymentFailureCode, type PaymentListItem, type ReconciliationMismatch, type ReconciliationMismatchKind, type ReconciliationState, refundableMinor } from "@dispatchly/shared";
 import { ApiError } from "@/api/client";
 import { formatMoney, formatWhen } from "@/lib/format";
+import { isUnknownOutcome } from "@/lib/money-attempts";
 
 export const METHOD_LABEL: Record<Payment["method"], string> = { CARD: "Card", BANK_TRANSFER: "Bank transfer", CASH: "Cash", OTHER: "Other" };
 
@@ -58,7 +59,10 @@ export const STATE_LABEL: Record<ReconciliationState, string> = { MISMATCH: "Nee
 export type MoneyAction = "link" | "cancel" | "record" | "refund";
 
 const BY_CODE: Record<string, string | Partial<Record<MoneyAction, string>>> = {
-  invoice_not_payable: "Nothing can be paid on this invoice any more. We’ve reloaded it.",
+  invoice_not_payable: {
+    link: "Nothing can be paid on this invoice any more. No link was made, and we’ve reloaded it.",
+    record: "Nothing can be paid on this invoice any more. Nothing was recorded, and we’ve reloaded it.",
+  },
   invoice_has_pending_payment: {
     link: "A link is about to expire. Try again in a few minutes.",
     record: "A card link is open for this invoice. Cancel the link first, then record the payment.",
@@ -70,19 +74,30 @@ const BY_CODE: Record<string, string | Partial<Record<MoneyAction, string>>> = {
   },
   payment_exceeds_balance: "That is more than what is still to pay.",
   received_at_in_future: "The date and time received cannot be in the future.",
+  received_at_too_old: "The date received is more than a year ago. Check the year.",
   refund_exceeds_payment: "That is more than can still be refunded on this payment.",
   payment_not_refundable: "There is nothing left to refund on this payment.",
   payment_state_conflict: "This link can’t be cancelled: it was already closed, or the customer has just paid. We’ve reloaded.",
   idempotency_key_reused: "That did not go through. Check the figures and try again.",
 };
 
+/** No answer, or a server error: what is safe to do next differs by action. */
+const UNKNOWN: Record<MoneyAction, string> = {
+  link: "Try again: you will not end up with two links.",
+  cancel: "We don’t know if the link was cancelled. Check it, or cancel it again.",
+  record: "We don’t know if that was recorded. Sending the same details again is safe: it will not be taken twice.",
+  refund: "We don’t know if that refund went through. Sending the same details again is safe: it will not be taken twice.",
+};
+
 export function paymentProblem(error: unknown, action: MoneyAction): string {
-  if (!(error instanceof ApiError)) return "Something went wrong. Try again.";
-  // No answer at all: the same key goes with the retry, so it cannot be taken twice.
-  if (error.status === 0) return "We couldn’t connect. Try again: it will not be taken twice.";
-  const words = error.code ? BY_CODE[error.code] : undefined;
+  if (isUnknownOutcome(error)) {
+    const why = !(error instanceof ApiError) ? "Something went wrong." : error.status === 0 ? "We couldn’t connect." : "Something went wrong on our side.";
+    return `${why} ${UNKNOWN[action]}`;
+  }
+  const { code, message } = error as ApiError;
+  const words = code ? BY_CODE[code] : undefined;
   const said = typeof words === "string" ? words : words?.[action];
-  return said ?? error.message;
+  return said ?? message;
 }
 
 /** "tomorrow, 10:42 AM" */
@@ -112,9 +127,10 @@ export const MISMATCH_NEXT: Record<ReconciliationMismatchKind, string> = {
 };
 
 /** Why marking an open item handled failed. */
-export function resolveProblem(error: unknown): string {
-  if (error instanceof ApiError && error.code === "anomaly_already_resolved") return "Someone already marked this handled, so your note was not saved. We’ve reloaded the list.";
-  if (error instanceof ApiError && error.status === 0) return "We couldn’t connect. Try again.";
+export function resolveProblem(error: unknown, triedBefore = false): string {
+  if (error instanceof ApiError && error.code === "anomaly_already_resolved")
+    return triedBefore ? "This is already marked handled. If your last try went through, your note is on it. We’ve reloaded the list." : "Someone already marked this handled, so your note was not saved. We’ve reloaded the list.";
+  if (error instanceof ApiError && error.status === 0) return "We couldn’t connect, so we don’t know if it was saved. Try again.";
   if (error instanceof ApiError && error.status === 403) return "Only the owner can mark these handled.";
   if (error instanceof ApiError && error.status === 404) return "We couldn’t find this item. It may have been removed.";
   return error instanceof Error ? error.message : "Something went wrong. Try again.";

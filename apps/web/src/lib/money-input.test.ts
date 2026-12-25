@@ -8,9 +8,8 @@ describe("parsePesos, what a person types in a money box", () => {
     expect(parsePesos("0.01")).toBe(1);
   });
 
-  // P4B-S7 (handoffs/2026-12-25-qa-to-frontend-phase4b-screens.md): commas are removed wherever they are, so "1,5" (or a
-  // slipped "12,50") records ₱15 (or ₱1,250) without a word. Remove `.fails` when a misplaced comma is refused.
-  it.fails("refuses a comma that is not grouping thousands", () => {
+  // P4B-S7: removing every comma would record "1,5" as ₱15 (or a slipped "12,50" as ₱1,250) without a word.
+  it("refuses a comma that is not grouping thousands", () => {
     expect(parsePesos("1,5")).toBeNull();
     expect(parsePesos("12,50")).toBeNull();
   });

@@ -1,7 +1,7 @@
 import { type PaymentListItem, PaymentMethod, type PaymentStatus } from "@dispatchly/shared";
 import { useQuery } from "@tanstack/react-query";
 import { Banknote } from "lucide-react";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { useSearchParams } from "react-router";
 import { queries } from "@/api/queries";
 import { BillingHeader, RowsSkeleton } from "@/components/billing/billing-screen";
@@ -19,6 +19,7 @@ import { formatMoney } from "@/lib/format";
 import { useLookups } from "@/lib/lookups";
 import { METHOD_LABEL } from "@/lib/payment-words";
 import { useScope, useSession } from "@/lib/session";
+import { useClampPage } from "@/lib/use-clamp-page";
 import { RouteGate } from "./route-gate";
 
 const PAGE_SIZE = 10;
@@ -46,6 +47,12 @@ function PaymentsScreen() {
   const [refunding, setRefunding] = useState<PaymentListItem | null>(null);
   const [cancelling, setCancelling] = useState<PaymentListItem | null>(null);
   const filtered = Boolean(status || method || city || invoiceId);
+  const pastEnd = useClampPage(
+    page,
+    query.isPlaceholderData ? undefined : query.data?.total,
+    PAGE_SIZE,
+    useCallback((p: number) => setParams((next) => (p > 1 ? next.set("page", String(p)) : next.delete("page"), next), { replace: true }), [setParams]),
+  );
 
   const clear = () =>
     setParams((p) => {
@@ -66,7 +73,7 @@ function PaymentsScreen() {
         ) : null}
       </div>
 
-      <section aria-label="Payments" className="theme-dark glass-smoke rounded-(--radius-card-size) p-3 text-foreground sm:p-6">
+      <section aria-label="Payments" tabIndex={-1} data-focus-home className="theme-dark glass-smoke outline-none focus-visible:ring-3 focus-visible:ring-ring/50 rounded-(--radius-card-size) p-3 text-foreground sm:p-6">
         <div className="flex flex-col gap-3 px-1.5 pb-2 pt-1 sm:px-0 sm:pt-0 md:flex-row md:items-center md:justify-between">
           <h2 className="text-base font-normal sm:text-lg">{invoiceId ? "Payments on one invoice" : "Newest first"}</h2>
           <SegmentTabs label="Show payments" value={status ?? "all"} onChange={url.setSegment} segments={TABS} />
@@ -85,6 +92,7 @@ function PaymentsScreen() {
           }
         >
           {(data) => {
+            if (pastEnd) return <RowsSkeleton label="Loading payments…" />;
             const pageCount = Math.max(1, Math.ceil(data.total / PAGE_SIZE));
             return (
               <>

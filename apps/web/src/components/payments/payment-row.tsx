@@ -31,7 +31,7 @@ export function PaymentRow({ payment: p, onRefund, onCancelLink, cancelling }: {
   const counted = p.status === "SUCCEEDED" || p.status === "REFUNDED";
   const hasMore = canRefund || canCancel;
   return (
-    <li className="relative px-3 py-3.5 after:pointer-events-none after:absolute after:inset-x-3 after:bottom-0 after:h-px after:bg-foreground/[0.08] last:after:hidden">
+    <li tabIndex={-1} data-focus-home className="relative rounded-xl px-3 py-3.5 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset after:pointer-events-none after:absolute after:inset-x-3 after:bottom-0 after:h-px after:bg-foreground/[0.08] last:after:hidden">
       <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 md:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(8.5rem,auto)_10rem] md:gap-x-4">
         <div className="grid min-w-0 gap-1 self-start">
           <p title={p.customerName} className="truncate text-sm leading-tight font-medium">
@@ -70,7 +70,7 @@ export function PaymentRow({ payment: p, onRefund, onCancelLink, cancelling }: {
         {hasMore ? (
           <div className="col-span-2 row-start-3 flex flex-wrap justify-end gap-2 md:col-span-1 md:col-start-4 md:row-start-1 md:flex-col md:items-end">
             {canCancel ? (
-              <Button variant="outline" size="sm" className="pointer-coarse:h-11" disabled={cancelling} onClick={onCancelLink} aria-label={`Cancel the pay link for ${p.invoiceNumber ?? p.customerName}`}>
+              <Button variant="outline" size="sm" className="pointer-coarse:h-11" disabled={cancelling} onClick={onCancelLink} aria-label={`Cancel link: cancel the pay link for ${p.invoiceNumber ?? p.customerName}`}>
                 Cancel link
               </Button>
             ) : null}
