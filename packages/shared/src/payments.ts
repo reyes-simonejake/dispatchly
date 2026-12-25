@@ -827,9 +827,13 @@ export function decidePaymentEvent(event: PaymentProviderEvent, target: PaymentE
         if (r.status === "PENDING") return { action: "REFUND_SETTLE", status: want, providerRef: event.disputeRef, settledAt: event.occurredAt, anomaly: null };
         return r.status === want ? noop("already_applied") : noop("stale_event", flag("CHARGEBACK", event.amountMinor));
       }
-      if (event.outcome === "WON") return noop("informational"); // never opened here and nothing was lost
-      if (p.status !== "SUCCEEDED" || event.amountMinor < 1 || event.amountMinor > refundableMinor(p, p.refunds))
-        return noop("informational", flag("CHARGEBACK", event.amountMinor));
+      const storable = p.status === "SUCCEEDED" && event.amountMinor >= 1 && event.amountMinor <= refundableMinor(p, p.refunds);
+      if (event.outcome === "WON") {
+        // Nothing was lost, but remember it (FAILED moves no money): a "created" event arriving late must find it closed (QA-4B-01).
+        if (!storable) return noop("informational");
+        return { action: "REFUND_INSERT", kind: "CHARGEBACK", status: "FAILED", amountMinor: event.amountMinor, providerRef: event.disputeRef, settledAt: null, anomaly: null };
+      }
+      if (!storable) return noop("informational", flag("CHARGEBACK", event.amountMinor));
       return { action: "REFUND_INSERT", kind: "CHARGEBACK", status: "SUCCEEDED", amountMinor: event.amountMinor, providerRef: event.disputeRef, settledAt: event.occurredAt, anomaly: null };
     }
   }
