@@ -10,6 +10,7 @@ import { PageRange, Pager } from "@/components/data-table/pager";
 import { FilterSelect } from "@/components/data-table/toolbar";
 import { BooksRow } from "@/components/reconciliation/books-row";
 import { BooksSummary } from "@/components/reconciliation/books-summary";
+import { OpenItems } from "@/components/reconciliation/open-items";
 import { EmptyState, QueryView } from "@/components/states/states";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -84,6 +85,7 @@ function BooksScreen() {
   // The totals are for the whole range, so picking a pile below does not move them.
   const whole = useQuery({ ...queries.reconciliation(who, { from, to, page: 1, pageSize: 1 }), enabled: range.success });
   const list = useQuery({ ...queries.reconciliation(who, { from, to, state: state ?? undefined, kind: kind ?? undefined, page, pageSize: PAGE_SIZE }), enabled: range.success });
+  const totals = whole.data;
   const narrowed = Boolean(state || kind);
   const tooLarge = whole.error instanceof ApiError && whole.error.code === "reconciliation_too_large";
 
@@ -121,65 +123,67 @@ function BooksScreen() {
         {cityScope === null ? <FilterSelect label="City" value={city} onChange={(v) => set({ city: v })} anyLabel="All cities" options={lk.cities.map((c) => ({ value: c.id, label: c.name }))} className="h-10! w-full sm:w-44" /> : null}
       </div>
 
-      {rangeProblem ? (
+      {rangeProblem || tooLarge ? (
         <p id="books-range-problem" role="alert" className="surface-card p-4 text-sm font-medium">
-          {rangeProblem}
-        </p>
-      ) : tooLarge ? (
-        <p role="alert" className="surface-card p-4 text-sm font-medium">
-          There are too many invoices in these dates to check at once. Choose fewer days or one city.
+          {rangeProblem ?? "There are too many invoices in these dates to check at once. Choose fewer days or one city."}
         </p>
       ) : (
         <QueryView query={whole} what="the books" empty={null} loading={<BooksSkeleton />}>
-          {(totals) => (
-            <>
-              <BooksSummary summary={totals.summary} state={state} onState={(s) => set({ state: s })} />
-              <section aria-label="Invoices checked" className="theme-dark glass-smoke rounded-(--radius-card-size) p-3 text-foreground sm:p-6">
-                <div className="flex flex-col gap-3 px-1.5 pb-2 pt-1 sm:px-0 sm:pt-0 md:flex-row md:items-center md:justify-between">
-                  <h2 className="text-base font-normal sm:text-lg">{state ? STATE_LABEL[state] : "All invoices"}</h2>
-                  <FilterSelect
-                    label="Problem found"
-                    value={kind}
-                    onChange={(v) => set({ kind: v })}
-                    anyLabel="Any result"
-                    options={ReconciliationMismatchKind.options.filter((k) => totals.summary.byKind[k] > 0 || k === kind).map((k) => ({ value: k, label: `${MISMATCH_WORDS[k]} (${totals.summary.byKind[k]})` }))}
-                    className="w-full md:w-96"
-                  />
-                </div>
-                <QueryView
-                  query={list}
-                  what="these invoices"
-                  loading={<RowsSkeleton label="Loading invoices…" />}
-                  isEmpty={(d) => d.total === 0}
-                  empty={
-                    <EmptyState
-                      size="panel"
-                      icon={BookCheck}
-                      title={narrowed ? "No invoices match" : "No invoices in these dates"}
-                      description={narrowed ? "Pick another result, or show them all." : "Only sent invoices are checked. Try a wider range."}
-                      action={narrowed ? <Button variant="outline" onClick={() => set({ state: null, kind: null })}>Show all</Button> : <Button variant="outline" onClick={() => set(lastDays(365, now))}>Look back 1 year</Button>}
-                    />
-                  }
-                >
-                  {(data) => (
-                    <>
-                      <ul aria-label="Checked invoices" aria-busy={list.isPlaceholderData}>
-                        {data.items.map((row) => (
-                          <BooksRow key={row.invoiceId} row={row} />
-                        ))}
-                      </ul>
-                      <div className="flex min-h-14 flex-wrap items-center justify-between gap-3 px-2 pt-3">
-                        <PageRange from={(page - 1) * PAGE_SIZE + 1} to={Math.min(data.total, page * PAGE_SIZE)} total={data.total} noun={data.total === 1 ? "invoice" : "invoices"} />
-                        <Pager label="Invoice pages" pageIndex={page - 1} pageCount={Math.max(1, Math.ceil(data.total / PAGE_SIZE))} onPageChange={(i) => setParams((p) => (i > 0 ? p.set("page", String(i + 1)) : p.delete("page"), p), { replace: true, preventScrollReset: true })} />
-                      </div>
-                    </>
-                  )}
-                </QueryView>
-              </section>
-            </>
-          )}
+          {(totals) => <BooksSummary summary={totals.summary} state={state} onState={(s) => set({ state: s })} />}
         </QueryView>
       )}
+
+      {/* Outside the block above: open items do not depend on the dates, so a bad date or a slow total never hides them. */}
+      <OpenItems scope={who} />
+
+      {totals && !rangeProblem && !tooLarge ? (
+        <section aria-label="Invoices checked" className="theme-dark glass-smoke rounded-(--radius-card-size) p-3 text-foreground sm:p-6">
+          <div className="flex flex-col gap-3 px-1.5 pb-2 pt-1 sm:px-0 sm:pt-0 md:flex-row md:items-center md:justify-between">
+            <h2 className="text-base font-normal sm:text-lg">{state ? STATE_LABEL[state] : "All invoices"}</h2>
+            <FilterSelect
+              label="Problem found"
+              value={kind}
+              onChange={(v) => set({ kind: v })}
+              anyLabel="Any result"
+              options={ReconciliationMismatchKind.options.filter((k) => totals.summary.byKind[k] > 0 || k === kind).map((k) => ({ value: k, label: `${MISMATCH_WORDS[k]} (${totals.summary.byKind[k]})` }))}
+              className="w-full md:w-96"
+            />
+          </div>
+          <QueryView
+            query={list}
+            what="these invoices"
+            loading={<RowsSkeleton label="Loading invoices…" />}
+            isEmpty={(d) => d.total === 0}
+            empty={
+              <EmptyState
+                size="panel"
+                icon={BookCheck}
+                title={narrowed ? "No invoices match" : "No invoices in these dates"}
+                description={narrowed ? "Pick another result, or show them all." : "Only sent invoices are checked. Try a wider range."}
+                action={narrowed ? <Button variant="outline" onClick={() => set({ state: null, kind: null })}>Show all</Button> : <Button variant="outline" onClick={() => set(lastDays(365, now))}>Look back 1 year</Button>}
+              />
+            }
+          >
+            {(data) => (
+              <>
+                <ul aria-label="Checked invoices" aria-busy={list.isPlaceholderData}>
+                  {data.items.map((row) => (
+                    <BooksRow key={row.invoiceId} row={row} />
+                  ))}
+                </ul>
+                <div className="flex min-h-14 flex-wrap items-center justify-between gap-3 px-2 pt-3">
+                  <PageRange from={(page - 1) * PAGE_SIZE + 1} to={Math.min(data.total, page * PAGE_SIZE)} total={data.total} noun={data.total === 1 ? "invoice" : "invoices"} />
+                  <Pager label="Invoice pages" pageIndex={page - 1} pageCount={Math.max(1, Math.ceil(data.total / PAGE_SIZE))} onPageChange={(i) => setParams((p) => (i > 0 ? p.set("page", String(i + 1)) : p.delete("page"), p), { replace: true, preventScrollReset: true })} />
+                </div>
+              </>
+            )}
+          </QueryView>
+        </section>
+      ) : whole.isPending && range.success ? (
+        <div className="theme-dark glass-smoke rounded-(--radius-card-size) p-3 sm:p-6">
+          <RowsSkeleton label="Loading invoices…" />
+        </div>
+      ) : null}
     </>
   );
 }

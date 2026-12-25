@@ -93,3 +93,26 @@ export function refundLeft(payment: Pick<PaymentListItem, "status" | "amountMino
   const waiting = payment.pendingRefundMinor > 0 ? [{ kind: "REFUND" as const, status: "PENDING" as const, amountMinor: payment.pendingRefundMinor }] : [];
   return refundableMinor(payment, waiting);
 }
+
+/** What a person can do about an open item. One or two plain sentences each. */
+export const MISMATCH_NEXT: Record<ReconciliationMismatchKind, string> = {
+  AMOUNT_MISMATCH: "Compare the amounts at Stripe. Give back anything that should not have been taken.",
+  MISSING_PAYMENT: "Check that the money really arrived before treating this as paid.",
+  ORPHAN_PAYMENT: "Find the money at Stripe, then decide whether it goes back to the customer.",
+  DUPLICATE: "Check whether the customer paid twice. If so, give one payment back.",
+  CURRENCY_MISMATCH: "Check this payment at Stripe. It may need to be given back.",
+  REFUND_UNMATCHED: "Compare the refund at Stripe with this payment.",
+  CHARGEBACK: "Answer the dispute at Stripe before its deadline.",
+  OVERPAID: "Give the extra money back to the customer.",
+  STATUS_MISMATCH: "Open the invoice and check its payments.",
+  STALE_PENDING: "Check at Stripe whether the customer paid.",
+};
+
+/** Why marking an open item handled failed. */
+export function resolveProblem(error: unknown): string {
+  if (error instanceof ApiError && error.code === "anomaly_already_resolved") return "Someone already marked this handled, so your note was not saved. We’ve reloaded the list.";
+  if (error instanceof ApiError && error.status === 0) return "We couldn’t connect. Try again.";
+  if (error instanceof ApiError && error.status === 403) return "Only the owner can mark these handled.";
+  if (error instanceof ApiError && error.status === 404) return "We couldn’t find this item. It may have been removed.";
+  return error instanceof Error ? error.message : "Something went wrong. Try again.";
+}

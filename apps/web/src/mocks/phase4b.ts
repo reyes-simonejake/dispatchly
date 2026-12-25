@@ -6,6 +6,7 @@
  */
 import {
   checkManualPayment,
+  CancelPaymentLinkInput,
   checkRefundRequest,
   computeInvoiceTotals,
   IdempotencyKey,
@@ -18,17 +19,21 @@ import {
   PaymentListQuery,
   type InvoiceDetail,
   type Payment,
+  type PaymentAnomaly,
+  PaymentAnomalyListQuery,
   type PaymentFailureCode,
   type PaymentLink,
   type PaymentListItem,
   reconcile,
   RECONCILIATION_ROLES,
   ReconciliationQuery,
+  type ReconciliationMismatchKind,
   type ReconciliationRow,
   RecordCashPaymentInput,
   REFUND_ROLES,
   type Refund,
   RefundInput,
+  ResolveAnomalyInput,
   summarizeReconciliation,
 } from "@dispatchly/shared";
 import { http, HttpResponse } from "msw";
@@ -74,8 +79,10 @@ export function payments(): MockPayments {
     disputedPayment.method = "CARD";
     store.refunds.push({ id: `${disputed.id}-dispute`, paymentId: disputedPayment.id, kind: "CHARGEBACK", status: "PENDING", amountMinor: disputedPayment.amountMinor, reason: null, createdAt: disputedPayment.createdAt, succeededAt: null });
   }
+  const flag = (inv: InvoiceDetail, kind: ReconciliationMismatchKind, paymentId: string | null, amountMinor: number | null) =>
+    store.anomalies.push({ id: `${inv.id}-open-${kind.toLowerCase()}`, cityId: inv.cityId, invoiceId: inv.id, paymentId, refundId: null, kind, amountMinor, detectedAt: inv.issuedAt ?? inv.createdAt, resolvedAt: null, resolvedById: null, note: null });
   const extra = paid[3];
-  if (extra) store.anomalies.push({ invoiceId: extra.id, kind: "ORPHAN_PAYMENT", paymentId: null, refundId: null, amountMinor: 150_000 });
+  if (extra) flag(extra, "ORPHAN_PAYMENT", null, 150_000);
 
   const failed = (inv: InvoiceDetail | undefined, failureCode: PaymentFailureCode) => {
     if (!inv || inv.amountDueMinor < 1) return;
@@ -86,7 +93,7 @@ export function payments(): MockPayments {
   };
   failed(owing[0], "expired");
   failed(owing[2], "amount_mismatch");
-  if (owing[2]) store.anomalies.push({ invoiceId: owing[2].id, kind: "AMOUNT_MISMATCH", paymentId: `${owing[2].id}-card-amount_mismatch`, refundId: null, amountMinor: null });
+  if (owing[2]) flag(owing[2], "AMOUNT_MISMATCH", `${owing[2].id}-card-amount_mismatch`, null);
   save();
   return store;
 }
@@ -223,7 +230,8 @@ export const phase4bHandlers = [
 
   http.post(
     "/api/v1/payments/:id/cancel-link",
-    guarded(roles(PAYMENT_LINK_ROLES), (ctx, _request, params) => {
+    guarded(roles(PAYMENT_LINK_ROLES), async (ctx, request, params) => {
+      if (!CancelPaymentLinkInput.safeParse(await json(request)).success) return invalid("", "Send an empty body.");
       payments();
       const found = findPayment(ctx, params.id);
       if (!found) return notFound();
@@ -343,13 +351,45 @@ export const phase4bHandlers = [
           { ...inv, jobStatus: getDb().jobs.find((j) => j.id === inv.jobId)?.status ?? null },
           inv.payments.map((p) => ({ ...p, providerRef: p.method === "CARD" ? `cs_${p.id}` : null, createdAt: new Date(p.createdAt) })),
           store.refunds.filter((r) => ids.has(r.paymentId)),
-          { now, anomalies: store.anomalies.filter((a) => a.invoiceId === inv.id) },
+          { now, anomalies: store.anomalies.filter((a) => a.invoiceId === inv.id && a.resolvedAt === null) },
         );
         return { ...result, invoiceNumber: inv.number, cityId: inv.cityId, customerName: inv.customerName, status: inv.status, totalMinor: inv.totalMinor, paidMinor: inv.paidMinor };
       });
       const filtered = rows.filter((r) => (!q.state || r.state === q.state) && (!q.kind || r.mismatches.some((m) => m.kind === q.kind)));
       const start = (q.page - 1) * q.pageSize;
       return HttpResponse.json({ summary: summarizeReconciliation(filtered), items: filtered.slice(start, start + q.pageSize), total: filtered.length });
+    }),
+  ),
+
+  http.get(
+    "/api/v1/reconciliation/anomalies",
+    guarded(roles(RECONCILIATION_ROLES), (ctx, request) => {
+      // The mock's ids are not UUIDs, so the two id filters are read by hand.
+      const { cityId: _city, invoiceId, ...rest } = Object.fromEntries(new URL(request.url).searchParams);
+      const parsed = PaymentAnomalyListQuery.safeParse(rest);
+      if (!parsed.success) return invalid(String(parsed.error.issues[0]?.path[0] ?? ""), parsed.error.issues[0]?.message ?? "Check the filters.");
+      const q = parsed.data;
+      const rows = (ctx.scenario === "empty" ? [] : payments().anomalies)
+        .filter((a) => inScope(ctx, a.cityId) && (a.resolvedAt !== null) === q.resolved && (!q.kind || a.kind === q.kind) && (!invoiceId || a.invoiceId === invoiceId))
+        .sort((a, b) => Date.parse(b.detectedAt) - Date.parse(a.detectedAt) || b.id.localeCompare(a.id));
+      const start = (q.page - 1) * q.pageSize;
+      return HttpResponse.json({ items: rows.slice(start, start + q.pageSize), total: rows.length });
+    }),
+  ),
+
+  http.post(
+    "/api/v1/reconciliation/anomalies/:id/resolve",
+    guarded(["ADMIN"], async (ctx, request, params) => {
+      const input = ResolveAnomalyInput.safeParse(await json(request));
+      if (!input.success) return invalid(String(input.error.issues[0]?.path[0] ?? ""), input.error.issues[0]?.message ?? "Check the note.");
+      const item: PaymentAnomaly | undefined = payments().anomalies.find((a) => a.id === params.id && inScope(ctx, a.cityId));
+      if (!item) return notFound();
+      if (item.resolvedAt !== null) return issue(409, "anomaly_already_resolved", "This anomaly was already resolved.");
+      item.resolvedAt = new Date().toISOString();
+      item.resolvedById = ctx.persona.id;
+      item.note = input.data.note;
+      save();
+      return HttpResponse.json(item);
     }),
   ),
 

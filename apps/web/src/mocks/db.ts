@@ -1,6 +1,6 @@
 import { createEmptySeed, createHostileSeed, createSeed, type MockDb } from "./fixtures";
 
-const STORAGE_KEY = "dispatchly.mock-db.v6-invoices";
+const STORAGE_KEY = "dispatchly.mock-db.v7-open-items";
 
 /**
  * Dev switch for checking screens against odd data (mock mode only; this file is never in a non-mock build):

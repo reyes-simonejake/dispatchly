@@ -6,7 +6,7 @@
  * odd amounts, gaps) but stable between reloads. Times are relative to the seed moment,
  * so "today" always has jobs and the last 60 days give real period-over-period deltas.
  */
-import { computeInvoiceTotals, type InvoiceDetail, isInvoiceOverdue, type InvoicePaymentInput, type PaymentFailureCode, type ReconciliationMismatchKind, type Refund, type RoutingDecision } from "@dispatchly/shared";
+import { computeInvoiceTotals, type InvoiceDetail, isInvoiceOverdue, type InvoicePaymentInput, type PaymentFailureCode, type PaymentAnomaly, type Refund, type RoutingDecision } from "@dispatchly/shared";
 import type {
   City,
   CompanySettings,
@@ -29,7 +29,7 @@ export interface CampaignSpend {
 export interface MockPayments {
   meta: Record<string, { url?: string; expiresAt?: string; failureCode?: PaymentFailureCode }>;
   refunds: Refund[];
-  anomalies: Array<{ invoiceId: string; kind: ReconciliationMismatchKind; paymentId: string | null; refundId: string | null; amountMinor: number | null }>;
+  anomalies: PaymentAnomaly[];
   keys: Record<string, { what: string; resultId: string }>;
 }
 

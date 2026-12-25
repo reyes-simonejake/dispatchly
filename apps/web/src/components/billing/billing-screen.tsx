@@ -32,14 +32,7 @@ export function RowsSkeleton({ label }: { label: string }) {
   );
 }
 
-/** The whole Check-the-books screen while the first totals load: the summary card, then the list. */
+/** The totals card while it loads. */
 export function BooksSkeleton() {
-  return (
-    <>
-      <Skeleton className="h-64 rounded-(--radius-card-size) bg-card lg:h-44" />
-      <div className="theme-dark glass-smoke rounded-(--radius-card-size) p-3 sm:p-6">
-        <RowsSkeleton label="Checking the books…" />
-      </div>
-    </>
-  );
+  return <Skeleton className="h-64 rounded-(--radius-card-size) bg-card lg:h-44" />;
 }

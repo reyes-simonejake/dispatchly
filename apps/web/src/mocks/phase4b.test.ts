@@ -1,5 +1,5 @@
 /** The Phase 4b mock must refuse what the API refuses, move money once per key, and end the demo story on MATCHED. */
-import { PaymentLink, ReconciliationReport } from "@dispatchly/shared";
+import { PaymentAnomaly, PaymentLink, ReconciliationReport } from "@dispatchly/shared";
 import { setupServer } from "msw/node";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { utcDay } from "@/lib/date-range";
@@ -148,5 +148,33 @@ describe("lists and reconciliation", () => {
     const kinds = new Set(report.items.flatMap((r: { mismatches: Array<{ kind: string }> }) => r.mismatches.map((m) => m.kind)));
     expect([...kinds].sort()).toEqual(["AMOUNT_MISMATCH", "CHARGEBACK", "ORPHAN_PAYMENT"]);
     expect((await call("GET", "/reconciliation?from=2024-01-01&to=2026-01-01", ADMIN)).status).toBe(400);
+  });
+});
+
+describe("open items", () => {
+  const open = async (persona: string) => (await call("GET", "/reconciliation/anomalies?pageSize=100", persona)).json;
+
+  it("lists open items in the contract's shape, a manager only their city's, crew none", async () => {
+    const all = await open(ADMIN);
+    expect(all.total).toBeGreaterThan(0);
+    for (const item of all.items) expect(PaymentAnomaly.omit({ id: true, cityId: true, invoiceId: true, paymentId: true }).safeParse(item).success).toBe(true);
+    const city = dbMod.getDb().personas.find((p) => p.id === MANAGER)!.cityId;
+    expect((await open(MANAGER)).items.every((a: { cityId: string }) => a.cityId === city)).toBe(true);
+    expect((await call("GET", "/reconciliation/anomalies", CREW)).status).toBe(403);
+  });
+
+  it("is marked handled once, by the owner, with a note", async () => {
+    const [item] = (await open(ADMIN)).items;
+    const path = `/reconciliation/anomalies/${item.id}/resolve`;
+    expect((await call("POST", path, MANAGER, { note: "Checked it" })).status).toBe(403);
+    for (const note of ["  a ", "x".repeat(501)]) {
+      const bad = await call("POST", path, ADMIN, { note });
+      expect(bad.status).toBe(400);
+      expect(bad.json.errors[0].path).toBe("note");
+    }
+    const done = await call("POST", path, ADMIN, { note: "  Given back at Stripe  " });
+    expect(done.json).toMatchObject({ note: "Given back at Stripe", resolvedById: ADMIN });
+    expect((await call("POST", path, ADMIN, { note: "again" })).json.code).toBe("anomaly_already_resolved");
+    expect((await open(ADMIN)).items.some((a: { id: string }) => a.id === item.id)).toBe(false);
   });
 });

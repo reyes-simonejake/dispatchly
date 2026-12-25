@@ -98,6 +98,14 @@ export const queries = {
       placeholderData: keepPreviousData,
       refetchInterval: 60_000,
     }),
+  /** Open items to check. Under "reconciliation", so anything that reloads the books reloads these too. */
+  anomalies: (s: QueryScope, page: number, pageSize: number) =>
+    queryOptions({
+      queryKey: [s.personaId, "reconciliation", "anomalies", { ...scopeKey(s), page, pageSize }],
+      queryFn: ({ signal }) => p4b.anomalies({ page, pageSize, cityId: s.cityId ?? undefined }, { signal }),
+      placeholderData: keepPreviousData,
+      refetchInterval: 60_000,
+    }),
   /** The invoices of one job (a voided one can be followed by a new one). */
   jobInvoices: (personaId: string, jobId: string) =>
     queryOptions({ queryKey: [personaId, "invoices", "job", jobId], queryFn: ({ signal }) => p4.invoices.list({ jobId }, { signal }) }),
