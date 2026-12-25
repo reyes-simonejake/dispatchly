@@ -24,7 +24,7 @@
     "services:reset": "docker compose down -v && docker compose up -d --wait"
   },
   "devDependencies": {
-    "turbo": "^2.11.14",
+    "turbo": "^2.11.17",
     "typescript": "^5.8.0"
   }
 }
