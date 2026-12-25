@@ -61,6 +61,9 @@ Steps and `file:line`: `handoffs/2026-12-25-qa-to-frontend-phase4b-screens.md`, 
 - `real/redis.spec.ts` (needs a `redis-server` binary).
 - The dashboard step of the demo story (not part of step 7).
 
+## Fixed on the way: a test that failed by the hour
+CI `integration` failed on this PR in `security-customer-scope.int.test.ts` (`expected 201, got 409`), in code this round had not touched. Its second job starts "about two hours from now", which is outside working hours for part of the day; it passed on `main` at 04:15 UTC and failed at 12:38 UTC, and reproduced locally at 12:45 UTC. The booking now gives a manager override reason. After the change, at the same hour: integration 27 files, 440 passed, 1 expected failure, 1 skipped, 1 todo.
+
 **Contract changes:** none
 **Needs from other roles:** frontend: P4B-S1 to S7. backend: the received date question. devops: none.
 **Risks / open questions:** `pnpm e2e` has a 15 minute global limit; the suite is now 256 tests.
