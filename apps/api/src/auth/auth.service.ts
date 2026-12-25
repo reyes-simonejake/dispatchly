@@ -325,7 +325,10 @@ export class AuthService implements OnModuleDestroy {
       await tx.refreshToken.update({ where: { id: replacesId }, data: { replacedById: created.id }, select: { id: true } });
     }
     const principal: Principal = { userId: user.id, companyId, role: user.role, cityIds: user.cityIds };
-    const access = await this.tokens.sign(principal, now);
+    // Stamped with the DATABASE clock, the one app_revoke_sessions() uses for the cut-off. With our own clock a few milliseconds ahead, a
+    // token issued just before a revocation would look newer than the cut-off and keep working until it expires.
+    const clock = await tx.$queryRaw<Array<{ at: Date }>>`SELECT date_trunc('milliseconds', clock_timestamp()) AS at`;
+    const access = await this.tokens.sign(principal, clock[0]!.at);
     const session: Session = {
       user: { id: user.id, companyId, name: user.name, email: user.email, role: user.role, cityIds: principal.cityIds as string[] },
       allCities: user.role === "ADMIN",

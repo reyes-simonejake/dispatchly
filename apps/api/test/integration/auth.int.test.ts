@@ -6,6 +6,7 @@ import type { INestApplication } from "@nestjs/common";
 import { PrismaClient } from "@prisma/client";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { AuthService } from "../../src/auth/auth.service.js";
 import { bootApp } from "./app.js";
 import { cleanup, emailOf, F, ownerClient, PASSWORD, seedFixtures } from "./support.js";
 
@@ -110,6 +111,15 @@ describe("POST /auth/refresh", () => {
     const me = await request(app.getHttpServer()).get("/me").set("Authorization", `Bearer ${second.accessToken}`);
     expect(me.status).toBe(401);
     expect(me.body.code).toBe("session_stale");
+  });
+
+  it("a revoked session stays revoked when the API clock runs ahead of the database", async () => {
+    const auth = app.get(AuthService);
+    const ahead = new Date(Date.now() + 5_000);
+    const first = await auth.login({ email: emailOf("Sky Staff Three"), password: PASSWORD, companySlug: F.slug }, { ip: "198.51.100.77", userAgent: undefined }, ahead);
+    await auth.logout(first.refreshToken, ahead);
+    const me = await request(app.getHttpServer()).get("/me").set("Authorization", `Bearer ${first.accessToken}`);
+    expect([me.status, me.body.code]).toEqual([401, "session_stale"]);
   });
 
   it("two parallel refreshes with one token: exactly one wins", async () => {
