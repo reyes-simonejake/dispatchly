@@ -221,7 +221,6 @@ test.describe("pay link", () => {
 
 test.describe("button names", () => {
   test("P4B-S6: the Cancel link button on a payment row is named with the words it shows", async ({ page }) => {
-    test.fail(true, "P4B-S6: it reads 'Cancel link' but is named 'Cancel the pay link for INV-...' (WCAG 2.5.3, axe label-content-name-mismatch)");
     const inv = await openSent(page);
     await getPaid(page).getByRole("button", { name: "Get pay link" }).click();
     await expect(getPaid(page).getByLabel("Pay link address")).toBeVisible();
@@ -292,7 +291,6 @@ test.describe("record payment", () => {
   });
 
   test("P4B-S3: an invoice paid elsewhere while the dialog is open: the person can still read why nothing was recorded", async ({ page }) => {
-    test.fail(true, "P4B-S3: the message is drawn inside the Get paid block, which is removed as soon as the invoice reloads as Paid");
     const inv = await openSent(page);
     await getPaid(page).getByRole("button", { name: "Record payment" }).click();
     const dialog = page.getByRole("dialog", { name: "Record a payment" });
@@ -341,7 +339,6 @@ test.describe("payments list", () => {
   });
 
   test("P4B-S4: a page number past the end shows the last page, not an empty list counting 981 to 72", async ({ page }) => {
-    test.fail(true, "P4B-S4: page is not clamped on Payments or Check the books (open items do clamp)");
     await page.goto("/invoices/payments?page=99");
     await expect(main(page).getByText(/of \d+ payments/)).toBeVisible();
     await expect(paymentRows(page).first()).toBeVisible({ timeout: 3000 });
@@ -448,7 +445,6 @@ test.describe("refunds", () => {
   });
 
   test("P4B-S2: closing the dialog while a refund is being sent does not leave the person thinking it was called off", async ({ page }) => {
-    test.fail(true, "P4B-S2: 'Keep the payment' stays enabled while sending; the refund still happens and nothing says so");
     const p = await openPayment(page, plainCash);
     await page.evaluate(() => localStorage.setItem("dispatchly.mock-scenario", "slow"));
     await page.reload();
@@ -466,7 +462,6 @@ test.describe("refunds", () => {
   });
 
   test("P4B-S5: after a full refund removes the button, focus stays somewhere useful", async ({ page }) => {
-    test.fail(true, "P4B-S5: focus drops to <body> when the button that opened the dialog is gone");
     const p = await openPayment(page, plainCash);
     await row(page, p).getByRole("button", { name: /^Refund/ }).press("Enter");
     const dialog = page.getByRole("dialog");
@@ -594,7 +589,6 @@ test.describe("invoice numbers on the money screens", () => {
     });
 
     test(`P4B-S1: at 360 px the number on ${name} opens that invoice`, async ({ page }) => {
-      test.fail(true, "P4B-S1: below 1280 px /invoices?open=<id> shows only the list; the sheet opens on a row tap only");
       await page.setViewportSize({ width: 360, height: 780 });
       await page.goto(path);
       const number = (await link(page).innerText()).trim();
