@@ -600,6 +600,13 @@ describe("reconcile", () => {
     const double = reconcile(inv({ paidMinor: 2000 }), [pay(), pay({ id: PAY_ID_2, providerRef: "cs_test_2", providerIntentRef: "pi_2" })], []);
     expect(double.mismatches.filter((m) => m.kind === "DUPLICATE")).toEqual([{ kind: "DUPLICATE", paymentId: PAY_ID_2, refundId: null, expectedMinor: null, actualMinor: 1000 }]);
     expect(double.creditMinor).toBe(1000);
+    // QA-4B-02: the first one refunded in full, then paid again: nothing is held twice
+    const again = reconcile(
+      inv({ paidMinor: 1000 }),
+      [pay({ status: "REFUNDED", refundedMinor: 1000 }), pay({ id: PAY_ID_2, providerRef: "cs_test_2", providerIntentRef: "pi_2" })],
+      [{ id: "r1", paymentId: pay().id, kind: "REFUND", status: "SUCCEEDED", amountMinor: 1000 }],
+    );
+    expect(kinds(again)).toEqual([]);
     // two different cash payments that only together reach the total are normal
     const split = reconcile(inv(), [pay({ method: "CASH", amountMinor: 500, providerRef: null, providerIntentRef: null }), pay({ id: PAY_ID_2, method: "CASH", amountMinor: 500, providerRef: null, providerIntentRef: null })], []);
     expect(split.state).toBe("MATCHED");
@@ -699,6 +706,13 @@ describe("4b schemas", () => {
     expect(ReconciliationQuery.safeParse({ from: "2026-13-45", to: "2026-12-31" }).success).toBe(false);
   });
   it("Phase4bProblemCode lists the new codes", () => {
-    expect(Phase4bProblemCode.options).toEqual(["idempotency_key_required", "idempotency_key_reused", "received_at_in_future", "webhook_event_unsupported"]);
+    expect(Phase4bProblemCode.options).toEqual([
+      "idempotency_key_required",
+      "idempotency_key_reused",
+      "received_at_in_future",
+      "webhook_event_unsupported",
+      "reconciliation_too_large",
+      "anomaly_already_resolved",
+    ]);
   });
 });

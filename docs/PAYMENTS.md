@@ -240,7 +240,7 @@ Any refund or dispute event that is not in PHP: NOOP + flag CURRENCY_MISMATCH. Q
    ```
    {
      mode: "payment",
-     payment_method_types: ["card"],
+     allowed_payment_method_types: ["card"],
      line_items: [{ quantity: 1, price_data: { currency: "php", unit_amount: payment.amountMinor, product_data: { name: "Invoice INV-000123" } } }],
      client_reference_id: payment.id,
      metadata: { dispatchly_payment_id: payment.id },
@@ -252,7 +252,7 @@ Any refund or dispute event that is not in PHP: NOOP + flag CURRENCY_MISMATCH. Q
 
    with the options `{ idempotencyKey: "checkout:" + payment.id }`.
    - **Deliberately off:** `allow_promotion_codes`, `automatic_tax`, `adjustable_quantity` and `customer_email` are not set, and `adaptive_pricing` is `{ enabled: false }`. Nothing may change the amount, the currency or who the payer is.
-   - Card only, so there are no asynchronous methods. Their events are still handled.
+   - Card only, so there are no asynchronous methods. Their events are still handled. The Stripe SDK (v23) removed `payment_method_types`; `allowed_payment_method_types` is a filter on the methods enabled in the Stripe dashboard, so cards must be enabled there.
    - The product name carries only the invoice number. No customer data is sent.
    - The metadata is for people reading the Stripe dashboard. It is never read back to find or credit a payment.
 3. **Transaction 2:** `app_attach_checkout_session(payment, cs_id, url, expires_at)`.

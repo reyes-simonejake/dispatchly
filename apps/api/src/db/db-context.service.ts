@@ -74,6 +74,27 @@ export class DbContextService {
   }
 
   /**
+   * Phase 4b payment-event work (the Stripe webhook and the payment sweeper; docs/PAYMENTS.md §2 step 5, §4 "the gate", SEC-45): ONE
+   * transaction, READ COMMITTED, as the app role with the statement and idle timeouts, and NO `app.*` variable at all. The database's
+   * payment-event and sweeper functions refuse to run when a role, company or user is set, and RLS keeps every table closed. Never
+   * runAsSystem: the webhook has no user and must never hold SYSTEM. Only PaymentEventService and PaymentSweeper call this.
+   */
+  runWithoutContext<T>(work: (tx: Tx) => Promise<T>): Promise<T> {
+    if (this.als.getStore()) throw new Error("Nested DB context: payment-event work cannot run inside a request transaction");
+    const roleSql = setLocalRoleSql(this.config.DB_APP_ROLE);
+    const timeoutMs = String(this.config.DB_TX_TIMEOUT_MS);
+    return this.prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRawUnsafe(roleSql);
+        await tx.$executeRaw`SELECT set_config('statement_timeout', ${timeoutMs}, true),
+          set_config('idle_in_transaction_session_timeout', ${timeoutMs}, true)`;
+        return work(tx);
+      },
+      { timeout: this.config.DB_TX_TIMEOUT_MS, maxWait: 5_000, isolationLevel: "ReadCommitted" },
+    );
+  }
+
+  /**
    * Every company id, for boot-time work that has no company yet (the SLA sweeper). Calls only
    * app_system_company_ids(), which refuses every role except SYSTEM; sets no app.company_id, so every table stays
    * closed. Never reachable from a request.
