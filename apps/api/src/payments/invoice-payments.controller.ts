@@ -77,7 +77,7 @@ export class InvoicePaymentsController {
   @ApiResponse({ status: 403, ...problemResponse("`role_forbidden`: only an ADMIN records cash or bank payments.") })
   @ApiResponse({ status: 404, ...problemResponse("No such invoice.") })
   @ApiResponse({ status: 409, ...problemResponse("`invoice_not_payable` or `invoice_has_pending_payment` (a card link is open).") })
-  @ApiResponse({ status: 422, ...problemResponse("`payment_exceeds_balance`, `received_at_in_future` or `idempotency_key_reused`.") })
+  @ApiResponse({ status: 422, ...problemResponse("`payment_exceeds_balance`, `received_at_in_future`, `received_at_too_old` or `idempotency_key_reused`.") })
   @ApiResponse({ status: 428, ...problemResponse("`idempotency_key_required`.") })
   async recordPayment(
     @Param("id", { schema: Uuid }) id: string,

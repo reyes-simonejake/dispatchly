@@ -93,6 +93,7 @@ We never answer 4xx for a business mismatch: that gets the endpoint disabled. Mi
 | `invoice_has_pending_payment` | 409 | manual payment while a card link is open; a new link while one is about to expire (4a list) |
 | `payment_exceeds_balance` | 422 | manual payment above the amount due (4a list) |
 | `received_at_in_future` | 422 | manual payment (new) |
+| `received_at_too_old` | 422 | manual payment: more than 366 days ago |
 | `refund_exceeds_payment` | 422 | refund above `refundableMinor` (4a list) |
 | `payment_not_refundable` | 409 | refund of a payment that is not SUCCEEDED (4a list) |
 | `payment_state_conflict` | 409 | cancelling a link Stripe already completed; a guard refusal (4a list) |

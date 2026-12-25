@@ -270,6 +270,8 @@ describe("checkManualPayment", () => {
     expect(checkManualPayment({ amountMinor: 1, receivedAt: "2026-12-19T09:00:00.000Z" }, { ...inv, hasPendingCardPayment: true }, now)).toMatchObject({ status: 409, code: "invoice_has_pending_payment" });
     expect(checkManualPayment({ amountMinor: 601, receivedAt: "2026-12-19T09:00:00.000Z" }, inv, now)).toMatchObject({ status: 422, code: "payment_exceeds_balance" });
     expect(checkManualPayment({ amountMinor: 1, receivedAt: "2026-12-19T10:05:01.000Z" }, inv, now)).toMatchObject({ status: 422, code: "received_at_in_future" });
+    expect(checkManualPayment({ amountMinor: 1, receivedAt: "2025-12-18T10:00:00.000Z" }, inv, now)).toEqual({ ok: true }); // exactly 366 days
+    expect(checkManualPayment({ amountMinor: 1, receivedAt: "2025-12-18T09:59:59.999Z" }, inv, now)).toMatchObject({ status: 422, code: "received_at_too_old" });
   });
 });
 
@@ -712,6 +714,7 @@ describe("4b schemas", () => {
       "idempotency_key_required",
       "idempotency_key_reused",
       "received_at_in_future",
+      "received_at_too_old",
       "webhook_event_unsupported",
       "reconciliation_too_large",
       "anomaly_already_resolved",

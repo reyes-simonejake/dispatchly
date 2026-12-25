@@ -406,6 +406,7 @@ describe("cash and bank payments", () => {
     const inv = await invoice();
     await manual("admin", inv.id, 1_000, randomUUID(), { method: "CARD" }).expect(400);
     expect((await manual("admin", inv.id, 1_000, randomUUID(), { receivedAt: new Date(Date.now() + 3_600_000).toISOString() }).expect(422)).body.code).toBe("received_at_in_future");
+    expect((await manual("admin", inv.id, 1_000, randomUUID(), { receivedAt: "0001-01-01T00:00:00.000Z" }).expect(422)).body.code).toBe("received_at_too_old");
   });
 });
 

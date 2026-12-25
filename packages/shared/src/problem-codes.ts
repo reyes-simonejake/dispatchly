@@ -107,6 +107,8 @@ export const Phase4bProblemCode = z.enum([
   "idempotency_key_reused",
   /** 422. A manual payment's `receivedAt` is in the future. */
   "received_at_in_future",
+  /** 422. A manual payment's `receivedAt` is more than MANUAL_PAYMENT_MAX_AGE_DAYS ago. */
+  "received_at_too_old",
   /** 400. Webhook only: the event is signed but does not have the fields we need (API version drift). No detail is given. */
   "webhook_event_unsupported",
   /** 422. More invoices than RECONCILIATION_MAX_INVOICES in the chosen range: pick fewer days or one city. */
