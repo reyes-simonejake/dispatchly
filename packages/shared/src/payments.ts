@@ -36,6 +36,8 @@ export const STALE_PENDING_HOURS = 26;
 export const RECONCILIATION_MAX_DAYS = 366;
 /** Owner: backend. How far in the future a manual payment's `receivedAt` may be (clock skew), in minutes. */
 export const MANUAL_PAYMENT_FUTURE_SKEW_MINUTES = 5;
+/** Owner: backend. How long ago a manual payment may have been received, in days. Older is almost always a mistyped year. */
+export const MANUAL_PAYMENT_MAX_AGE_DAYS = 366;
 
 /**
  * Owner: backend. Who may do what (enforced by the API guards AND by Postgres; the UI only hides buttons).
@@ -657,7 +659,7 @@ export function checkManualPayment(
   input: { amountMinor: number; receivedAt: string },
   invoice: { status: InvoiceStatus; totalMinor: number; paidMinor: number; hasPendingCardPayment: boolean },
   now: Date,
-): { ok: true } | { ok: false; status: 409 | 422; code: "invoice_not_payable" | "invoice_has_pending_payment" | "payment_exceeds_balance" | "received_at_in_future" } {
+): { ok: true } | { ok: false; status: 409 | 422; code: "invoice_not_payable" | "invoice_has_pending_payment" | "payment_exceeds_balance" | "received_at_in_future" | "received_at_too_old" } {
   if (invoice.status !== "SENT" && invoice.status !== "PART_PAID") return { ok: false, status: 409, code: "invoice_not_payable" };
   const { amountDueMinor } = invoiceAmountDue(invoice.totalMinor, invoice.paidMinor);
   if (amountDueMinor <= 0) return { ok: false, status: 409, code: "invoice_not_payable" };
@@ -666,6 +668,7 @@ export function checkManualPayment(
   const at = Date.parse(input.receivedAt);
   if (Number.isNaN(at) || at > now.getTime() + MANUAL_PAYMENT_FUTURE_SKEW_MINUTES * 60_000)
     return { ok: false, status: 422, code: "received_at_in_future" };
+  if (at < now.getTime() - MANUAL_PAYMENT_MAX_AGE_DAYS * 86_400_000) return { ok: false, status: 422, code: "received_at_too_old" };
   return { ok: true };
 }
 
