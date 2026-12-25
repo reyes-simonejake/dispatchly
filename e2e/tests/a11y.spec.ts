@@ -43,6 +43,15 @@ const SCREENS: Screen[] = [
       await loaded(page.getByRole("main").getByRole("button", { name: /^All, \d+ invoices?$/ })).toBeVisible();
       await loaded(page.getByRole("main").getByRole("button", { name: /^INV-\d{6}/ }).first()).toBeVisible();
     } },
+  { name: "Payments", path: "/invoices/payments", persona: "admin", ready: async (page) => {
+      await loaded(page.getByRole("heading", { level: 1, name: "Payments" })).toBeVisible();
+      await loaded(page.getByRole("list", { name: "Payment list" }).getByRole("listitem").first()).toBeVisible();
+    } },
+  { name: "Check the books", path: "/invoices/books", persona: "admin", ready: async (page) => {
+      await loaded(page.getByRole("list", { name: "Checked invoices" }).getByRole("listitem").first()).toBeVisible();
+      await loaded(page.getByRole("list", { name: "Open items" }).getByRole("listitem").first()).toBeVisible();
+      await loaded(page.getByRole("status").filter({ hasText: /^Loading|Finding the invoice/ })).toHaveCount(0);
+    } },
   {
     name: "Quotes",
     path: "/quotes",
