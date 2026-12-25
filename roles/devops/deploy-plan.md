@@ -65,6 +65,14 @@ Migrations must be **expand/contract** (add column, backfill, deploy code, drop 
 
 **Shared limiter (done, backend):** all API limits are counted in Redis (`RATE_LIMIT_STORE=redis`, the default), so replicas enforce one limit. Every replica must share the same `REDIS_URL`, `QUEUE_PREFIX` and `JWT_REFRESH_SECRET` (counter keys derive from them). `RATE_LIMIT_STORE=memory` is for tests and one local instance only. When Redis is down: public lead intake answers 503, other limits count per instance, one warning per outage; the API still boots and `/health/ready` answers 503.
 
+## Stripe webhook (Phase 4b, test mode)
+
+- Endpoint: `POST $API_URL/webhooks/stripe`, one signing secret per endpoint. Subscribe the event types in `STRIPE_HANDLED_EVENT_TYPES` (`packages/shared/src/payments.ts`).
+- The body must reach the API unchanged, up to 256 KB. The nginx stack has its own `location = /webhooks/stripe` for this (32 KB everywhere else). Verify on the hosted proxy with a test event after the first deploy.
+- PR previews leave payments off (both keys empty): their URLs change, so they cannot keep a registered endpoint.
+- Cold start: a spun-down free instance can miss Stripe's delivery timeout. Stripe retries failed deliveries, so expect delayed payment status, not lost events. Keep the `/health` ping on during demo hours.
+- Turning payments off: empty both Stripe keys and redeploy. Payment routes then answer 503 `payments_unavailable`.
+
 ## Health endpoint contract (backend)
 
 - `GET /health` (liveness): 200 `{ "status": "ok" }`, no DB call, fast. Used by Render's health check and the uptime ping, so it must not wake Neon on every ping.
@@ -90,7 +98,8 @@ Nothing below is ever committed. `.env.example` documents names only.
 | `REDIS_URL` (Upstash `rediss://`) | Render env vars | API + workers |
 | `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET` | Render env vars | API (two different generated values) |
 | `NODE_ENV=production`, `TRUST_PROXY=1`, `QUEUE_WORKER_ENABLED`, `JWT_REFRESH_TTL_DAYS`, `LOGIN_DEFAULT_COMPANY_SLUG` | Render env vars (not secret) | API (see Hosted API environment) |
-| `STRIPE_SECRET_KEY` (`sk_test_` only), `STRIPE_WEBHOOK_SECRET` | Render env vars | API (Phase 4) |
+| `STRIPE_SECRET_KEY` (`sk_test_` or `rk_test_` only), `STRIPE_WEBHOOK_SECRET` (`whsec_`) | Render env vars | API (Phase 4b). Both empty = payments off |
+| `PAYMENT_RETURN_URL` (required with the Stripe keys), `STRIPE_WEBHOOK_TOLERANCE_SECONDS` (optional) | Render env vars (not secret) | API (Phase 4b) |
 | `RESEND_API_KEY` (optional) | Render env vars | API |
 | `CORS_ORIGINS` | Render env vars (not secret) | API: production web URL + the Pages preview domain pattern |
 | `VITE_API_URL` | Cloudflare Pages env vars (not secret, it ships in the bundle) | Web build |
