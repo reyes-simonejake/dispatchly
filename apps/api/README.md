@@ -132,6 +132,10 @@ process at boot with the variable names (never the values). Empty values (`FOO=`
 | `STORAGE_ALLOW_LOCAL_IN_PRODUCTION` | no | `false` | In production the local store is refused (photos on the container disk, unencrypted, no backup, one instance only) unless this is `true`. Only for a single-instance demo with fictional photos (SEC-37) |
 | `PORT` | no | `3000` | |
 | `OPENAPI_ENABLED` | no | `true` only in development | Set `true` to serve `/docs` elsewhere |
+| `STRIPE_SECRET_KEY` | for card payments | | Test key only (`sk_test_`/`rk_test_`); anything else refuses to boot. Both Stripe keys empty = payments off (503 `payments_unavailable`), cash and bank still work. Cards must be enabled in the Stripe dashboard. |
+| `STRIPE_WEBHOOK_SECRET` | with the key above | | `whsec_...`, one per endpoint (`POST /webhooks/stripe`) |
+| `STRIPE_WEBHOOK_TOLERANCE_SECONDS` | no | `300` | 1 to 600 |
+| `PAYMENT_RETURN_URL` | when payments are on | | Absolute https URL (http for localhost), no query or fragment. Base of the public thank-you and cancelled pages. |
 
 Minimal local `.env` for the API:
 

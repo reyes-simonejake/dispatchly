@@ -23,7 +23,13 @@ export const IsoDateTime = z.iso.datetime({ offset: false });
 export type IsoDateTime = z.infer<typeof IsoDateTime>;
 
 /** Owner: backend. A calendar date without time, "YYYY-MM-DD" (Postgres `date`). */
-export const IsoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use the format YYYY-MM-DD.");
+export const IsoDate = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Use the format YYYY-MM-DD.")
+  .refine((v) => {
+    const t = Date.parse(`${v}T00:00:00.000Z`); // month 13 is NaN; 31 February rolls over to March
+    return Number.isFinite(t) && new Date(t).toISOString().startsWith(v);
+  }, "That date does not exist.");
 export type IsoDate = z.infer<typeof IsoDate>;
 
 /**

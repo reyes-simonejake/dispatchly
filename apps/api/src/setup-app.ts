@@ -6,6 +6,18 @@ import helmet from "helmet";
 import { jsonOnly } from "./common/json-only.js";
 import { standardSchemaConverter, zodToOpenApi } from "./common/openapi.js";
 import type { AppConfig } from "./config/env.js";
+import { WEBHOOK_RATE_LIMIT, webhookFrontDoor } from "./payments/webhook-front-door.js";
+import { RateLimitService, type SharedLimiter } from "./ratelimit/rate-limit.service.js";
+
+/** The webhook's own limiter from the shared store (fail closed). null when the app has no RateLimitService: the route then answers 503. */
+function webhookLimiter(app: INestApplication): SharedLimiter | null {
+  try {
+    const limits = app.get(RateLimitService, { strict: false });
+    return limits.limiter("ip:webhook", WEBHOOK_RATE_LIMIT.limit, WEBHOOK_RATE_LIMIT.windowSec, { onDown: "closed" });
+  } catch {
+    return null;
+  }
+}
 
 export const DOCS_PATH = "docs";
 /** Largest JSON request body accepted. */
@@ -17,6 +29,10 @@ export function configureApp(app: INestApplication, config: AppConfig): void {
   express.disable("x-powered-by");
   // Which X-Forwarded-For hops to believe for req.ip (Phase 2 rate limit). Config, default none (SEC-15).
   express.set("trust proxy", config.TRUST_PROXY);
+
+  // Phase 4b (SEC-47): on exactly POST /webhooks/stripe, the shared rate limiter and then express.raw (256 KB) run BEFORE the JSON parser
+  // below, so the signature is checked on the untouched bytes and the 32 KB JSON parser skips that one route. Must stay above it.
+  app.use(webhookFrontDoor(webhookLimiter(app)));
 
   // Request bodies are small JSON documents. A tighter cap than Express's 100 KB default stops oversized public posts early.
   const withBodyParser = app as INestApplication & { useBodyParser?: (type: string, options: { limit: string }) => void };

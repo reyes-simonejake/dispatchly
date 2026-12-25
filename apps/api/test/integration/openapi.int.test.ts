@@ -40,3 +40,13 @@ it("documents the Phase 4a invoice routes, with no delete and no edit", async ()
   for (const code of ["job_not_done", "job_has_invoice", "invoice_lines_from_quote", "job_has_no_quote"]) expect(text, code).toContain(code);
   expect(JSON.stringify(res.body.paths["/invoices/{id}/void"])).toContain("invoice_has_payments");
 });
+
+it("documents the Phase 4b payment routes and keeps the webhook out of the contract", async () => {
+  const res = await request(app.getHttpServer()).get("/docs/openapi.json").expect(200);
+  const paths = Object.keys(res.body.paths);
+  for (const p of ["/invoices/{id}/payment-link", "/invoices/{id}/payments", "/payments", "/payments/{id}/cancel-link", "/payments/{id}/refunds", "/reconciliation", "/reconciliation/anomalies", "/reconciliation/anomalies/{id}/resolve"]) {
+    expect(paths, p).toContain(p);
+  }
+  expect(paths.some((p) => p.startsWith("/webhooks"))).toBe(false);
+  expect(JSON.stringify(res.body.paths["/payments/{id}/refunds"])).toContain("Idempotency-Key");
+});

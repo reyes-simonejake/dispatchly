@@ -340,9 +340,11 @@ describe("app_carry_deposits: the carry runs on the caller's own session (SEC-41
     expect(r.body).toMatchObject({ paidMinor: 0, payments: [] });
     expect(await carry(ctx(F.admin, "ADMIN", []), r.body.id)).toBe(0);
     expect((await owner.payment.findUniqueOrThrow({ where: { id: d.id } })).invoiceId).toBeNull();
-    // payments_guard (SEC-42) refuses it even for an ADMIN writing the payment directly: 409 payment_state_conflict.
+    // The database refuses it even for an ADMIN writing the payment directly. Since SEC-51 every direct UPDATE of a CARD row is refused (42501), which
+    // the API shows as 404 not_found (before SEC-51 payments_guard answered 409 payment_state_conflict, SEC-42).
     const err = await db.run(ctx(F.admin, "ADMIN", []), (tx) => tx.payment.update({ where: { id: d.id }, data: { invoiceId: r.body.id } })).catch((e: unknown) => e);
-    expect(mapDatabaseError(err)).toMatchObject({ status: 409, code: "payment_state_conflict" });
+    expect(mapDatabaseError(err)).toMatchObject({ status: 404, code: "not_found" });
+    expect((await owner.payment.findUniqueOrThrow({ where: { id: d.id } })).invoiceId).toBeNull();
   });
 
   it("repeat create: a second POST is 409 job_has_invoice and moves nothing; void then create again is clean", async () => {
