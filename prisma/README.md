@@ -54,6 +54,8 @@ Owner: **db**. Schema, migrations (incl. RLS), deterministic seed.
 | `race-check.ts` | Two-session races: SEC-34 double booking, six concurrent invoice inserts, void vs attach, and (4b) duplicate webhook delivery, refund vs refund, link create vs link create, expired re-open vs late completion (needs real Postgres; commits rows; local throwaway DB only). Since 20261219000300 the void scene inserts manual (BANK) payments as the signed-in user and carries deposits with `app_carry_deposits`, the way the API does. |
 | `verify.ts` | RLS / constraint / trigger / seed-arithmetic checks (226); every mutation is rolled back. Run it on a freshly seeded database (a second run without a reseed fails the JOB counter check). EXPLAIN checks assert an index scan and no Seq Scan, never a named index (SEC-53). |
 
+`migrations/20261225000100_payments_expired_card_links` (expand only): `app_card_links_past_expiry(now, limit)`, the no-context lister of PENDING card links more than 5 minutes past expiry, for the payment sweeper. No new index (`payments_open_card_idx`).
+
 ## Commands (from repo root)
 ```
 pnpm --filter @dispatchly/db generate

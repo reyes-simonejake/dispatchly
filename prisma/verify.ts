@@ -4369,6 +4369,50 @@ async function main() {
   });
 
 
+  await check("app_card_links_past_expiry: only PENDING CARD PAYMENT links more than 5 minutes past expiry, oldest first, limit 1..200 (default 50), p_now never later than now(); no context only (42501); no PUBLIC execute", async () => {
+    const mins = (m: number) => new Date(Date.now() + m * 60_000).toISOString();
+    const SQL = (now: string, limit: string) => `SELECT * FROM app_card_links_past_expiry(${now}, ${limit})`;
+    const FAR = "now() + interval '10 years'";
+    const [f] = await prisma.$queryRawUnsafe<{ def: boolean; vol: string; cfg: string[] | null; pub: bigint; app: boolean }[]>(
+      `SELECT p.prosecdef def, p.provolatile::text vol, p.proconfig cfg, (SELECT count(*) FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a WHERE a.grantee = 0) pub,
+              has_function_privilege('dispatchly_app', p.oid, 'EXECUTE') app FROM pg_proc p WHERE p.oid = to_regprocedure('app_card_links_past_expiry(timestamptz,integer)')`);
+    assert(f && f.def && f.vol === "s" && f.cfg?.includes("search_path=public, pg_temp") && Number(f.pub) === 0 && f.app, `definition or privileges: ${js(f)}`);
+    await rolledBack(async (tx) => {
+      // [n, expiry in minutes from now (null = no session), other columns]. Only 1 and 2 are due.
+      const cases: [number, number | null, J][] = [[1, -60, {}], [2, -6, {}], [3, -4, {}], [4, 60, {}], [5, null, {}], [6, -60, { status: "SUCCEEDED", paidAt: D0, amountMinor: 100 }],
+        [7, -60, { status: "FAILED", failureCode: "expired" }], [8, null, { method: "BANK_TRANSFER", amountMinor: 100 }], [9, -60, { kind: "DEPOSIT" }]];
+      for (const [n, exp, o] of cases) {
+        await sentInvoice(tx, { id: XI(n) });
+        await exec(tx, PAY({ id: XI(210 + n), invoiceId: XI(n), ...(exp === null ? {} : { providerRef: SESS(n), providerUrl: LINK_URL, providerExpiresAt: mins(exp) }), ...o }));
+      }
+      await noSession(tx);
+      const due = [[XI(211), SESS(1)], [XI(212), SESS(2)]];
+      for (const now of ["now()", "NULL", FAR]) {
+        const rows = await q<J>(tx, SQL(now, "50"));
+        assert(js(rows.map((r) => [r.paymentId, r.sessionId])) === js(due), `p_now ${now}: ${js(rows)}`);
+      }
+      assert(js((await q<J>(tx, SQL("now() - interval '30 minutes'", "50"))).map((r) => r.paymentId)) === js([XI(211)]), "an earlier p_now is honoured");
+      for (const [label, role, ctx] of [["ADMIN", "ADMIN", ctxAdmin], ["SYSTEM", "SYSTEM", ctxSystem], ["CITY_MANAGER", "CITY_MANAGER", ctxMgr], ["STAFF", "STAFF", ctxStaff], ["SUBCONTRACTOR", "SUBCONTRACTOR", ctxCrew],
+        ["company only", "", { companyId: coId }], ["user only", "", { userId: ctxStaff.userId }], ["cities only", "", { cityIds: [fxCity] }], ["role only", "ADMIN", {}]] as const) {
+        await asRole(tx, role, ctx);
+        await expectFail(tx, `${label} lists expired links`, SQL("now()", "50"), "42501");
+      }
+      // 205 due links, to see the clamp. Rolled back with everything else, including the dropped index.
+      await owner(tx);
+      await exec(tx, `DROP INDEX payments_one_open_card`);
+      await exec(tx, `INSERT INTO payments (id, "companyId", "cityId", "invoiceId", kind, status, method, "amountMinor", currency, "providerRef", "providerUrl", "providerExpiresAt", "updatedAt")
+        SELECT gen_random_uuid(), "companyId", "cityId", "invoiceId", kind, status, method, "amountMinor", currency, 'cs_bulk' || g, "providerUrl", now() - interval '10 minutes', now()
+          FROM payments, generate_series(1, 203) g WHERE id = '${XI(211)}'`);
+      await noSession(tx);
+      for (const [limit, n] of [["NULL", 50], ["0", 1], ["-5", 1], ["2", 2], ["1000", 200]] as const) {
+        const got = (await q(tx, SQL("now()", limit))).length;
+        assert(got === n, `limit ${limit}: ${got} rows, expected ${n}`);
+      }
+      assert((await q<J>(tx, `SELECT * FROM app_card_links_past_expiry(now())`)).length === 50, "default limit");
+    });
+  });
+
+
   console.log("  the webhook functions (begin, TypeScript decision, apply)");
   const evRow = async (tx: Tx, id: string) => { await owner(tx); return (await q<J>(tx, `SELECT "processedAt" IS NOT NULL done, "companyId" cid, "cityId" city, "lockedPaymentId" lp, "lockedRefundId" lr, "lockedTxid"::text tx, facts FROM webhook_events WHERE "eventId" = $1`, id))[0]; };
   await check("begin and apply are refused (42501, 'not allowed') for every signed-in context and for a half context; only the no-context webhook may call them", async () => {
