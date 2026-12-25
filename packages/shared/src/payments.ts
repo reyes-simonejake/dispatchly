@@ -143,6 +143,8 @@ export const PaymentListItem = Payment.extend({
   failureCode: PaymentFailureCode.nullable(),
   /** True while the pay link of a PENDING card payment is still open. */
   linkOpen: z.boolean(),
+  /** Refunds asked for and not settled yet (minor units). It is already taken off what can still be refunded. 0 when none. */
+  pendingRefundMinor: z.number().int().min(0),
 });
 export type PaymentListItem = z.infer<typeof PaymentListItem>;
 
@@ -265,6 +267,59 @@ export const ReconciliationReport = z.object({
   total: z.number().int().min(0),
 });
 export type ReconciliationReport = z.infer<typeof ReconciliationReport>;
+
+/** Owner: backend. More invoices than this in one reconciliation range answers 422 `reconciliation_too_large` (narrow the dates or pick a city). */
+export const RECONCILIATION_MAX_INVOICES = 5_000;
+
+/**
+ * Owner: backend. One stored anomaly (`payment_anomalies`): what the webhook or the sweeper found wrong with money, for a person to check.
+ * Never deleted; an ADMIN resolves it once with a note. No payload, no card data, no provider ids.
+ */
+export const PaymentAnomaly = z.object({
+  id: Uuid,
+  cityId: Uuid,
+  invoiceId: Uuid.nullable(),
+  paymentId: Uuid.nullable(),
+  refundId: Uuid.nullable(),
+  kind: ReconciliationMismatchKind,
+  /** The amount the event or the sweep reported, when one applies (minor units). */
+  amountMinor: z.number().int().min(0).nullable(),
+  detectedAt: IsoDateTime,
+  resolvedAt: IsoDateTime.nullable(),
+  resolvedById: Uuid.nullable(),
+  note: z.string().nullable(),
+});
+export type PaymentAnomaly = z.infer<typeof PaymentAnomaly>;
+
+/** Owner: backend. `GET /reconciliation/anomalies` (ADMIN all cities, CITY_MANAGER own cities). Newest first. Default: unresolved only. */
+export const PaymentAnomalyListQuery = z.object({
+  page: z.coerce.number().int().min(1).max(MAX_PAGE).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(25),
+  cityId: Uuid.optional(),
+  invoiceId: Uuid.optional(),
+  kind: ReconciliationMismatchKind.optional(),
+  resolved: z.enum(["true", "false"]).default("false").transform((v) => v === "true"),
+});
+export type PaymentAnomalyListQuery = z.infer<typeof PaymentAnomalyListQuery>;
+
+/** Owner: backend. `POST /reconciliation/anomalies/:id/resolve` (ADMIN): what was checked or done, 3 to 500 characters, no control characters. */
+export const ResolveAnomalyInput = z.strictObject({
+  note: z
+    .string()
+    .trim()
+    .min(3, "Say what you checked or did, in at least 3 characters.")
+    .max(500, "Keep the note under 500 characters.")
+    .regex(/^[^\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]*$/, "The note cannot contain control characters."),
+});
+export type ResolveAnomalyInput = z.infer<typeof ResolveAnomalyInput>;
+
+/** Owner: backend. `POST /payments/:id/cancel-link` (ADMIN, CITY_MANAGER of the city): empty body (strict). */
+export const CancelPaymentLinkInput = z.strictObject({});
+export type CancelPaymentLinkInput = z.infer<typeof CancelPaymentLinkInput>;
+
+/** Owner: backend. What `POST /webhooks/stripe` answers when it accepts an event (applied, duplicate, ignored or a business mismatch). */
+export const WebhookAck = z.object({ received: z.literal(true) });
+export type WebhookAck = z.infer<typeof WebhookAck>;
 
 function daysBetween(from: string, to: string): number {
   const a = Date.parse(`${from}T00:00:00Z`);
@@ -924,7 +979,8 @@ export function reconcile(
   }
   for (const r of refunds) if (!paymentIds.has(r.paymentId)) add("REFUND_UNMATCHED", null, r.id, null, nonNeg(r.amountMinor));
 
-  // duplicates: the same provider object counted twice, or two equal card payments that together pay more than the total
+  // duplicates: the same provider object counted twice, or two equal card payments that together still hold more than the total
+  // (one refunded in full holds nothing: paying again after a refund is not a duplicate, QA-4B-02)
   const seen = new Map<string, string>();
   for (const p of counted) {
     for (const ref of [p.providerRef, p.providerIntentRef ?? null]) {
@@ -934,12 +990,13 @@ export function reconcile(
       else seen.set(ref, p.id);
     }
   }
-  const cards = counted.filter((p) => p.method === "CARD");
+  const held = (p: ReconcilePayment) => Math.max(0, nonNeg(p.amountMinor) - nonNeg(p.refundedMinor));
+  const cards = counted.filter((p) => p.method === "CARD" && held(p) > 0);
   for (let i = 0; i < cards.length; i++)
     for (let j = 0; j < i; j++) {
       const a = cards[j]!;
       const b = cards[i]!;
-      if (a.amountMinor === b.amountMinor && a.amountMinor + b.amountMinor > total && a.providerRef !== b.providerRef)
+      if (a.amountMinor === b.amountMinor && held(a) + held(b) > total && a.providerRef !== b.providerRef)
         add("DUPLICATE", b.id, null, null, nonNeg(b.amountMinor));
     }
 

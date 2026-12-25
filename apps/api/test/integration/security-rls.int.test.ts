@@ -208,7 +208,7 @@ describe("SEC-01: money tables and payouts are closed to field roles", () => {
     const base = { companyId: ids.co, cityId: ids.cityA };
     const inv = await outcome(db.run(staffA, (tx) => tx.invoice.create({ data: { ...base, customerId: ids.custA, subtotalMinor: 0, totalMinor: 0 } })));
     const line = await outcome(db.run(staffA, (tx) => tx.invoiceLine.create({ data: { ...base, invoiceId: ids.invA, description: "x", unitPriceMinor: 1, lineTotalMinor: 1 } })));
-    const pay = await outcome(db.run(staffA, (tx) => tx.payment.create({ data: { ...base, invoiceId: ids.invA, amountMinor: 1, status: "SUCCEEDED" } })));
+    const pay = await outcome(db.run(staffA, (tx) => tx.payment.create({ data: { ...base, invoiceId: ids.invA, amountMinor: 1, status: "SUCCEEDED", method: "CASH", createdById: ids.staffA } })));
     expect([inv, line, pay]).toEqual([403, 403, 403]);
   });
 
@@ -229,7 +229,7 @@ describe("SEC-01: money tables and payouts are closed to field roles", () => {
     const upd = await db.run(mgrA, (tx) => tx.invoice.updateMany({ where: { id: ids.invA }, data: { discountMinor: 0 } }));
     expect(upd.count).toBe(1);
     const pay = await outcome(
-      db.run(mgrA, (tx) => tx.payment.create({ data: { companyId: ids.co, cityId: ids.cityA, invoiceId: ids.invA, amountMinor: 1, status: "SUCCEEDED" } })),
+      db.run(mgrA, (tx) => tx.payment.create({ data: { companyId: ids.co, cityId: ids.cityA, invoiceId: ids.invA, amountMinor: 1, status: "SUCCEEDED", method: "CASH", createdById: ids.mgrA } })),
     );
     expect(pay).toBe(403);
   });
@@ -242,7 +242,7 @@ describe("SEC-01: money tables and payouts are closed to field roles", () => {
 
   it("ADMIN can record a payment (the webhook path); the legit route still works", async () => {
     const made = await rolledBack(admin, (tx) =>
-      tx.payment.create({ data: { companyId: ids.co, cityId: ids.cityA, invoiceId: ids.invA, amountMinor: 1, status: "PENDING" }, select: { id: true } }),
+      tx.payment.create({ data: { companyId: ids.co, cityId: ids.cityA, invoiceId: ids.invA, amountMinor: 1, status: "PENDING", method: "CASH", createdById: ids.admin }, select: { id: true } }),
     );
     expect(made.id).toBeTruthy();
   });

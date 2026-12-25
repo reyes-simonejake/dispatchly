@@ -1,3 +1,4 @@
+import { STRIPE_SIGNATURE_TOLERANCE_MAX_SECONDS, STRIPE_SIGNATURE_TOLERANCE_SECONDS, stripeConfigProblems } from "@dispatchly/shared";
 import { z } from "zod";
 
 /** Minimum length of an HMAC secret, in characters (HS256 wants at least 256 bits of key). */
@@ -49,6 +50,34 @@ export function parseTrustProxy(raw: string): number | string[] | null {
   const entries = v.split(",").map((s) => s.trim()).filter(Boolean);
   if (entries.length === 0 || entries.length > 20) return null;
   return entries.every((e) => PROXY_SUBNETS.has(e) || IpOrCidr.safeParse(e).success) ? entries : null;
+}
+
+/**
+ * Pure. Why PAYMENT_RETURN_URL is unacceptable, or null (docs/PAYMENTS.md §11). An absolute https URL (http only for localhost or
+ * 127.0.0.1), no userinfo, no query, no fragment. It is the base of the public "thank you" and "cancelled" pages, and is never built from
+ * a request. The returned text never echoes the value.
+ */
+export function paymentReturnUrlProblem(raw: string | undefined): string | null {
+  if (raw === undefined || raw.trim() === "") return "must be set when payments are on (the base of the public thank-you page)";
+  if (raw.length > 500) return "must be at most 500 characters";
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return "must be an absolute URL";
+  }
+  const local = u.hostname === "localhost" || u.hostname === "127.0.0.1";
+  if (u.protocol !== "https:" && !(u.protocol === "http:" && local)) return "must use https (http only for localhost or 127.0.0.1)";
+  if (u.username !== "" || u.password !== "" || raw.includes("@")) return "must not contain a user name or password";
+  if (u.search !== "" || raw.includes("?")) return "must not contain a query string";
+  if (u.hash !== "" || raw.includes("#")) return "must not contain a fragment";
+  return null;
+}
+
+/** Pure. The success and cancel URLs of a Checkout Session, from the boot-validated base only. */
+export function paymentReturnUrls(base: string): { successUrl: string; cancelUrl: string } {
+  const root = base.replace(/\/+$/, "");
+  return { successUrl: `${root}/thanks`, cancelUrl: `${root}/cancelled` };
 }
 
 /** A Postgres role identifier we are willing to interpolate into `SET LOCAL ROLE` (no quoting tricks possible). */
@@ -208,6 +237,17 @@ export const EnvSchema = z
       .enum(["true", "false"])
       .optional()
       .transform((v) => v === "true"),
+    /**
+     * Stripe, TEST MODE ONLY (docs/PAYMENTS.md §11). Both empty = payments off: the payment routes and the webhook answer 503
+     * `payments_unavailable` and the API still boots. Only one set, a key that is not test-shaped (sk_test_/rk_test_, whsec_), or payments
+     * on with a bad PAYMENT_RETURN_URL stops the boot. Never logged, never echoed in a boot error.
+     */
+    STRIPE_SECRET_KEY: z.string().max(255).optional(),
+    STRIPE_WEBHOOK_SECRET: z.string().max(255).optional(),
+    /** Webhook signature tolerance in seconds: 1 to 600, default 300 (0 would switch the replay check off, so it is refused). */
+    STRIPE_WEBHOOK_TOLERANCE_SECONDS: z.coerce.number().int().min(1).max(STRIPE_SIGNATURE_TOLERANCE_MAX_SECONDS).default(STRIPE_SIGNATURE_TOLERANCE_SECONDS),
+    /** Base URL of the public "thank you" / "cancelled" pages a payer returns to from Stripe Checkout. Checked at boot when payments are on. */
+    PAYMENT_RETURN_URL: z.string().max(500).optional(),
     /** Serve Swagger UI and the OpenAPI JSON at /docs. Defaults to on ONLY when NODE_ENV=development. */
     OPENAPI_ENABLED: z
       .enum(["true", "false"])
@@ -236,8 +276,23 @@ export const EnvSchema = z
     if (env.NODE_ENV === "production" && env.TRUST_PROXY === undefined) {
       ctx.addIssue({ code: "custom", path: ["TRUST_PROXY"], message: "must be set in production: the number of proxies in front of the API (1 on one platform proxy, 0 only if there is none)" });
     }
+    // Payments: both Stripe keys or neither; test-shaped only; a valid return URL when on (docs/PAYMENTS.md §2 step 2, §11).
+    if (env.STRIPE_SECRET_KEY !== undefined || env.STRIPE_WEBHOOK_SECRET !== undefined) {
+      for (const problem of stripeConfigProblems(env.STRIPE_SECRET_KEY, env.STRIPE_WEBHOOK_SECRET)) {
+        const path = problem.startsWith("STRIPE_WEBHOOK_SECRET") ? "STRIPE_WEBHOOK_SECRET" : "STRIPE_SECRET_KEY";
+        ctx.addIssue({ code: "custom", path: [path], message: `${problem.replace(/^STRIPE_\w+ /, "")} (payments need both Stripe keys, test mode only)` });
+      }
+      const urlProblem = paymentReturnUrlProblem(env.PAYMENT_RETURN_URL);
+      if (urlProblem) ctx.addIssue({ code: "custom", path: ["PAYMENT_RETURN_URL"], message: urlProblem });
+    }
   })
-  .transform((env) => ({ ...env, TRUST_PROXY: env.TRUST_PROXY ?? 0, OPENAPI_ENABLED: env.OPENAPI_ENABLED ?? env.NODE_ENV === "development" }));
+  .transform((env) => ({
+    ...env,
+    TRUST_PROXY: env.TRUST_PROXY ?? 0,
+    OPENAPI_ENABLED: env.OPENAPI_ENABLED ?? env.NODE_ENV === "development",
+    /** Derived: both Stripe keys are set (and passed the checks above). */
+    PAYMENTS_ENABLED: env.STRIPE_SECRET_KEY !== undefined && env.STRIPE_WEBHOOK_SECRET !== undefined,
+  }));
 
 export type AppConfig = z.infer<typeof EnvSchema>;
 
