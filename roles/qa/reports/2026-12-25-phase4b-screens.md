@@ -20,6 +20,10 @@ Local, on a shared machine whose load average ran from about 3 to 600. Own Postg
 | `pnpm test` (unit) | shared 235, API 614, web 112 and 1 expected failure |
 | `pnpm typecheck` / `pnpm lint` | 6 of 6 tasks / 0 errors, warnings only in application files |
 
+The counts in the table are from after merging `origin/main` with PR #120 (login clock fix).
+
+After that merge, one batch ran while other work on the machine pushed the load average past 400: the full real-API run had one failure (`story.spec.ts:245`, the public form answered 503 instead of 404) and two of three payments repeats stopped at their fifth test (output not kept, so the cause is not confirmed). The same code passed everything once the load fell.
+
 Earlier runs that failed, and why:
 - Under heavy load the rate limiter's 150 ms Redis timeout ran out and closed the public routes (`503 rate_limit_unavailable`): one payments run, and `site-window.spec.ts` and `states.spec.ts` in one full run. All passed with less load.
 - `reopen.spec.ts` got 429 on a fast full run: my new file made its jobs as the city manager that spec leans on (600 calls a minute per person). It makes them as the owner now. `reopen.spec.ts` can also run out of free past slots when run twice on one database.
