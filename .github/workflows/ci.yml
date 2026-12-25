@@ -219,6 +219,18 @@ jobs:
           pnpm --filter @dispatchly/db migrate:deploy
           pnpm --filter @dispatchly/db seed
           pnpm --filter @dispatchly/db exec tsx race-check.ts
+      # SEC-53: prisma/verify.ts re-proves the DB guards (RLS, constraints, triggers, index plans). Own database, freshly
+      # migrated and seeded (a second run on a used database fails the JOB counter check), owner login (it does SET LOCAL
+      # ROLE dispatchly_app). It rolls back its own writes and exits non-zero on any failed check, which fails this job
+      # and so ci-ok. Never run it after the other suites on dispatchly_test.
+      - name: DB guard checks (SEC-53, verify.ts)
+        run: |
+          psql "$DIRECT_URL" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE dispatchly_verify'
+          verify_url="postgresql://dispatchly:dispatchly@localhost:5432/dispatchly_verify"
+          export DATABASE_URL="$verify_url" DIRECT_URL="$verify_url"
+          pnpm --filter @dispatchly/db migrate:deploy
+          pnpm --filter @dispatchly/db seed
+          pnpm --filter @dispatchly/db verify
 
   # Browser tests against the web app's in-browser mock API (no database or API server needed).
   e2e:
