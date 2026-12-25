@@ -145,6 +145,8 @@ export const PaymentListItem = Payment.extend({
   linkOpen: z.boolean(),
   /** Refunds asked for and not settled yet (minor units). It is already taken off what can still be refunded. 0 when none. */
   pendingRefundMinor: z.number().int().min(0),
+  /** Money the customer disputed with their bank and that is not decided yet (minor units, 0 when none). Not a refund; it cannot be refunded meanwhile. */
+  pendingDisputeMinor: z.number().int().min(0),
 });
 export type PaymentListItem = z.infer<typeof PaymentListItem>;
 

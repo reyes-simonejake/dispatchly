@@ -181,7 +181,7 @@ export class ReconciliationService {
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         skip: (query.page - 1) * query.pageSize,
         take: query.pageSize,
-        include: { invoice: { select: { number: true, customer: { select: { name: true } } } }, quote: { select: { customer: { select: { name: true } } } }, refunds: { where: { status: "PENDING" }, select: { amountMinor: true } } },
+        include: { invoice: { select: { number: true, customer: { select: { name: true } } } }, quote: { select: { customer: { select: { name: true } } } }, refunds: { where: { status: "PENDING" }, select: { kind: true, amountMinor: true } } },
       }),
       tx.payment.count({ where }),
     ]);
@@ -195,12 +195,18 @@ export class ReconciliationService {
           customerName: p.invoice?.customer?.name ?? p.quote?.customer?.name ?? "Customer",
           failureCode: failure.success ? failure.data : null,
           linkOpen: p.status === "PENDING" && p.method === "CARD" && p.providerExpiresAt !== null && p.providerExpiresAt.getTime() > now.getTime(),
-          pendingRefundMinor: p.refunds.reduce((sum, r) => sum + r.amountMinor, 0),
+          pendingRefundMinor: pending(p.refunds, "REFUND"),
+          pendingDisputeMinor: pending(p.refunds, "CHARGEBACK"),
         };
       }),
       total,
     };
   }
+}
+
+/** What the PENDING refund rows of one kind add up to. */
+function pending(rows: ReadonlyArray<{ kind: string; amountMinor: number }>, kind: "REFUND" | "CHARGEBACK"): number {
+  return rows.filter((r) => r.kind === kind).reduce((sum, r) => sum + r.amountMinor, 0);
 }
 
 function groupBy<T>(items: readonly T[], key: (t: T) => string): Map<string, T[]> {
