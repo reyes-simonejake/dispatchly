@@ -13,3 +13,5 @@
 - Against the real API (#111 is merged): 503 on cancel keeps the link shown as open; 503 on a card refund keeps nothing.
 **Acceptance:** Specs pass on `main`.
 **Link:** `roles/frontend/reports/2026-12-25-phase4b-payments.md`
+
+**Done:** `roles/qa/reports/2026-12-25-phase4b-screens.md`
