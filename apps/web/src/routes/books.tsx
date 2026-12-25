@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { ReconciliationMismatchKind, ReconciliationQuery, ReconciliationState } from "@dispatchly/shared";
+import { useCallback, useState } from "react";
+import { MAX_PAGE, ReconciliationMismatchKind, ReconciliationQuery, ReconciliationState } from "@dispatchly/shared";
 import { useQuery } from "@tanstack/react-query";
 import { BookCheck } from "lucide-react";
 import { useSearchParams } from "react-router";
@@ -18,6 +18,7 @@ import { lastDays } from "@/lib/date-range";
 import { useLookups } from "@/lib/lookups";
 import { MISMATCH_WORDS, STATE_LABEL } from "@/lib/payment-words";
 import { useScope, useSession } from "@/lib/session";
+import { useClampPage } from "@/lib/use-clamp-page";
 import { cn } from "@/lib/utils";
 import { useNow } from "@/lib/use-now";
 import { RouteGate } from "./route-gate";
@@ -67,7 +68,7 @@ function BooksScreen() {
   const state = ReconciliationState.safeParse(params.get("state")).data ?? null;
   const kind = ReconciliationMismatchKind.safeParse(params.get("kind")).data ?? null;
   const city = cityScope === null ? params.get("city") : null;
-  const page = Math.max(1, Number.parseInt(params.get("page") ?? "1", 10) || 1);
+  const page = Math.min(MAX_PAGE, Math.max(1, Number.parseInt(params.get("page") ?? "1", 10) || 1));
 
   /** Any change of filter starts again at the first page. */
   const set = (patch: Record<string, string | null>) =>
@@ -86,6 +87,8 @@ function BooksScreen() {
   const whole = useQuery({ ...queries.reconciliation(who, { from, to, page: 1, pageSize: 1 }), enabled: range.success });
   const list = useQuery({ ...queries.reconciliation(who, { from, to, state: state ?? undefined, kind: kind ?? undefined, page, pageSize: PAGE_SIZE }), enabled: range.success });
   const totals = whole.data;
+  const toPage = useCallback((p: number) => setParams((next) => (p > 1 ? next.set("page", String(p)) : next.delete("page"), next), { replace: true, preventScrollReset: true }), [setParams]);
+  const pastEnd = useClampPage(page, list.isPlaceholderData ? undefined : list.data?.total, PAGE_SIZE, toPage);
   const narrowed = Boolean(state || kind);
   const tooLarge = whole.error instanceof ApiError && whole.error.code === "reconciliation_too_large";
 
@@ -164,7 +167,10 @@ function BooksScreen() {
               />
             }
           >
-            {(data) => (
+            {(data) =>
+              pastEnd ? (
+                <RowsSkeleton label="Loading invoices…" />
+              ) : (
               <>
                 <ul aria-label="Checked invoices" aria-busy={list.isPlaceholderData}>
                   {data.items.map((row) => (
@@ -173,10 +179,11 @@ function BooksScreen() {
                 </ul>
                 <div className="flex min-h-14 flex-wrap items-center justify-between gap-3 px-2 pt-3">
                   <PageRange from={(page - 1) * PAGE_SIZE + 1} to={Math.min(data.total, page * PAGE_SIZE)} total={data.total} noun={data.total === 1 ? "invoice" : "invoices"} />
-                  <Pager label="Invoice pages" pageIndex={page - 1} pageCount={Math.max(1, Math.ceil(data.total / PAGE_SIZE))} onPageChange={(i) => setParams((p) => (i > 0 ? p.set("page", String(i + 1)) : p.delete("page"), p), { replace: true, preventScrollReset: true })} />
+                  <Pager label="Invoice pages" pageIndex={page - 1} pageCount={Math.max(1, Math.ceil(data.total / PAGE_SIZE))} onPageChange={(i) => toPage(i + 1)} />
                 </div>
               </>
-            )}
+              )
+            }
           </QueryView>
         </section>
       ) : whole.isPending && range.success ? (
