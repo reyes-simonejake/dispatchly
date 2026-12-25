@@ -265,8 +265,7 @@ describe("disputes and chargebacks", () => {
     expect(await h.state(l.inv)).toEqual({ invoice: "PART_PAID", paid: l.inv.total - 200_000, job: "PAID" });
   });
 
-  /** QA-4B-01: the WON close stores nothing, so the late `created` opens a PENDING chargeback that nothing will ever settle. */
-  it.fails("QA-4B-01: closed WON arriving before created leaves no open chargeback and the payment stays refundable", async () => {
+  it("QA-4B-01: closed WON arriving before created leaves no open chargeback and the payment stays refundable", async () => {
     const l = await h.paidByCard();
     const dp = stripeId("dp");
     await h.deliver(h.dispute(l, dp, l.inv.total, "closed", "won")).expect(200);
