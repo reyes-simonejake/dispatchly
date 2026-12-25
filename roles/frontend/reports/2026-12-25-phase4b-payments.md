@@ -1,6 +1,6 @@
 # frontend: Phase 4b payment screens
 
-**Status:** done, with one API blocker handed to backend: its CORS list refuses `Idempotency-Key`, so pay links, recording a payment and refunds fail from a browser on another origin (see below).
+**Status:** done. The two API problems of the second pass are fixed on `main` (PR #118); see the third pass, which replaces the second pass's numbers, needs and risks.
 
 **Skills used (in order):** react-patterns, tailwind-v4-shadcn, tanstack-query-best-practices, typescript-react-reviewer, frontend-design, impeccable (its launcher was not run), ui-ux-pro-max, web-design-guidelines, dataviz. All were invoked at the start of the task. They led to: per-action mutation state with keys held across retries, existing tokens and components only, one dark list panel per screen as on invoices, 44 px touch targets, labelled controls, and a books summary made of words and figures rather than a chart.
 
@@ -62,3 +62,28 @@
 **Risks / open questions**
 - The demo's disputed payment also reads "waiting for the bank", because the mock mirrors the API.
 - The mock does not produce 503 answers on its own.
+
+## Third pass: disputes, and the real API without a proxy (2026-12-25)
+
+**Built** (`origin/main` merged, with #118)
+- `pendingDisputeMinor`: the row says "The customer disputed ₱X with their bank", never "refund". Disputed and waiting amounts both come off the refund maximum; a fully disputed payment has no Refund button. The dialog says why the maximum is lower.
+- The mock returns both fields, counted by kind. Unit tests cover a fully and a partly disputed payment, and the mock's refusal to refund disputed money.
+
+**Verified against the real API** (own Postgres and Redis, repo seed, no Stripe keys, `dispatchly_api` login, web on another origin, no proxy)
+- Record cash 201, cash refund 201. Pay link, card refund and cancel link 503 with their own message. Open items load; resolve 200, 400, 409. City manager: own city, read only.
+- One full and one part dispute (rows inserted by hand, the seed has none): wording, hidden Refund, maximum of ₱840.00 on a ₱1,120.00 payment with ₱280.00 disputed.
+- At 1440 and 360 px, light and dark: axe 0 violations on the dispute rows and refund dialog, no sideways scroll, focus returns to the Refund button on Escape.
+- Still not run for real: a successful pay link, card payment, card refund or webhook (they need Stripe test keys).
+
+**Final checks** (local)
+- `pnpm typecheck`: 6 of 6 tasks. `pnpm lint`: 24 warnings in apps/web, none in new files. `pnpm build`: succeeds.
+- `pnpm test`: web 111 of 111 (16 files), shared 235 of 235, API 614 of 614.
+- e2e `invoices`, `a11y`, `access`, `smoke`, `flows`, `data-modes` with 2 workers: 170 of 170 in one run.
+
+![Disputed payments, phone](screenshots/2026-12-25-phase4b-payments/dispute-row-360-light.png)
+
+**Needs from other roles**
+- qa: e2e specs for the new screens. `handoffs/2026-12-25-frontend-to-qa-phase4b-payments.md`.
+
+**Not done**
+- `handoffs/2026-12-25-devops-to-frontend-typescript7.md` (tsconfig `baseUrl`) is separate work and untouched.

@@ -7,6 +7,7 @@
 - `/invoices/payments`: refund a card payment and see "Waiting for the bank" (the mock settles it after 30 seconds); refund a cash payment and see it done at once.
 - City manager (`usr-dana`): pay link yes, "Record payment" and "Refund" no. Crew (`usr-rosa`): `/invoices/payments` and `/invoices/books` are refused.
 - `/invoices/books`, owner: "Mark handled" needs a note of 3 characters or more; the item leaves the list. City manager: no button. A refund in progress still shows after a reload.
+- A disputed payment (the demo has one) says the customer disputed it, never "refund", and has no Refund button.
 - Add `/invoices/payments` and `/invoices/books` to the axe list in `tests/a11y.spec.ts`.
 - When clicking "Get pay link" after selecting another invoice at 1440 px, wait for the panel heading first: an immediate click can land on the previous invoice's button before the panel swaps.
 - Against the real API (#111 is merged): 503 on cancel keeps the link shown as open; 503 on a card refund keeps nothing.

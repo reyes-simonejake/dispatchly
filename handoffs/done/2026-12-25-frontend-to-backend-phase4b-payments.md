@@ -6,3 +6,5 @@
 2. Resolving anomalies: `PaymentAnomaly`, `ResolveAnomalyInput`, `CancelPaymentLinkInput` and the `/reconciliation/anomalies` routes exist only on PR #111. Once it merges, frontend can add the list and the resolve action to "Check the books".
 **Acceptance:** Both are in `packages/shared` on `main`.
 **Link:** `roles/frontend/reports/2026-12-25-phase4b-payments.md`
+
+**Done (2026-12-25):** `roles/frontend/reports/2026-12-25-phase4b-payments.md`, third pass.

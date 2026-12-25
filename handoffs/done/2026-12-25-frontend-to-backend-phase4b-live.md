@@ -24,3 +24,5 @@ The answer allows `Authorization,Content-Type` only. In the browser (web with `V
 `PaymentAnomaly` has ids only, so the screen reads `GET /invoices/:id` once per open item (5 a page) for the invoice number and customer. `invoiceNumber` and `customerName` on the item would remove those reads.
 
 **Link:** `roles/frontend/reports/2026-12-25-phase4b-payments.md`
+
+**Done (2026-12-25):** `roles/frontend/reports/2026-12-25-phase4b-payments.md`, third pass.
