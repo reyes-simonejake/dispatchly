@@ -52,7 +52,7 @@ export function configureApp(app: INestApplication, config: AppConfig): void {
   app.enableCors({
     origin: config.CORS_ORIGINS,
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE"],
-    allowedHeaders: ["Authorization", "Content-Type"],
+    allowedHeaders: ["Authorization", "Content-Type", "Idempotency-Key"], // the key goes with every payment and refund
     exposedHeaders: ["Retry-After"], // so the booking form can say how long to wait
     credentials: false,
     maxAge: 600,
