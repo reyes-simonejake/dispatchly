@@ -116,13 +116,21 @@ describe("manual payments and refunds", () => {
     expect(waiting.json.status).toBe("PENDING");
     // The list says so from the data, for whoever reads it, and nothing is left to refund.
     const listed = (await call("GET", `/payments?invoiceId=${card.id}`, ADMIN)).json.items.find((p: { id: string }) => p.id === link.json.paymentId);
-    expect(listed.pendingRefundMinor).toBe(card.totalMinor);
+    expect(listed).toMatchObject({ pendingRefundMinor: card.totalMinor, pendingDisputeMinor: 0 });
     // The pending one already holds the whole amount.
     expect((await call("POST", `/payments/${link.json.paymentId}/refunds`, ADMIN, { amountMinor: 100, reason: "second try" }, "key-ref-card2")).json.code).toBe("payment_not_refundable");
   });
 });
 
 describe("lists and reconciliation", () => {
+  it("reports disputed money apart from refunds and refuses to refund it", async () => {
+    const rows = (await call("GET", "/payments?pageSize=100&method=CARD", ADMIN)).json.items;
+    const disputed = rows.find((p: { pendingDisputeMinor: number }) => p.pendingDisputeMinor > 0);
+    expect(disputed).toMatchObject({ pendingDisputeMinor: disputed.amountMinor, pendingRefundMinor: 0 });
+    const refused = await call("POST", `/payments/${disputed.id}/refunds`, ADMIN, { amountMinor: 100, reason: "they disputed it" }, "key-ref-disp1");
+    expect(refused.json.code).toBe("payment_not_refundable");
+  });
+
   it("filters payments by status and invoice, newest first, inside the manager's city", async () => {
     const all = (await call("GET", "/payments?pageSize=100", MANAGER)).json;
     const city = dbMod.getDb().personas.find((p) => p.id === MANAGER)!.cityId;

@@ -88,10 +88,13 @@ export function paymentProblem(error: unknown, action: MoneyAction): string {
 /** "tomorrow, 10:42 AM" */
 export const linkUntil = (iso: string, now: number) => formatWhen(iso, now).replace(/^(Today|Tomorrow)/, (day) => day.toLowerCase());
 
-/** The most that can still go back, counting refunds the bank has not confirmed yet (the same rule the server applies). */
-export function refundLeft(payment: Pick<PaymentListItem, "status" | "amountMinor" | "refundedMinor" | "pendingRefundMinor">): number {
-  const waiting = payment.pendingRefundMinor > 0 ? [{ kind: "REFUND" as const, status: "PENDING" as const, amountMinor: payment.pendingRefundMinor }] : [];
-  return refundableMinor(payment, waiting);
+/** The most that can still go back: refunds not confirmed yet and disputed money are both held (the same rule the server applies). */
+export function refundLeft(payment: Pick<PaymentListItem, "status" | "amountMinor" | "refundedMinor" | "pendingRefundMinor" | "pendingDisputeMinor">): number {
+  const held = [
+    { kind: "REFUND" as const, amountMinor: payment.pendingRefundMinor },
+    { kind: "CHARGEBACK" as const, amountMinor: payment.pendingDisputeMinor },
+  ];
+  return refundableMinor(payment, held.filter((h) => h.amountMinor > 0).map((h) => ({ ...h, status: "PENDING" as const })));
 }
 
 /** What a person can do about an open item. One or two plain sentences each. */

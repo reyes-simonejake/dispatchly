@@ -39,7 +39,7 @@ describe("idempotency keys", () => {
   it("uses a UUID by default", () => expect(createActionKeys().keyFor("x")).toMatch(/^[0-9a-f-]{36}$/));
 });
 
-const payment = (over: Partial<PaymentListItem> = {}) => ({ status: "SUCCEEDED", method: "CARD", linkOpen: false, failureCode: null, amountMinor: 10_000, refundedMinor: 0, ...over }) as PaymentListItem;
+const payment = (over: Partial<PaymentListItem> = {}) => ({ status: "SUCCEEDED", method: "CARD", linkOpen: false, failureCode: null, amountMinor: 10_000, refundedMinor: 0, pendingRefundMinor: 0, pendingDisputeMinor: 0, ...over }) as PaymentListItem;
 
 describe("payment words", () => {
   it("never calls a pending payment done", () => {
@@ -54,6 +54,11 @@ describe("payment words", () => {
     expect(refundLeft(payment({ refundedMinor: 2000, pendingRefundMinor: 3000 }))).toBe(5000);
     expect(refundLeft(payment({ pendingRefundMinor: 10_000 }))).toBe(0);
     expect(refundLeft(payment({ status: "PENDING" }))).toBe(0);
+  });
+  it("holds disputed money back too, apart from refunds", () => {
+    expect(refundLeft(payment({ pendingDisputeMinor: 10_000 }))).toBe(0);
+    expect(refundLeft(payment({ pendingDisputeMinor: 4000 }))).toBe(6000);
+    expect(refundLeft(payment({ pendingDisputeMinor: 4000, pendingRefundMinor: 1000, refundedMinor: 2000 }))).toBe(3000);
   });
   it("words the same code differently for a link and for cash", () => {
     const e = new ApiError(409, "raw", "invoice_has_pending_payment");

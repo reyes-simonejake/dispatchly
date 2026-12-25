@@ -61,6 +61,11 @@ export function PaymentRow({ payment: p, onRefund, onCancelLink, cancelling }: {
               Refund of <span className="nums">{formatMoney(p.pendingRefundMinor)}</span> is waiting for the bank
             </p>
           ) : null}
+          {p.pendingDisputeMinor > 0 ? (
+            <p className="text-xs text-muted-foreground">
+              The customer disputed <span className="nums">{formatMoney(p.pendingDisputeMinor)}</span> with their bank
+            </p>
+          ) : null}
         </div>
         {hasMore ? (
           <div className="col-span-2 row-start-3 flex flex-wrap justify-end gap-2 md:col-span-1 md:col-start-4 md:row-start-1 md:flex-col md:items-end">

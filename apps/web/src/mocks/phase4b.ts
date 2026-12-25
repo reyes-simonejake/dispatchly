@@ -177,6 +177,9 @@ const linkOf = (payment: Payment, reused: boolean): PaymentLink => {
   return { paymentId: payment.id, invoiceId: payment.invoiceId as string, url: meta?.url as string, amountMinor: payment.amountMinor, currency: "PHP", status: payment.status, expiresAt: meta?.expiresAt as string, reused };
 };
 
+const pendingOf = (paymentId: string, kind: Refund["kind"]) =>
+  payments().refunds.filter((r) => r.paymentId === paymentId && r.kind === kind && r.status === "PENDING").reduce((sum, r) => sum + r.amountMinor, 0);
+
 const listItem = (invoice: InvoiceDetail, p: Payment, now: number): PaymentListItem => {
   const meta = payments().meta[p.id];
   return {
@@ -186,8 +189,9 @@ const listItem = (invoice: InvoiceDetail, p: Payment, now: number): PaymentListI
     customerName: invoice.customerName,
     failureCode: meta?.failureCode ?? null,
     linkOpen: p.status === "PENDING" && p.method === "CARD" && meta?.expiresAt !== undefined && Date.parse(meta.expiresAt) > now,
-    // As the API counts it: every refund row still pending on this payment, an open dispute included.
-    pendingRefundMinor: payments().refunds.filter((r) => r.paymentId === p.id && r.status === "PENDING").reduce((sum, r) => sum + r.amountMinor, 0),
+    // As the API counts them: refunds asked for, and disputed money still undecided, apart from each other.
+    pendingRefundMinor: pendingOf(p.id, "REFUND"),
+    pendingDisputeMinor: pendingOf(p.id, "CHARGEBACK"),
   };
 };
 

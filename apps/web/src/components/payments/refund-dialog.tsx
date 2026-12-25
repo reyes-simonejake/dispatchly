@@ -92,7 +92,9 @@ function RefundForm({ payment, onClose }: { payment: PaymentListItem; onClose: (
         </DialogDescription>
       </DialogHeader>
       {left === 0 ? (
-        <p className="text-sm">There is nothing left to refund on this payment.</p>
+        <p className="text-sm">
+          {payment.pendingDisputeMinor > 0 ? "The customer disputed this payment with their bank, so it can’t be refunded now." : "There is nothing left to refund on this payment."}
+        </p>
       ) : (
         <form id="refund-form" noValidate onSubmit={submit}>
           <FieldGroup className="gap-4">
@@ -101,6 +103,7 @@ function RefundForm({ payment, onClose }: { payment: PaymentListItem; onClose: (
               <Input id="refund-amount" inputMode="decimal" autoComplete="off" className="nums" aria-invalid={Boolean(errors.amount)} aria-describedby="refund-amount-help" {...form.register("amount")} />
               <FieldDescription id="refund-amount-help">
                 Up to {formatMoney(left)}.{payment.pendingRefundMinor > 0 ? ` ${formatMoney(payment.pendingRefundMinor)} more is already waiting for the bank.` : ""}
+                {payment.pendingDisputeMinor > 0 ? ` The customer disputed ${formatMoney(payment.pendingDisputeMinor)} with their bank, so that part can’t be refunded.` : ""}
               </FieldDescription>
               <FieldError errors={[errors.amount]} />
             </Field>
