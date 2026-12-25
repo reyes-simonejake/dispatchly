@@ -4687,6 +4687,71 @@ async function main() {
     assert(accepted > 80, `only ${accepted} cases reached apply`);
   });
 
+  console.log("  QA-4B-01: a won dispute closed before it was opened (20261225000200_payments_won_dispute_record)");
+  const WON = (o: J = {}) => RINS({ kind: "CHARGEBACK", status: "FAILED", amountMinor: 300, providerRef: DP(1), settledAt: null, ...o });
+  const jobStatus = async (tx: Tx) => { await owner(tx); const [j] = await q<J>(tx, `SELECT j.status::text s FROM jobs j JOIN invoices i ON i."jobId" = j.id WHERE i.id = $1::uuid`, XI(1)); await noSession(tx); return j!.s as string; };
+  const money = async (tx: Tx) => { const s = await snap(tx); await noSession(tx); return s; };
+  await check("QA-4B-01: DISPUTE_CLOSED won with nothing stored records a CHARGEBACK FAILED row; payment, refundedMinor, paidMinor, invoice and job are unchanged", async () => {
+    await rolledBack(async (tx) => {
+      await scene(tx, { pay: "SUCCEEDED" }, { job: true });
+      const before = await money(tx), job = await jobStatus(tx);
+      const b = await begin(tx, EVT(1), FX.dClose({ outcome: "WON" }));
+      assert(b.result === "found" && b.refund === null, js(b));
+      const r = await apply(tx, EVT(1), WON());
+      assert(r.result === "applied" && r.action === "REFUND_INSERT" && r.refundId && r.invoiceStatus === before.inv && r.jobStatus === null, js(r));
+      const after = await money(tx);
+      assert(after.refunds === "CHARGEBACK:FAILED:300" && js(after.refRefs) === js([DP(1)]), js(after));
+      assert(js({ ...after, refunds: "", refRefs: [] }) === js(before), `money or status moved: ${js(before)} -> ${js(after)}`);
+      assert((await jobStatus(tx)) === job, "the job status changed");
+      await owner(tx);
+      const [row] = await q<J>(tx, `SELECT "succeededAt" at FROM refunds WHERE id = $1::uuid`, r.refundId);
+      assert(row!.at === null, js(row));
+      await exec(tx, "SET CONSTRAINTS ALL IMMEDIATE");   // the deferred refund-sum and invoice checks hold
+    });
+  });
+  await check("QA-4B-01: the late charge.dispute.created finds the FAILED row and changes nothing, no PENDING row is left, and the whole payment can still be refunded", async () => {
+    await rolledBack(async (tx) => {
+      await scene(tx, { pay: "SUCCEEDED" });
+      await begin(tx, EVT(1), FX.dClose({ outcome: "WON" }));
+      await apply(tx, EVT(1), WON());
+      const stored = js(await money(tx));
+      const late = await flow(tx, EVT(2), FX.dOpen());
+      assert(late.b.refund !== null && (late.b.refund as J).status === "FAILED", js(late.b));
+      assert(late.decision.action === "NOOP" && late.applied.action === "NOOP", js(late.decision));
+      assert(js(await money(tx)) === stored, "the late created event changed state");
+      const again = await flow(tx, EVT(3), FX.dClose({ outcome: "WON" }));
+      assert(again.decision.action === "NOOP" && js(await money(tx)) === stored, js(again.decision));
+      await begin(tx, EVT(4), FX.dOpen());
+      await applyFails(tx, "a forced PENDING insert over the stored row", EVT(4), WON({ status: "PENDING" }), "a refund is already stored");
+      await owner(tx);
+      await okAt(tx, REFR({ id: XI(320), amountMinor: TOTAL, createdById: mgrA, idempotencyKey: KEY("won"), requestHash: sha("won") }));
+    });
+  });
+  await check("QA-4B-01: everything else is still refused: WON with SUCCEEDED or PENDING, a settled time on FAILED, LOST or created with FAILED, another amount, reference, kind or currency, a payment not received, more than is left; nothing is stored", async () => {
+    const refused = async (facts: J, sc: Scene, cases: [string, J, string][]) => rolledBack(async (tx) => {
+      await scene(tx, sc);
+      const b = await begin(tx, EVT(1), facts);
+      assert(b.result === "found", js(b));
+      const before = js(await money(tx));
+      for (const [label, d, why] of cases) await applyFails(tx, label, EVT(1), d, why);
+      assert(js(await money(tx)) === before, "a refused decision changed state");
+    });
+    const ok: Scene = { pay: "SUCCEEDED" };
+    await refused(FX.dClose({ outcome: "WON" }), ok, [
+      ["WON with SUCCEEDED", WON({ status: "SUCCEEDED", settledAt: TB }), "reference or status"],
+      ["WON with PENDING", WON({ status: "PENDING" }), "reference or status"],
+      ["a settled time on a FAILED row", WON({ settledAt: TB }), "settledAt on an unsettled refund"],
+      ["another amount", WON({ amountMinor: 301 }), "amount differs"],
+      ["another reference", WON({ providerRef: DP(2) }), "reference or status"],
+      ["kind REFUND for a dispute", WON({ kind: "REFUND" }), "reference or status is not the refund event"],
+    ]);
+    await refused(FX.dClose(), ok, [["LOST with FAILED", WON(), "reference or status"]]);
+    await refused(FX.dOpen(), ok, [["created with FAILED", WON(), "reference or status"]]);
+    await refused(FX.dClose({ outcome: "WON", currency: "USD" }), ok, [["a non-PHP close", WON(), "currency"]]);
+    await refused(FX.dClose({ outcome: "WON" }), { pay: "FAILED", intent: PI(1) }, [["a payment not received", WON(), "payment is not SUCCEEDED"]]);
+    await refused(FX.dClose({ outcome: "WON" }), { pay: "SUCCEEDED", refunds: [{ status: "PENDING", amount: TOTAL }] }, [["more than is left", WON(), "more than is left"]]);
+  });
+
   console.log("  SEC-51 / SEC-52: direct writes by the app role (20261219000300_payments_direct_write_guards)");
   const CARD_REFUSED = "not allowed";
   await check("SEC-51 planted link: an ADMIN or SYSTEM insert of a CARD payment with a made-up session, URL, expiry and another user's key is refused (42501 not allowed); the manager's own app_open_card_payment then CREATEs (it was REUSE/REPLAY of the planted link before)", async () => {

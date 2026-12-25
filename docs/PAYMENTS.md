@@ -93,6 +93,7 @@ We never answer 4xx for a business mismatch: that gets the endpoint disabled. Mi
 | `invoice_has_pending_payment` | 409 | manual payment while a card link is open; a new link while one is about to expire (4a list) |
 | `payment_exceeds_balance` | 422 | manual payment above the amount due (4a list) |
 | `received_at_in_future` | 422 | manual payment (new) |
+| `received_at_too_old` | 422 | manual payment: more than 366 days ago |
 | `refund_exceeds_payment` | 422 | refund above `refundableMinor` (4a list) |
 | `payment_not_refundable` | 409 | refund of a payment that is not SUCCEEDED (4a list) |
 | `payment_state_conflict` | 409 | cancelling a link Stripe already completed; a guard refusal (4a list) |
@@ -141,7 +142,7 @@ SECURITY DEFINER.
 | `NOOP` | always. The anomaly kind must be a `ReconciliationMismatchKind`, and its amount null or equal to `f.amountMinor`. |
 | `PAYMENT_SUCCEEDED {intentId, paidAt}` | `f.kind = CHECKOUT_PAID`; the payment is PENDING, CARD and PAYMENT; `f.amountMinor = payment.amountMinor`; `f.currency = 'PHP' = payment.currency`; `decision.intentId = f.intentId`; `paidAt = f.createdAt`. |
 | `PAYMENT_FAILED {failureCode, intentId}` | The payment is PENDING and CARD, and one of: (a) `f.kind = CHECKOUT_FAILED`, `failureCode = f.reason`, intentId null; (b) `f.kind = CHECKOUT_PAID`, `failureCode = amount_mismatch` and `f.amountMinor <> payment.amountMinor`, `intentId = f.intentId`; (c) `f.kind = CHECKOUT_PAID`, `failureCode = currency_mismatch` and `f.currency <> 'PHP'`, `intentId = f.intentId`. |
-| `REFUND_INSERT {kind, status, amountMinor, providerRef, settledAt}` | No refund is locked; the payment is SUCCEEDED; `amountMinor = f.amountMinor` and 1 ≤ amount ≤ amount − refunded − pending. Kind REFUND: `f.kind = REFUND`, `providerRef = f.refundRef` (`re_`/`pyr_`), `status = f.status`. Kind CHARGEBACK: `providerRef = f.disputeRef` (`dp_`/`du_`), and status is PENDING for DISPUTE_OPENED or SUCCEEDED for DISPUTE_CLOSED with LOST. |
+| `REFUND_INSERT {kind, status, amountMinor, providerRef, settledAt}` | No refund is locked; the payment is SUCCEEDED; `amountMinor = f.amountMinor` and 1 ≤ amount ≤ amount − refunded − pending. Kind REFUND: `f.kind = REFUND`, `providerRef = f.refundRef` (`re_`/`pyr_`), `status = f.status`. Kind CHARGEBACK: `providerRef = f.disputeRef` (`dp_`/`du_`), and status is PENDING for DISPUTE_OPENED SUCCEEDED for DISPUTE_CLOSED with LOST, or FAILED for DISPUTE_CLOSED with WON. |
 | `REFUND_SETTLE {status, providerRef, settledAt}` | The locked refund is PENDING. REFUND: `status = f.status` (not PENDING), `providerRef = f.refundRef`, `f.amountMinor` = the stored amount. CHARGEBACK: `f.kind = DISPUTE_CLOSED`, LOST → SUCCEEDED and WON → FAILED, `providerRef = f.disputeRef`. |
 
 5. **Apply, then recompute:**
@@ -226,7 +227,8 @@ It is total and deterministic, it never throws, and it only proposes moves the g
 | | P not SUCCEEDED, or beyond refundable | NOOP + flag CHARGEBACK |
 | DISPUTE_CLOSED lost / won | R PENDING | **REFUND_SETTLE** SUCCEEDED (money out) / FAILED (kept) |
 | | no R, lost | **REFUND_INSERT** CHARGEBACK SUCCEEDED |
-| | no R, won | NOOP informational |
+| | no R, won, P SUCCEEDED, amount fits | **REFUND_INSERT** CHARGEBACK FAILED (no money moves; a late "created" finds it closed) |
+| | no R, won, otherwise | NOOP informational |
 
 Any refund or dispute event that is not in PHP: NOOP + flag CURRENCY_MISMATCH. QA turns this table into database parity tests. The fixtures in `payments.test.ts` are shaped like Stripe test-mode events.
 

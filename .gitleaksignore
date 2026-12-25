@@ -1,2 +1,10 @@
 # Fictional test constant in an earlier commit of PR #64 (history is not rewritten); the line is fixed in the next commit.
 1443ef87213cbd834df39709b8dae48111656a3c:apps/api/test/unit/problem-details.test.ts:generic-api-key:66
+
+# Made-up test values on branches that were squash-merged but not deleted (PRs #99 and #69). The scheduled scan
+# reads the history of every branch (`git log --all`), push and PR scans do not, so only the schedule failed on main.
+# Fingerprints name one commit, file and line, so a new leak is still caught.
+3c4ac46207497a423863eb478adbf50e52438f87:packages/shared/src/payments.test.ts:stripe-access-token:205
+3c4ac46207497a423863eb478adbf50e52438f87:packages/shared/src/payments.test.ts:stripe-access-token:206
+3c4ac46207497a423863eb478adbf50e52438f87:packages/shared/src/payments.test.ts:stripe-access-token:207
+b96f4504c23a90ed7ab2b0e2723bf75262a13039:apps/api/test/unit/security-phase3.test.ts:generic-api-key:13

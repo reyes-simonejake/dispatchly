@@ -39,11 +39,11 @@ const staff2: Principal = { userId: F.staffA2, companyId: F.company, role: "STAF
 const HOUR = 3_600_000;
 
 /** A booked job for staff2 (quote, accept, booking). */
-async function bookedFor(customerId: string, addressId: string, startsAt: string): Promise<string> {
+async function bookedFor(customerId: string, addressId: string, startsAt: string, override?: { reason: string }): Promise<string> {
   const q = await post("mgrA", "/quotes", { cityId: F.cityA, customerId, lines: [{ priceItemId: P.price, qty: 1 }] }).expect(201);
   const sent = await post("mgrA", `/quotes/${q.body.id}/send`, {}).expect(200);
   await http().post(`/public/quotes/${sent.body.publicToken}/accept`).send({ name: "Rowena Dimaculangan" }).expect(200);
-  const b = await post("mgrA", "/bookings", { quoteId: q.body.id, addressId, serviceId: F.svcRegular, startsAt, crewUserIds: [F.staffA2] }).expect(201);
+  const b = await post("mgrA", "/bookings", { quoteId: q.body.id, addressId, serviceId: F.svcRegular, startsAt, crewUserIds: [F.staffA2], override }).expect(201);
   return b.body.job.id;
 }
 
@@ -89,7 +89,8 @@ beforeAll(async () => {
     owner.$executeRaw`UPDATE "jobs" SET "scheduledStart" = now() - interval '60 days' - interval '2 hours', "scheduledEnd" = now() - interval '60 days', "startedAt" = now() - interval '60 days' - interval '2 hours', "completedAt" = now() - interval '60 days' WHERE id = ${oldJob}::uuid`,
   ]);
   const soon = new Date(Math.ceil((Date.now() + 2 * HOUR) / HOUR) * HOUR).toISOString();
-  await bookedFor(P.nowCustomer, P.nowAddr, soon);
+  // "About two hours from now" is outside working hours for much of the day: the manager books it anyway, so this file passes at any hour.
+  await bookedFor(P.nowCustomer, P.nowAddr, soon, { reason: "Test: the job must start inside the address window" });
 });
 afterAll(async () => {
   await close();

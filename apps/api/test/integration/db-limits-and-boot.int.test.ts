@@ -38,7 +38,7 @@ describe("SEC-13: statement_timeout is enforced by Postgres", () => {
   // Backend: see handoffs/2026-12-07-qa-to-backend-statement-timeout-mapping.md. Remove `.fails` once fixed.
   it.fails("cancels a 3 s query after DB_TX_TIMEOUT_MS=1000 (SQLSTATE 57014 or the client-side timeout), well under 3 s", async (ctx) => {
     if (onPglite) ctx.skip(); // PGlite ignores statement_timeout: only a real Postgres can prove this
-    const config = loadConfig({ NODE_ENV: "test", DATABASE_URL: url, JWT_ACCESS_SECRET: randomBytes(24).toString("hex"), JWT_REFRESH_SECRET: randomBytes(24).toString("hex"), REDIS_URL: "redis://localhost:6379", DB_TX_TIMEOUT_MS: "1000" });
+    const config = loadConfig({ NODE_ENV: "test", DATABASE_URL: url, JWT_ACCESS_SECRET: randomBytes(24).toString("hex"), JWT_REFRESH_SECRET: randomBytes(24).toString("hex"), REDIS_URL: process.env.REDIS_URL || "redis://localhost:6379", DB_TX_TIMEOUT_MS: "1000" });
     const prisma = new PrismaService(config);
     const db = new DbContextService(prisma, config);
     try {
@@ -63,7 +63,7 @@ describe("SEC-08: production boot refuses a superuser or BYPASSRLS login", () =>
       DATABASE_URL: url,
       JWT_ACCESS_SECRET: randomBytes(24).toString("hex"),
       JWT_REFRESH_SECRET: randomBytes(24).toString("hex"),
-      REDIS_URL: "rediss://localhost:6379",
+      REDIS_URL: (process.env.REDIS_URL || "redis://localhost:6379").replace(/^redis:/, "rediss:"),
       TRUST_PROXY: "1",
       STORAGE_SIGNING_SECRET: randomBytes(24).toString("hex"), // SEC-37: production needs a signing secret and an opt-in for the local store
       STORAGE_ALLOW_LOCAL_IN_PRODUCTION: "true",

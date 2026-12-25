@@ -11,3 +11,5 @@
 4. **Refund** (ADMIN) from a payment: max = `refundableMinor`; reason 3..500; codes `refund_exceeds_payment`, `payment_not_refundable`. A card refund shows PENDING until the bank confirms.
 5. **Reconciliation view** (ADMIN all cities, CITY_MANAGER own): date range (max 366 days), summary tiles (matched / open / mismatched, invoiced, received, refunded, outstanding, credit), filter by state and kind, rows with plain-language flags (e.g. CHARGEBACK = "Customer disputed this payment with their bank", ORPHAN_PAYMENT = "Money received that is not on this invoice", STALE_PENDING = "Pay link never finished"). Demo story step 7 ends on a MATCHED row.
 Copy rule: plain language, PHP with `formatMoney`, en-PH.
+
+**Done:** 2026-12-25 by role-frontend. Report: `roles/frontend/reports/2026-12-25-phase4b-payments.md`.

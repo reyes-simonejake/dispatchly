@@ -270,6 +270,8 @@ describe("checkManualPayment", () => {
     expect(checkManualPayment({ amountMinor: 1, receivedAt: "2026-12-19T09:00:00.000Z" }, { ...inv, hasPendingCardPayment: true }, now)).toMatchObject({ status: 409, code: "invoice_has_pending_payment" });
     expect(checkManualPayment({ amountMinor: 601, receivedAt: "2026-12-19T09:00:00.000Z" }, inv, now)).toMatchObject({ status: 422, code: "payment_exceeds_balance" });
     expect(checkManualPayment({ amountMinor: 1, receivedAt: "2026-12-19T10:05:01.000Z" }, inv, now)).toMatchObject({ status: 422, code: "received_at_in_future" });
+    expect(checkManualPayment({ amountMinor: 1, receivedAt: "2025-12-18T10:00:00.000Z" }, inv, now)).toEqual({ ok: true }); // exactly 366 days
+    expect(checkManualPayment({ amountMinor: 1, receivedAt: "2025-12-18T09:59:59.999Z" }, inv, now)).toMatchObject({ status: 422, code: "received_at_too_old" });
   });
 });
 
@@ -442,9 +444,11 @@ describe("decidePaymentEvent: refunds and disputes", () => {
     const closed = (outcome: "LOST" | "WON"): PaymentProviderEvent => ({ ...opened, kind: "DISPUTE_CLOSED", outcome }) as PaymentProviderEvent;
     expect(decidePaymentEvent(closed("LOST"), { payment: succeeded, refund: cb })).toMatchObject({ action: "REFUND_SETTLE", status: "SUCCEEDED" });
     expect(decidePaymentEvent(closed("WON"), { payment: succeeded, refund: cb })).toMatchObject({ action: "REFUND_SETTLE", status: "FAILED" });
-    // close arrives first (created event lost or late): lost is recorded settled, won needs nothing
+    // close arrives first (created event lost or late): both are recorded closed, and won moves no money
     expect(decidePaymentEvent(closed("LOST"), { payment: succeeded, refund: null })).toMatchObject({ action: "REFUND_INSERT", kind: "CHARGEBACK", status: "SUCCEEDED", settledAt: at });
-    expect(decidePaymentEvent(closed("WON"), { payment: succeeded, refund: null })).toMatchObject({ action: "NOOP", reason: "informational" });
+    expect(decidePaymentEvent(closed("WON"), { payment: succeeded, refund: null })).toMatchObject({ action: "REFUND_INSERT", kind: "CHARGEBACK", status: "FAILED", settledAt: null, anomaly: null });
+    expect(decidePaymentEvent(opened, { payment: succeeded, refund: { ...cb, status: "FAILED" } })).toMatchObject({ action: "NOOP", reason: "already_applied" });
+    expect(decidePaymentEvent(closed("WON"), { payment: { ...succeeded, status: "REFUNDED", refundedMinor: 560_000 }, refund: null })).toEqual({ action: "NOOP", reason: "informational", anomaly: null });
     // the late created event after the close is a replay
     expect(decidePaymentEvent(opened, { payment: succeeded, refund: { ...cb, status: "SUCCEEDED" } })).toMatchObject({ action: "NOOP", reason: "already_applied" });
     expect(decidePaymentEvent(closed("WON"), { payment: succeeded, refund: { ...cb, status: "SUCCEEDED" } })).toMatchObject({ action: "NOOP", anomaly: { kind: "CHARGEBACK" } });
@@ -710,6 +714,7 @@ describe("4b schemas", () => {
       "idempotency_key_required",
       "idempotency_key_reused",
       "received_at_in_future",
+      "received_at_too_old",
       "webhook_event_unsupported",
       "reconciliation_too_large",
       "anomaly_already_resolved",

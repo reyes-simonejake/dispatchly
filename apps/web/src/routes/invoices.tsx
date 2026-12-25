@@ -5,6 +5,7 @@ import { type ReactNode, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 import { toast } from "sonner";
 import { queries } from "@/api/queries";
+import { BillingTabs } from "@/components/billing/billing-tabs";
 import { SecondaryActions } from "@/components/header-actions";
 import { SwitchPanel } from "@/components/common/switch-panel";
 import { FilterSelect, SearchInput, SegmentTabs } from "@/components/data-table/toolbar";
@@ -45,8 +46,8 @@ function InvoicesWorkspace({ invoices, everything }: { invoices: Invoice[]; ever
   const url = useTableUrlState({ defaultSort: { id: "newest", desc: true } });
   const city = url.filter("city");
   const seg = (SEGS as string[]).includes(url.segment) ? (url.segment as Seg) : "all";
-  const [sheetOpen, setSheetOpen] = useState(false);
-  // Beside the list the first invoice is open by default; on a phone nothing is until you tap one.
+  // Beside the list the first invoice is open by default. Below that the address decides: `?open=` (a tapped row, or a
+  // link from the money screens or a job) shows the invoice in a sheet, and closing the sheet takes it away.
   const wide = useMediaQuery("(min-width: 1280px)");
   const [previewing, setPreviewing] = useState<InvoiceDetail | null>(null);
 
@@ -131,11 +132,8 @@ function InvoicesWorkspace({ invoices, everything }: { invoices: Invoice[]; ever
                       key={i.id}
                       invoice={i}
                       now={now}
-                      active={i.id === openId && (wide || sheetOpen)}
-                      onOpen={() => {
-                        url.setOpen(i.id);
-                        if (window.matchMedia("(max-width: 1279px)").matches) setSheetOpen(true);
-                      }}
+                      active={i.id === openId && (wide || url.open !== null)}
+                      onOpen={() => url.setOpen(i.id)}
                     />
                   ))}
                 </ul>
@@ -153,8 +151,8 @@ function InvoicesWorkspace({ invoices, everything }: { invoices: Invoice[]; ever
       </section>
 
       {/* Below 1280px the detail opens in a sheet, with the same content as the side pane. */}
-      {open && sheetOpen ? (
-        <DetailSheet open onOpenChange={setSheetOpen} title={open.number} subtitle={`${open.customerName}, ${lk.city(open.cityId)}`} status={<InvoiceStatusLabel status={open.status} overdue={open.isOverdue} />}>
+      {!wide && url.open && open ? (
+        <DetailSheet open onOpenChange={(next) => !next && url.setOpen(null)} title={open.number} subtitle={`${open.customerName}, ${lk.city(open.cityId)}`} status={<InvoiceStatusLabel status={open.status} overdue={open.isOverdue} />}>
           <InvoiceDetailBody key={open.id} invoiceId={open.id} lk={lk} onPreview={setPreviewing} inSheet />
         </DetailSheet>
       ) : null}
@@ -166,19 +164,22 @@ function InvoicesWorkspace({ invoices, everything }: { invoices: Invoice[]; ever
 
 function InvoicesHeader({ onExport }: { onExport?: () => void }) {
   return (
-    <header className="flex items-center justify-between gap-3 sm:items-end">
-      <div className="min-w-0">
-        <h1 className="text-[1.75rem] leading-tight font-normal tracking-[-0.02em] sm:text-[2rem]">Invoices</h1>
-        {/* A phone keeps the title and the one action; the explanation is for the wider screens. */}
-        <p className="mt-1.5 hidden max-w-[65ch] text-sm text-muted-foreground text-pretty sm:block">Bills made from finished jobs: who owes you, who is late and what is still a draft.</p>
-      </div>
-      <div className="flex shrink-0 items-center gap-2">
-        <SecondaryActions actions={[{ label: "Download list", icon: Download, disabled: !onExport, onSelect: () => onExport?.() }]} />
-        <LinkButton to="/jobs?seg=done" variant="default">
-          Invoice a job
-        </LinkButton>
-      </div>
-    </header>
+    <>
+      <BillingTabs />
+      <header className="flex items-center justify-between gap-3 sm:items-end">
+        <div className="min-w-0">
+          <h1 className="text-[1.75rem] leading-tight font-normal tracking-[-0.02em] sm:text-[2rem]">Invoices</h1>
+          {/* A phone keeps the title and the one action; the explanation is for the wider screens. */}
+          <p className="mt-1.5 hidden max-w-[65ch] text-sm text-muted-foreground text-pretty sm:block">Bills made from finished jobs: who owes you, who is late and what is still a draft.</p>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <SecondaryActions actions={[{ label: "Download list", icon: Download, disabled: !onExport, onSelect: () => onExport?.() }]} />
+          <LinkButton to="/jobs?seg=done" variant="default">
+            Invoice a job
+          </LinkButton>
+        </div>
+      </header>
+    </>
   );
 }
 

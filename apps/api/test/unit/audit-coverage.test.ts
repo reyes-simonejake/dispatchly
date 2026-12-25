@@ -57,7 +57,7 @@ describe("audit coverage: every mutation is audited (SPEC 4.13)", () => {
     const routes = await allRoutes();
     expect(routes.length).toBeGreaterThan(5);
     expect(routes.some((r) => r.where.includes("AuthController.login"))).toBe(true);
-  });
+  }, 30_000); // the first call loads every module of the app: over 5 s on a busy machine
 
   it("every authenticated POST/PUT/PATCH/DELETE route declares @Audited or @AuditExempt", async () => {
     const missing = (await allRoutes()).filter((r) => !SAFE.has(r.method) && !r.isPublic && !r.audited && !r.exempt).map((r) => r.where);

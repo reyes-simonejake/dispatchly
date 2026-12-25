@@ -21,6 +21,7 @@ export const DETAIL = {
   invoice_has_pending_payment: "A card pay link is open on this invoice. Wait until it is paid, expires or is cancelled.",
   payment_exceeds_balance: "That is more than what is left to pay on this invoice.",
   received_at_in_future: "The date received cannot be in the future.",
+  received_at_too_old: "The date received is more than a year ago. Check the year.",
   payment_not_refundable: "This payment was not received, or nothing is left to refund on it.",
   refund_exceeds_payment: "That is more than what is left to refund on this payment.",
   payment_state_conflict: "This payment cannot change like that any more.",

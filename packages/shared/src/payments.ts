@@ -36,6 +36,8 @@ export const STALE_PENDING_HOURS = 26;
 export const RECONCILIATION_MAX_DAYS = 366;
 /** Owner: backend. How far in the future a manual payment's `receivedAt` may be (clock skew), in minutes. */
 export const MANUAL_PAYMENT_FUTURE_SKEW_MINUTES = 5;
+/** Owner: backend. How long ago a manual payment may have been received, in days. Older is almost always a mistyped year. */
+export const MANUAL_PAYMENT_MAX_AGE_DAYS = 366;
 
 /**
  * Owner: backend. Who may do what (enforced by the API guards AND by Postgres; the UI only hides buttons).
@@ -145,6 +147,8 @@ export const PaymentListItem = Payment.extend({
   linkOpen: z.boolean(),
   /** Refunds asked for and not settled yet (minor units). It is already taken off what can still be refunded. 0 when none. */
   pendingRefundMinor: z.number().int().min(0),
+  /** Money the customer disputed with their bank and that is not decided yet (minor units, 0 when none). Not a refund; it cannot be refunded meanwhile. */
+  pendingDisputeMinor: z.number().int().min(0),
 });
 export type PaymentListItem = z.infer<typeof PaymentListItem>;
 
@@ -655,7 +659,7 @@ export function checkManualPayment(
   input: { amountMinor: number; receivedAt: string },
   invoice: { status: InvoiceStatus; totalMinor: number; paidMinor: number; hasPendingCardPayment: boolean },
   now: Date,
-): { ok: true } | { ok: false; status: 409 | 422; code: "invoice_not_payable" | "invoice_has_pending_payment" | "payment_exceeds_balance" | "received_at_in_future" } {
+): { ok: true } | { ok: false; status: 409 | 422; code: "invoice_not_payable" | "invoice_has_pending_payment" | "payment_exceeds_balance" | "received_at_in_future" | "received_at_too_old" } {
   if (invoice.status !== "SENT" && invoice.status !== "PART_PAID") return { ok: false, status: 409, code: "invoice_not_payable" };
   const { amountDueMinor } = invoiceAmountDue(invoice.totalMinor, invoice.paidMinor);
   if (amountDueMinor <= 0) return { ok: false, status: 409, code: "invoice_not_payable" };
@@ -664,6 +668,7 @@ export function checkManualPayment(
   const at = Date.parse(input.receivedAt);
   if (Number.isNaN(at) || at > now.getTime() + MANUAL_PAYMENT_FUTURE_SKEW_MINUTES * 60_000)
     return { ok: false, status: 422, code: "received_at_in_future" };
+  if (at < now.getTime() - MANUAL_PAYMENT_MAX_AGE_DAYS * 86_400_000) return { ok: false, status: 422, code: "received_at_too_old" };
   return { ok: true };
 }
 
@@ -825,9 +830,13 @@ export function decidePaymentEvent(event: PaymentProviderEvent, target: PaymentE
         if (r.status === "PENDING") return { action: "REFUND_SETTLE", status: want, providerRef: event.disputeRef, settledAt: event.occurredAt, anomaly: null };
         return r.status === want ? noop("already_applied") : noop("stale_event", flag("CHARGEBACK", event.amountMinor));
       }
-      if (event.outcome === "WON") return noop("informational"); // never opened here and nothing was lost
-      if (p.status !== "SUCCEEDED" || event.amountMinor < 1 || event.amountMinor > refundableMinor(p, p.refunds))
-        return noop("informational", flag("CHARGEBACK", event.amountMinor));
+      const storable = p.status === "SUCCEEDED" && event.amountMinor >= 1 && event.amountMinor <= refundableMinor(p, p.refunds);
+      if (event.outcome === "WON") {
+        // Nothing was lost, but remember it (FAILED moves no money): a "created" event arriving late must find it closed (QA-4B-01).
+        if (!storable) return noop("informational");
+        return { action: "REFUND_INSERT", kind: "CHARGEBACK", status: "FAILED", amountMinor: event.amountMinor, providerRef: event.disputeRef, settledAt: null, anomaly: null };
+      }
+      if (!storable) return noop("informational", flag("CHARGEBACK", event.amountMinor));
       return { action: "REFUND_INSERT", kind: "CHARGEBACK", status: "SUCCEEDED", amountMinor: event.amountMinor, providerRef: event.disputeRef, settledAt: event.occurredAt, anomaly: null };
     }
   }

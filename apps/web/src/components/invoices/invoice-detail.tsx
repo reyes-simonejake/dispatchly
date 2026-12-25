@@ -6,10 +6,12 @@ import { Link } from "react-router";
 import { queries } from "@/api/queries";
 import { ErrorState } from "@/components/states/states";
 import { InvoiceStatusLabel } from "@/components/status";
+import { GetPaid } from "@/components/payments/get-paid";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatDay, formatDateTime, formatMoney } from "@/lib/format";
 import type { Lookups } from "@/lib/lookups";
+import { isOpenCardPayment, METHOD_LABEL as METHOD } from "@/lib/payment-words";
 import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
 import { useNow } from "@/lib/use-now";
@@ -17,8 +19,7 @@ import { standingLine } from "./shared";
 import { SendDialog } from "./send-dialog";
 import { VoidDialog } from "./void-dialog";
 
-const METHOD: Record<Payment["method"], string> = { CARD: "Card", BANK_TRANSFER: "Bank transfer", CASH: "Cash", OTHER: "Other" };
-const PAYMENT_STATE: Partial<Record<Payment["status"], string>> = { PENDING: "Not confirmed yet", FAILED: "Failed", REFUNDED: "Refunded" };
+const PAYMENT_STATE: Partial<Record<Payment["status"], string>> = { PENDING: "Waiting, not paid yet", FAILED: "Did not go through", REFUNDED: "Refunded" };
 
 /** Why voiding is not offered, in words, when money has been received. */
 export const VOID_BLOCKED = "Money was received on this invoice. Refund it before voiding.";
@@ -75,10 +76,11 @@ export function InvoiceDetailBody({ invoiceId, lk, onPreview, inSheet = false }:
   const i = query.data;
   const canSend = i.status === "DRAFT";
   const canVoid = i.status !== "VOID";
-  const blocked = i.paidMinor > 0;
+  const linkOut = i.payments.some(isOpenCardPayment);
+  const blocked = i.paidMinor > 0 || linkOut;
   const steps = timelineOf(i);
   return (
-    <div className="flex flex-col gap-4">
+    <div tabIndex={-1} data-focus-home className="flex flex-col gap-4 rounded-xl outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
       <div className={cn("flex flex-wrap items-start justify-between gap-4", inSheet && "hidden")}>
         <div className="grid min-w-0 gap-1">
           <span className="text-sm text-muted-foreground">Invoice</span>
@@ -103,6 +105,8 @@ export function InvoiceDetailBody({ invoiceId, lk, onPreview, inSheet = false }:
         </p>
         <p className={cn("text-sm nums", i.isOverdue ? "font-medium" : "text-muted-foreground")}>{standingLine(i, now)}</p>
       </div>
+
+      <GetPaid invoice={i} />
 
       <dl className="grid grid-cols-2 gap-x-3 gap-y-3 px-1 text-sm sm:grid-cols-4">
         {[
@@ -170,12 +174,16 @@ export function InvoiceDetailBody({ invoiceId, lk, onPreview, inSheet = false }:
                     · {METHOD[p.method]}
                     {p.paidAt ? `, ${formatDay(p.paidAt)}` : ""}
                     {PAYMENT_STATE[p.status] ? `, ${PAYMENT_STATE[p.status]?.toLowerCase()}` : ""}
+                    {p.refundedMinor > 0 && p.status !== "REFUNDED" ? `, ${formatMoney(p.refundedMinor)} refunded` : ""}
                   </span>
                 </span>
                 <span className="shrink-0 nums">{formatMoney(p.amountMinor)}</span>
               </li>
             ))}
           </ul>
+          <Link to={`/invoices/payments?invoice=${i.id}`} className="justify-self-start text-xs underline underline-offset-4">
+            See these in Payments
+          </Link>
         </section>
       ) : null}
 
@@ -228,7 +236,7 @@ export function InvoiceDetailBody({ invoiceId, lk, onPreview, inSheet = false }:
         </div>
         {canVoid && blocked ? (
           <p id={`void-why-${i.id}`} className="basis-full text-xs text-muted-foreground">
-            {VOID_BLOCKED}
+            {i.paidMinor > 0 ? VOID_BLOCKED : "A pay link is out. Cancel it before voiding."}
           </p>
         ) : null}
       </div>
