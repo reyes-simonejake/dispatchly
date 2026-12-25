@@ -31,7 +31,8 @@ const messages = { jobs: [] as PaymentMessageData[], fail: false, async enqueue(
   this.jobs.push(d);
 } };
 const secret = fakeWebhookSecret();
-const ON = { TRUST_PROXY: "1", STRIPE_SECRET_KEY: fakeStripeKey(), STRIPE_WEBHOOK_SECRET: secret, PAYMENT_RETURN_URL: "https://app.example.test/pay" };
+const SITE = "https://app.example.test";
+const ON = { TRUST_PROXY: "1", CORS_ORIGINS: SITE, STRIPE_SECRET_KEY: fakeStripeKey(), STRIPE_WEBHOOK_SECRET: secret, PAYMENT_RETURN_URL: "https://app.example.test/pay" };
 let app: INestApplication;
 let close: () => Promise<void>;
 const tokens: Record<string, string> = {};
@@ -605,7 +606,26 @@ describe("the sweeper (SEC-45, SEC-50)", () => {
   });
 });
 
+describe("from a browser on another origin", () => {
+  it("the preflight allows Idempotency-Key for our own site and nothing for another", async () => {
+    const ask = (origin: string) =>
+      http().options(`/invoices/${randomUUID()}/payments`).set("Origin", origin).set("Access-Control-Request-Method", "POST").set("Access-Control-Request-Headers", "authorization,content-type,idempotency-key");
+    const ours = await ask(SITE);
+    expect(ours.headers["access-control-allow-origin"]).toBe(SITE);
+    expect(String(ours.headers["access-control-allow-headers"]).toLowerCase().split(",")).toContain("idempotency-key");
+    expect((await ask("https://other.example.test")).headers["access-control-allow-origin"]).toBeUndefined();
+  });
+});
+
 describe("lists and reconciliation", () => {
+  it("the payments list tells an open dispute from a refund in progress", async () => {
+    const l = await paidByCard();
+    const dispute = { id: stripeId("dp"), object: "dispute", amount: l.inv.total, currency: "php", status: "needs_response", payment_intent: l.intent };
+    await deliver(stripeEvent("charge.dispute.created", dispute)).expect(200);
+    const list = paged(PaymentListItem.strict()).parse((await get("admin", "/payments").query({ invoiceId: l.inv.id }).expect(200)).body);
+    expect(list.items[0]).toMatchObject({ pendingRefundMinor: 0, pendingDisputeMinor: l.inv.total });
+  });
+
   it("the payments list shows a refund still in progress, and nothing once it settles", async () => {
     const l = await paidByCard();
     const row = async () => paged(PaymentListItem.strict()).parse((await get("admin", "/payments").query({ invoiceId: l.inv.id }).expect(200)).body).items[0]!;
