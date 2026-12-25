@@ -542,6 +542,20 @@ describe("the payment received message", () => {
   });
 });
 
+describe("disputes out of order", () => {
+  it("QA-4B-01: won and closed before created leaves nothing pending, moves no money, and a refund still works", async () => {
+    const l = await paidByCard();
+    const dp = stripeId("dp");
+    const dispute = (status: string) => ({ id: dp, object: "dispute", amount: l.inv.total, currency: "php", status, payment_intent: l.intent });
+    await deliver(stripeEvent("charge.dispute.closed", dispute("won"))).expect(200);
+    await deliver(stripeEvent("charge.dispute.created", dispute("needs_response"))).expect(200);
+    const rows = await owner.refund.findMany({ where: { paymentId: l.paymentId } });
+    expect(rows).toMatchObject([{ kind: "CHARGEBACK", status: "FAILED", providerRef: dp }]);
+    expect(await stored(l.paymentId)).toMatchObject({ status: "SUCCEEDED", refundedMinor: 0 });
+    await refund("admin", l.paymentId, l.inv.total).expect(201);
+  });
+});
+
 describe("the sweeper (SEC-45, SEC-50)", () => {
   const sweep = () => app.get(PaymentSweeper).run();
 
