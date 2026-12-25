@@ -57,6 +57,9 @@ async function forceStatus(tx: Tx, jobId: string, status: string) {
   await exec(tx, `ALTER TABLE jobs ENABLE TRIGGER jobs_state_machine`);
 }
 
+/** SEC-53: an EXPLAIN check asserts "an index answers this and nothing is read by Seq Scan", never which of several equally good indexes the planner picks. */
+const ANY_INDEX = /(Index Scan|Index Only Scan|Bitmap Index Scan)/;
+
 /** Statement must fail with the given SQLSTATE (or message fragment); uses a savepoint so the tx survives. */
 async function expectFail(tx: Tx, label: string, sql: string, expect: string, ...args: unknown[]) {
   await exec(tx, "SAVEPOINT sp");
@@ -424,8 +427,9 @@ async function main() {
     await exec(tx, `UPDATE job_assignments SET "payoutMinor" = 50000 WHERE "jobId" = $1::uuid AND "userId" = $2::uuid`, fx.jobId, fx.staffId);
     await forceStatus(tx, fx.jobId, jobStatus);
   };
-  const insertPayment = `INSERT INTO payments (id, "companyId", "cityId", "invoiceId", "amountMinor", status, "paidAt", "updatedAt")
-                         VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3::uuid, 10000, 'SUCCEEDED', now(), now())`;
+  // created as the caller ($4): the SEC-51 guard refuses any other creator before RLS gets to speak, so this proves the policy and not the guard
+  const insertPayment = `INSERT INTO payments (id, "companyId", "cityId", "invoiceId", "amountMinor", status, "paidAt", "updatedAt", "createdById", method)
+                         VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3::uuid, 10000, 'SUCCEEDED', now(), now(), $4::uuid, 'BANK_TRANSFER')`;
   const FIELD_ROLES = [["STAFF", ctxStaff], ["SUBCONTRACTOR", ctxCrew]] as const;
 
   console.log("\nSEC-01 money tables and payouts");
@@ -439,7 +443,7 @@ async function main() {
           const [n] = await q<{ n: bigint }>(tx, `SELECT count(*) n FROM ${t}`);
           assert(Number(n!.n) === 0, `${role} reads ${n!.n} rows of ${t}`);
         }
-        await expectFail(tx, `${role} inserts a payment`, insertPayment, "row-level security", co.id, fx.cityId, fx.invoiceId);
+        await expectFail(tx, `${role} inserts a payment`, insertPayment, "row-level security", co.id, fx.cityId, fx.invoiceId, ctx.userId);
         assert((await exec(tx, `UPDATE invoices SET "subtotalMinor" = 1, "totalMinor" = 1`)) === 0, `${role} rewrote an invoice total`);
         assert((await exec(tx, `UPDATE payments SET status = 'SUCCEEDED'`)) === 0, `${role} changed a payment`);
         await expectFail(tx, `${role} deletes invoice lines`, `DELETE FROM invoice_lines`, "permission denied"); // no DELETE privilege since Phase 4a
@@ -450,7 +454,7 @@ async function main() {
     await rolledBack(async (tx) => {
       await prep(tx);
       await exec(tx, `UPDATE checklist_items SET done = true, "doneAt" = now(), "doneById" = $2::uuid WHERE "jobId" = $1::uuid`, fx.jobId, fx.staffId);
-      await exec(tx, insertPayment, co.id, fx.cityId, fx.invoiceId); // as the owner (what a webhook would have written)
+      await exec(tx, insertPayment, co.id, fx.cityId, fx.invoiceId, null); // as the owner (what a webhook would have written)
       for (const [role, ctx] of FIELD_ROLES) {
         await exec(tx, "RESET ROLE");
         await as(tx, role, ctx);
@@ -492,12 +496,12 @@ async function main() {
       const [p] = await q<{ n: bigint }>(tx, `SELECT count(*) n FROM payments WHERE "cityId" = '${fx.cityId}'`);
       assert(Number(p!.n) > 0, "manager should read its city's payments");
       assert((await exec(tx, `UPDATE invoices SET "lastReminderAt" = now() WHERE id = '${fx.invoiceId}'`)) === 1, "manager should update invoices");
-      await expectFail(tx, "manager inserts a payment", insertPayment, "row-level security", co.id, fx.cityId, fx.invoiceId);
+      await expectFail(tx, "manager inserts a payment", insertPayment, "row-level security", co.id, fx.cityId, fx.invoiceId, mgrOf);
       assert((await exec(tx, `UPDATE payments SET "refundedMinor" = 0 WHERE "invoiceId" = '${fx.invoiceId}'`)) === 0, "manager changed a payment");
       for (const [role, c] of [["ADMIN", ctxAdmin], ["SYSTEM", { companyId: co.id }]] as const) {
         await exec(tx, "RESET ROLE");
         await as(tx, role, c);
-        await exec(tx, insertPayment, co.id, fx.cityId, fx.invoiceId);
+        await exec(tx, insertPayment, co.id, fx.cityId, fx.invoiceId, "userId" in c ? c.userId : null);
       }
     });
   });
@@ -745,7 +749,7 @@ async function main() {
       await expectFail(tx, "job in city A at an address of city B", `UPDATE jobs SET "addressId" = '${o!.addressId}' WHERE id = '${fx.jobId}'`, "foreign key");
       await expectFail(tx, "assignment filed under another city", `INSERT INTO job_assignments (id, "companyId", "cityId", "jobId", "userId") VALUES (gen_random_uuid(), '${co.id}', '${fx.otherCityId}', '${fx.jobId}', '${mgrOf}')`, "foreign key");
       await expectFail(tx, "checklist item filed under another city", `INSERT INTO checklist_items (id, "companyId", "cityId", "jobId", label) VALUES (gen_random_uuid(), '${co.id}', '${fx.otherCityId}', '${fx.jobId}', 'x')`, "foreign key");
-      await expectFail(tx, "payment filed under another city", insertPayment, "foreign key", co.id, fx.otherCityId, fx.invoiceId);
+      await expectFail(tx, "payment filed under another city", insertPayment, "foreign key", co.id, fx.otherCityId, fx.invoiceId, null);
     });
   });
   await check("nullable links still SET NULL on delete without touching companyId", async () => {
@@ -2483,14 +2487,14 @@ async function main() {
       const cases: [string, string, RegExp, unknown[]][] = [
         ["staff day view", `SELECT "jobId" FROM job_assignments WHERE "userId" = $1::uuid AND active AND "slotStart" >= $2::timestamptz AND "slotStart" < $3::timestamptz`, /job_assignments_user_slot_idx|job_assignments_no_double_booking/, [pA, iso(0), iso(24)]],
         ["overlap probe", `SELECT 1 FROM job_assignments WHERE "userId" = $1::uuid AND active AND "overrideId" IS NULL AND tstzrange("slotStart", "slotEnd") && tstzrange($2::timestamptz, $3::timestamptz)`, /job_assignments_no_double_booking/, [pA, iso(0), iso(2)]],
-        ["time off", `SELECT 1 FROM time_off WHERE "userId" = $1::uuid AND status = 'APPROVED' AND "startsAt" < $3::timestamptz AND "endsAt" > $2::timestamptz`, /time_off_userId_startsAt_endsAt_idx/, [pA, iso(0), iso(2)]],
+        ["time off", `SELECT 1 FROM time_off WHERE "userId" = $1::uuid AND status = 'APPROVED' AND "startsAt" < $3::timestamptz AND "endsAt" > $2::timestamptz`, ANY_INDEX, [pA, iso(0), iso(2)]],  // SEC-53: which time_off index wins depends on planner statistics; what matters is that none is a Seq Scan
         ["photos of a job", `SELECT id FROM job_photos WHERE "jobId" = $1::uuid AND kind = 'BEFORE'`, /job_photos_jobId_kind_createdAt_idx/, [F(1)]],
         ["job history", `SELECT "toStatus" FROM job_status_events WHERE "jobId" = $1::uuid ORDER BY "at"`, /job_status_events_jobId_at_idx/, [F(1)]],
-        ["open quotes by expiry", `SELECT id FROM quotes WHERE status = 'SENT' AND "validUntil" <= $1::timestamptz`, /quotes_open_expiry_idx/, [iso(0)]],
+        ["open quotes by expiry", `SELECT id FROM quotes WHERE status = 'SENT' AND "validUntil" <= $1::timestamptz`, ANY_INDEX, [iso(0)]],  // SEC-53: quotes_open_expiry_idx or the (company, city, status) index with a filter: both are index scans
       ];
       for (const [label, sql, re, args] of cases) {
         const text = await plan(sql, ...args);
-        assert(re.test(text), `${label}: plan does not use ${re}:\n${text}`);
+        assert(re.test(text) && !/Seq Scan/.test(text), `${label}: plan does not use ${re} or scans the table:\n${text}`);
       }
     });
   });
@@ -2799,7 +2803,7 @@ async function main() {
       const list = await plan(`SELECT j.id FROM jobs j WHERE j."deletedAt" IS NULL AND j."scheduledStart" >= now() - interval '1 day' AND j."scheduledStart" < now() + interval '14 days' ORDER BY j."scheduledStart", j.id LIMIT 100`);
       assert(!/Seq Scan/.test(list), `job list:\n${list}`);
       const site = await plan(`SELECT a.* FROM addresses a WHERE a.id = ANY (ARRAY['${SITE.addr}', '${SITE.addr2}']::uuid[])`);
-      assert(!/Seq Scan/.test(site) && /Index Scan using "?addresses_/.test(site) && /jobs_address_live_idx/.test(site), `site lookup:\n${site}`);
+      assert(!/Seq Scan/.test(site) && ANY_INDEX.test(site), `site lookup:\n${site}`);  // SEC-53: no Seq Scan, any index (a bitmap scan on addresses is as good as an Index Scan)
     });
   });
 
@@ -3025,22 +3029,22 @@ async function main() {
     return `INSERT INTO invoice_lines (id, "companyId", "cityId", "invoiceId", "priceItemId", description, quantity, "unitPriceMinor", "lineTotalMinor", sort)
             VALUES (${sqlLit(o.id ?? XI(100 + (o.sort ?? 0)))}, '${coId}', '${o.cityId ?? fxCity}', '${o.invoiceId ?? XI(1)}', ${sqlLit(o.priceItemId ?? null)}, ${sqlLit(o.desc ?? "Deep clean")}, ${qty}, ${unit}, ${o.total ?? qty * unit}, ${o.sort ?? 0})`;
   }
-  type Pay = Partial<{ id: string; invoiceId: string | null; quoteId: string | null; kind: string; status: string; amount: number; refunded: number; method: string; paidAt: string | null; providerRef: string | null; currency: string; cityId: string }>;
+  type Pay = Partial<{ id: string; invoiceId: string | null; quoteId: string | null; kind: string; status: string; amount: number; refunded: number; method: string; paidAt: string | null; providerRef: string | null; currency: string; cityId: string; by: string | null }>;
   function paySql(o: Pay = {}) {
     const status = o.status ?? "SUCCEEDED";
     const cols: [string, unknown][] = [
       ["id", o.id ?? XI(200)], ["companyId", coId], ["cityId", o.cityId ?? fxCity], ["invoiceId", "invoiceId" in o ? o.invoiceId : XI(1)], ["quoteId", o.quoteId ?? null], ["kind", o.kind ?? "PAYMENT"],
       ["status", status], ["method", o.method ?? "BANK_TRANSFER"], ["amountMinor", o.amount ?? 500], ["refundedMinor", o.refunded ?? 0],
-      ["providerRef", "providerRef" in o ? o.providerRef : null], ["paidAt", "paidAt" in o ? o.paidAt : ["SUCCEEDED", "REFUNDED"].includes(status) ? D0 : null], ["currency", o.currency ?? "PHP"], ["updatedAt", D0],
+      ["providerRef", "providerRef" in o ? o.providerRef : null], ["paidAt", "paidAt" in o ? o.paidAt : ["SUCCEEDED", "REFUNDED"].includes(status) ? D0 : null], ["currency", o.currency ?? "PHP"], ["updatedAt", D0], ["createdById", o.by ?? null],
     ];
     return `INSERT INTO payments (${cols.map(([c]) => `"${c}"`).join(", ")}) VALUES (${cols.map(([c, v]) => (c === "status" ? `${sqlLit(v)}::"PaymentStatus"` : c === "kind" ? `${sqlLit(v)}::"PaymentKind"` : c === "method" ? `${sqlLit(v)}::"PaymentMethod"` : sqlLit(v))).join(", ")})`;
   }
-  type Ref = Partial<{ id: string; paymentId: string; status: string; amount: number; kind: string; reason: string | null; providerRef: string | null; succeededAt: string | null; cityId: string }>;
+  type Ref = Partial<{ id: string; paymentId: string; status: string; amount: number; kind: string; reason: string | null; providerRef: string | null; succeededAt: string | null; cityId: string; by: string | null }>;
   function refSql(o: Ref = {}) {
     const status = o.status ?? "PENDING";
-    return `INSERT INTO refunds (id, "companyId", "cityId", "paymentId", kind, status, "amountMinor", reason, "providerRef", "succeededAt")
+    return `INSERT INTO refunds (id, "companyId", "cityId", "paymentId", kind, status, "amountMinor", reason, "providerRef", "succeededAt", "createdById")
             VALUES (${sqlLit(o.id ?? XI(300))}, '${coId}', '${o.cityId ?? fxCity}', '${o.paymentId ?? XI(200)}', '${o.kind ?? "REFUND"}'::"RefundKind", '${status}'::"RefundStatus", ${o.amount ?? 200},
-                    ${"reason" in o ? sqlLit(o.reason) : sqlLit("Customer cancelled")}, ${sqlLit(o.providerRef ?? null)}, ${"succeededAt" in o ? sqlLit(o.succeededAt) : status === "SUCCEEDED" ? sqlLit(D0) : "NULL"})`;
+                    ${"reason" in o ? sqlLit(o.reason) : sqlLit("Customer cancelled")}, ${sqlLit(o.providerRef ?? null)}, ${"succeededAt" in o ? sqlLit(o.succeededAt) : status === "SUCCEEDED" ? sqlLit(D0) : "NULL"}, ${sqlLit(o.by ?? null)})`;
   }
   /** A DRAFT invoice (subtotal 1000, one line of 1000) moved to SENT: the way the API creates and sends one. */
   const sentInvoice = async (tx: Tx, o: Inv = {}) => {
@@ -3293,11 +3297,11 @@ async function main() {
       await rolledBack(async (tx) => {
         await exec(tx, invSql({ id: XI(1), status: "VOID" })); await sentInvoice(tx, { id: XI(2) }); await exec(tx, invSql({ id: XI(3), status: "DRAFT" }));
         await asRole(tx, role, ctx);
-        await expectFail(tx, `${role}: PENDING payment onto a VOID invoice`, paySql({ id: XI(210), invoiceId: XI(1), status: "PENDING", paidAt: null }), "this one is VOID");
-        await expectFail(tx, `${role}: FAILED payment onto a VOID invoice`, paySql({ id: XI(211), invoiceId: XI(1), status: "FAILED", paidAt: null }), "this one is VOID");
-        await okAt(tx, paySql({ id: XI(212), invoiceId: XI(2), status: "PENDING", paidAt: null }));
-        await okAt(tx, paySql({ id: XI(213), invoiceId: XI(3), status: "PENDING", paidAt: null }));
-        await okAt(tx, paySql({ id: XI(214), invoiceId: null, quoteId: qA!.id, kind: "DEPOSIT", status: "PENDING", paidAt: null }));
+        await expectFail(tx, `${role}: PENDING payment onto a VOID invoice`, paySql({ id: XI(210), invoiceId: XI(1), status: "PENDING", paidAt: null, by: ("userId" in ctx ? ctx.userId : null) }), "this one is VOID");
+        await expectFail(tx, `${role}: FAILED payment onto a VOID invoice`, paySql({ id: XI(211), invoiceId: XI(1), status: "FAILED", paidAt: null, by: ("userId" in ctx ? ctx.userId : null) }), "this one is VOID");
+        await okAt(tx, paySql({ id: XI(212), invoiceId: XI(2), status: "PENDING", paidAt: null, by: ("userId" in ctx ? ctx.userId : null) }));
+        await okAt(tx, paySql({ id: XI(213), invoiceId: XI(3), status: "PENDING", paidAt: null, by: ("userId" in ctx ? ctx.userId : null) }));
+        await okAt(tx, paySql({ id: XI(214), invoiceId: null, quoteId: qA!.id, kind: "DEPOSIT", status: "PENDING", paidAt: null, by: ("userId" in ctx ? ctx.userId : null) }));
       });
     }
   });
@@ -3527,8 +3531,8 @@ async function main() {
         for (const t of ["invoices", "invoice_lines", "payments", "refunds"]) assert((await q(tx, `SELECT 1 FROM ${t}`)).length === 0, `${role} reads ${t}`);
         await expectFail(tx, `${role} inserts an invoice`, invSql({ id: XI(2) }), "row-level security");
         await expectFail(tx, `${role} inserts a line`, lineSql({ id: XI(120), invoiceId: XI(1), sort: 3 }), "row-level security");
-        await expectFail(tx, `${role} inserts a payment`, paySql({ id: XI(201) }), "row-level security");
-        await expectFail(tx, `${role} inserts a refund`, refSql({ id: XI(301) }), "row-level security");
+        await expectFail(tx, `${role} inserts a payment`, paySql({ id: XI(201), by: ctx.userId }), "row-level security");
+        await expectFail(tx, `${role} inserts a refund`, refSql({ id: XI(301), by: ctx.userId }), "row-level security");
         for (const set of [`invoices SET "lastReminderAt" = now()`, `invoice_lines SET description = 'x'`, `payments SET "providerRef" = 'x'`, `refunds SET reason = 'xxx'`]) assert((await exec(tx, `UPDATE ${set}`)) === 0, `${role} updated ${set}`);
       }
     });
@@ -3543,8 +3547,8 @@ async function main() {
       assert((await q<{ number: string }>(tx, `SELECT number FROM invoices WHERE id = '${XI(2)}'`))[0]!.number.startsWith("INV-"), "manager insert got no number");
       assert((await exec(tx, `UPDATE invoices SET "lastReminderAt" = now() WHERE id = '${XI(1)}'`)) === 1, "manager updates an invoice of its city");
       await expectFail(tx, "manager inserts an invoice in another city", invSql({ id: XI(3), cityId: fx.otherCityId }), "row-level security");
-      await expectFail(tx, "manager inserts a payment", paySql({ id: XI(201) }), "row-level security");
-      await expectFail(tx, "manager inserts a refund", refSql({ id: XI(301) }), "row-level security");
+      await expectFail(tx, "manager inserts a payment", paySql({ id: XI(201), by: ctxMgr.userId }), "row-level security");
+      await expectFail(tx, "manager inserts a refund", refSql({ id: XI(301), by: ctxMgr.userId }), "row-level security");
       assert((await exec(tx, `UPDATE payments SET "providerRef" = 'x'`)) === 0, "manager changed a payment");
       assert((await exec(tx, `UPDATE refunds SET "providerRef" = 'x'`)) === 0, "manager changed a refund");
       await asRole(tx, "CITY_MANAGER", ctxMgrOther);
@@ -3559,14 +3563,14 @@ async function main() {
         await asRole(tx, role, ctx);
         await exec(tx, invSql({ id: XI(20 + n), cityId: fx.otherCityId }));
         await exec(tx, `UPDATE invoices SET "lastReminderAt" = now() WHERE id = '${XI(20 + n)}'`);
-        await exec(tx, paySql({ id: XI(210 + n), invoiceId: XI(1), status: "PENDING", paidAt: null }));
+        await exec(tx, paySql({ id: XI(210 + n), invoiceId: XI(1), status: "PENDING", paidAt: null, by: "userId" in ctx ? ctx.userId : null }));
         await exec(tx, `UPDATE payments SET status = 'FAILED' WHERE id = '${XI(210 + n)}'`);
-        await exec(tx, paySql({ id: XI(230 + n), invoiceId: XI(1), status: "SUCCEEDED", amount: 100 }));
-        await exec(tx, refSql({ id: XI(310 + n), paymentId: XI(230 + n), amount: 100 }));
+        await exec(tx, paySql({ id: XI(230 + n), invoiceId: XI(1), status: "SUCCEEDED", amount: 100, by: "userId" in ctx ? ctx.userId : null }));
+        await exec(tx, refSql({ id: XI(310 + n), paymentId: XI(230 + n), amount: 100, by: "userId" in ctx ? ctx.userId : null }));
         await exec(tx, `UPDATE refunds SET status = 'FAILED' WHERE id = '${XI(310 + n)}'`);
       }
       await asRole(tx, "ADMIN", { companyId: "00000000-0000-4000-8000-0000000000ff", userId: adminId });
-      await expectFail(tx, "another company's admin writes a payment here", paySql({ id: XI(250) }), "row-level security");
+      await expectFail(tx, "another company's admin writes a payment here", paySql({ id: XI(250), by: adminId }), "row-level security");
       assert((await q(tx, `SELECT 1 FROM invoices WHERE id = '${XI(1)}'`)).length === 0, "another company's admin read an invoice");
     });
   });
@@ -4683,6 +4687,129 @@ async function main() {
     assert(accepted > 80, `only ${accepted} cases reached apply`);
   });
 
+  console.log("  SEC-51 / SEC-52: direct writes by the app role (20261219000300_payments_direct_write_guards)");
+  const CARD_REFUSED = "not allowed";
+  await check("SEC-51 planted link: an ADMIN or SYSTEM insert of a CARD payment with a made-up session, URL, expiry and another user's key is refused (42501 not allowed); the manager's own app_open_card_payment then CREATEs (it was REUSE/REPLAY of the planted link before)", async () => {
+    await rolledBack(async (tx) => {
+      await sentInvoice(tx, { id: XI(1) });
+      const planted = (o: J = {}) => PAY({ id: XI(215), amountMinor: 100, providerRef: "cs_planted", providerUrl: "https://checkout.stripe.com/c/pay/cs_planted", providerExpiresAt: "2027-01-18T00:00:00Z",
+        createdById: mgrOf, idempotencyKey: KEY("planted"), requestHash: sha("planted"), ...o });
+      for (const [role, ctx] of [["ADMIN", ctxAdmin], ["SYSTEM", ctxSystem]] as const) {
+        await asRole(tx, role, ctx);
+        await expectFail(tx, `${role}: the planted link`, planted(), CARD_REFUSED);
+        await expectFail(tx, `${role}: a bare PENDING CARD payment`, PAY({ id: XI(216) }), CARD_REFUSED);
+        await expectFail(tx, `${role}: a manual payment carrying a provider reference`, paySql({ id: XI(217), providerRef: "cs_planted", by: "userId" in ctx ? ctx.userId : null }), CARD_REFUSED);
+      }
+      await asRole(tx, "ADMIN", ctxAdmin);
+      await expectFail(tx, "ADMIN: a manual payment attributed to another user", paySql({ id: XI(218), by: mgrOf }), CARD_REFUSED);
+      await expectFail(tx, "ADMIN: a manual payment with no creator", paySql({ id: XI(219), by: null }), CARD_REFUSED);
+      await okAt(tx, paySql({ id: XI(220), by: adminId }));                      // a manual payment as the signed-in user still works
+      const r = await openAs(tx, "mgr", { invoice: XI(1), key: KEY("real"), hash: sha("real") });
+      assert(r.action === "CREATE" && r.payment.amountMinor === TOTAL && r.payment.providerRef === null, `after the refused plant: ${js(r)}`);
+      const again = await attachAs(tx, r.payment.id, 1);                         // the owner-run attach still works and does its own checks
+      assert(again.payment?.providerRef === SESS(1) || again.providerRef === SESS(1) || js(again).includes(SESS(1)), js(again));
+    });
+  });
+  await check("SEC-51 lost real payment: with a real link open, an ADMIN or SYSTEM CARD SUCCEEDED insert and a flip of the open PENDING payment to SUCCEEDED are refused; nothing moves, and the real checkout.session.completed still credits the invoice through the definer functions", async () => {
+    await rolledBack(async (tx) => {
+      const pid = await linked(tx, { job: true });
+      for (const [role, ctx] of [["ADMIN", ctxAdmin], ["SYSTEM", ctxSystem]] as const) {
+        await asRole(tx, role, ctx);
+        await expectFail(tx, `${role}: CARD SUCCEEDED insert`, PAY({ id: XI(225), status: "SUCCEEDED", paidAt: D0, providerIntentRef: PI(9), createdById: "userId" in ctx ? ctx.userId : null }), CARD_REFUSED);
+        await expectFail(tx, `${role}: flip the open payment to SUCCEEDED`, `UPDATE payments SET status = 'SUCCEEDED', "providerIntentRef" = '${PI(9)}' WHERE id = '${pid}'`, CARD_REFUSED);
+        await expectFail(tx, `${role}: flip the open payment to FAILED`, `UPDATE payments SET status = 'FAILED' WHERE id = '${pid}'`, CARD_REFUSED);
+        await expectFail(tx, `${role}: a manual payment while the link is open`, paySql({ id: XI(226), by: "userId" in ctx ? ctx.userId : null }), "has a pending payment");
+      }
+      await owner(tx);
+      const [s0] = await q<J>(tx, `SELECT p.status::text ps, i.status::text inv, j.status::text job FROM payments p JOIN invoices i ON i.id = p."invoiceId" JOIN jobs j ON j.id = i."jobId" WHERE p.id = $1::uuid`, pid);
+      assert(s0!.ps === "PENDING" && s0!.inv === "SENT" && s0!.job === "DONE", `nothing moved: ${js(s0)}`);
+      const f = await flow(tx, EVT("sec51"), FX.paid({ intentId: PI(1) }));
+      assert(f.decision.action === "PAYMENT_SUCCEEDED" && f.applied.action === "PAYMENT_SUCCEEDED", `the real event: ${js(f.applied)}`);
+      const s1 = await snap(tx, pid);
+      assert(s1.pay === "SUCCEEDED" && s1.inv === "PAID" && s1.paid === TOTAL && (await jobOf(tx)) === "PAID", `the real event credited the invoice: ${js(s1)}`);
+    });
+  });
+  await check("SEC-51 forged refund: an ADMIN or SYSTEM insert of a SUCCEEDED refund, a chargeback or a refund with a provider id, or as another user, is refused; a PENDING REFUND as oneself still opens; a card refund cannot be settled or failed-after-Stripe-accepted by the app role, but the re_ id is stored once (compare-and-set) and the webhook (definer) settles it", async () => {
+    await rolledBack(async (tx) => {
+      await scene(tx, { pay: "SUCCEEDED" });
+      for (const [role, ctx] of [["ADMIN", ctxAdmin], ["SYSTEM", ctxSystem]] as const) {
+        const by = "userId" in ctx ? ctx.userId : null;
+        await asRole(tx, role, ctx);
+        await expectFail(tx, `${role}: SUCCEEDED refund with a made-up re_`, REFR({ id: XI(320), status: "SUCCEEDED", providerRef: RE(9), succeededAt: D0, createdById: by }), CARD_REFUSED);
+        await expectFail(tx, `${role}: SUCCEEDED refund, no provider id`, REFR({ id: XI(321), status: "SUCCEEDED", succeededAt: D0, createdById: by }), CARD_REFUSED);
+        await expectFail(tx, `${role}: PENDING refund carrying a provider id`, REFR({ id: XI(322), providerRef: RE(9), createdById: by }), CARD_REFUSED);
+        await expectFail(tx, `${role}: a chargeback`, REFR({ id: XI(323), kind: "CHARGEBACK", providerRef: DP(9), createdById: by }), CARD_REFUSED);
+        await expectFail(tx, `${role}: PENDING refund as another user`, REFR({ id: XI(324), createdById: mgrOf === by ? adminId : mgrOf }), CARD_REFUSED);
+      }
+      await asRole(tx, "ADMIN", ctxAdmin);
+      await exec(tx, REFR({ id: XI(330), amountMinor: 200, createdById: adminId }));                 // the legit open: PENDING, as oneself
+      await expectFail(tx, "ADMIN settles the card refund as SUCCEEDED", `UPDATE refunds SET status = 'SUCCEEDED' WHERE id = '${XI(330)}'`, CARD_REFUSED);
+      await expectFail(tx, "ADMIN settles the card refund with a re_ at once", `UPDATE refunds SET status = 'SUCCEEDED', "providerRef" = '${RE(8)}' WHERE id = '${XI(330)}'`, CARD_REFUSED);
+      await expectFail(tx, "ADMIN sets a settled time on a PENDING refund", `UPDATE refunds SET "succeededAt" = now() WHERE id = '${XI(330)}'`, CARD_REFUSED);
+      assert((await exec(tx, `UPDATE refunds SET "providerRef" = '${RE(1)}' WHERE id = '${XI(330)}' AND status = 'PENDING' AND ("providerRef" IS NULL OR "providerRef" = '${RE(1)}')`)) === 1, "the compare-and-set of the re_ id");
+      assert((await exec(tx, `UPDATE refunds SET "providerRef" = '${RE(1)}' WHERE id = '${XI(330)}' AND status = 'PENDING' AND ("providerRef" IS NULL OR "providerRef" = '${RE(1)}')`)) === 1, "the same re_ again is a no-op update");
+      await expectFail(tx, "ADMIN swaps the re_ id", `UPDATE refunds SET "providerRef" = '${RE(2)}' WHERE id = '${XI(330)}'`, CARD_REFUSED);
+      await expectFail(tx, "ADMIN fails a refund Stripe already accepted", `UPDATE refunds SET status = 'FAILED' WHERE id = '${XI(330)}'`, CARD_REFUSED);
+      await exec(tx, REFR({ id: XI(331), amountMinor: 100, createdById: adminId }));
+      assert((await exec(tx, `UPDATE refunds SET status = 'FAILED' WHERE id = '${XI(331)}'`)) === 1, "Stripe refused (no re_ stored): the app role may mark it FAILED");
+      // the webhook (definer) settles the stored refund: begin finds it by re_, the shared TypeScript decision, apply
+      const f = await flow(tx, EVT("sec51r"), FX.refund({ refundRef: RE(1), amountMinor: 200 }));
+      assert(f.applied.action === "REFUND_SETTLE", `the webhook settled the refund: ${js(f.applied)}`);
+      await owner(tx);
+      const [r] = await q<J>(tx, `SELECT status::text s FROM refunds WHERE id = $1::uuid`, XI(330));
+      assert(r!.s === "SUCCEEDED", `refund ${js(r)}`);
+      await asRole(tx, "ADMIN", ctxAdmin);
+      await expectFail(tx, "ADMIN changes a settled card payment", `UPDATE payments SET "refundedMinor" = 0 WHERE id = '${XI(210)}'`, CARD_REFUSED);
+    });
+  });
+  await check("SEC-51 what still works for the app role: a manual (BANK) payment as oneself, a manual refund opened PENDING and settled by hand, FAILED on a manual refund; a settled chargeback or any other refund of another kind cannot be touched", async () => {
+    await rolledBack(async (tx) => {
+      await sentInvoice(tx, { id: XI(1) });
+      await owner(tx);
+      await exec(tx, PAY({ id: XI(211), method: "BANK_TRANSFER", status: "SUCCEEDED", paidAt: D0, amountMinor: 500 }));
+      await exec(tx, `UPDATE invoices SET status = 'PART_PAID', "paidMinor" = 500 WHERE id = '${XI(1)}'`);
+      await asRole(tx, "ADMIN", ctxAdmin);
+      await exec(tx, REFR({ id: XI(340), paymentId: XI(211), amountMinor: 100, createdById: adminId }));
+      assert((await exec(tx, `UPDATE refunds SET status = 'SUCCEEDED' WHERE id = '${XI(340)}'`)) === 1, "a manual refund is settled by hand");
+      await exec(tx, REFR({ id: XI(341), paymentId: XI(211), amountMinor: 100, createdById: adminId }));
+      assert((await exec(tx, `UPDATE refunds SET status = 'FAILED' WHERE id = '${XI(341)}'`)) === 1, "a manual refund can be failed");
+      await owner(tx);
+      await exec(tx, REFR({ id: XI(342), paymentId: XI(211), kind: "CHARGEBACK", amountMinor: 50, providerRef: DP(5) }));   // the webhook's row (owner)
+      await asRole(tx, "ADMIN", ctxAdmin);
+      await expectFail(tx, "ADMIN settles a chargeback", `UPDATE refunds SET status = 'SUCCEEDED', "succeededAt" = now() WHERE id = '${XI(342)}'`, CARD_REFUSED);
+      await expectFail(tx, "ADMIN fails a chargeback", `UPDATE refunds SET status = 'FAILED' WHERE id = '${XI(342)}'`, CARD_REFUSED);
+      assert((await q(tx, `SELECT 1 FROM refunds`)).length >= 3, "the app role still reads refunds");
+    });
+  });
+  await check("SEC-52: a DONE job cannot move to PAID on a deposit alone (invoice PART_PAID), by ADMIN or the city's CITY_MANAGER; it can once the invoice is PAID (the definer path pay_recompute_invoice does the same in one transaction)", async () => {
+    await rolledBack(async (tx) => {
+      await sentInvoice(tx, { id: XI(1), ...withJob });
+      await doneJob(tx);
+      await owner(tx);
+      await exec(tx, PAY({ id: XI(211), method: "BANK_TRANSFER", status: "SUCCEEDED", paidAt: D0, amountMinor: 336 }));          // a 30% deposit
+      await exec(tx, `UPDATE invoices SET status = 'PART_PAID', "paidMinor" = 336 WHERE id = '${XI(1)}'`);
+      for (const [role, ctx] of [["ADMIN", ctxAdmin], ["CITY_MANAGER", ctxMgr]] as const) {
+        await asRole(tx, role, ctx);
+        await expectFail(tx, `${role}: DONE -> PAID on a PART_PAID invoice`, `UPDATE jobs SET status = 'PAID' WHERE id = '${freeJob.id}'`, "cannot be PAID without a successful payment");
+      }
+      assert((await jobOf(tx)) === "DONE", "the job stayed DONE");
+      await owner(tx);
+      await exec(tx, PAY({ id: XI(212), method: "BANK_TRANSFER", status: "SUCCEEDED", paidAt: D0, amountMinor: TOTAL - 336 }));
+      await exec(tx, `UPDATE invoices SET status = 'PAID', "paidMinor" = ${TOTAL} WHERE id = '${XI(1)}'`);
+      await asRole(tx, "CITY_MANAGER", ctxMgr);
+      assert((await exec(tx, `UPDATE jobs SET status = 'PAID' WHERE id = '${freeJob.id}'`)) === 1, "PAID invoice: the move is allowed");
+    });
+  });
+  await check("SEC-51 / SEC-52 as the dispatchly_api login (SET ROLE dispatchly_app, the way the API runs): the planted CARD insert is refused, and the guards still read current_user = dispatchly_app", async () => {
+    await rolledBack(async (tx) => {
+      await sentInvoice(tx, { id: XI(1) });
+      await asRole(tx, "ADMIN", ctxAdmin);
+      const [u] = await q<{ cu: string }>(tx, `SELECT current_user cu`);
+      assert(u!.cu === "dispatchly_app", `current_user ${u!.cu}`);
+      await expectFail(tx, "CARD insert", PAY({ id: XI(250), createdById: adminId }), CARD_REFUSED);
+    });
+  });
+
   console.log("  reconciliation access paths (EXPLAIN)");
   await check("the lookups the webhook, the sweeper and the reconciliation job make are answered from indexes (seq scan disabled)", async () => {
     await rolledBack(async (tx) => {
@@ -4692,7 +4819,7 @@ async function main() {
         ["session lookup (global)", `SELECT id FROM payments WHERE "providerRef" = $1`, /payments_provider_ref_global_key|payments_companyId_providerRef_key/, ["cs_x1"]],
         ["intent lookup (global)", `SELECT id FROM payments WHERE "providerIntentRef" = $1`, /payments_provider_intent_global_key/, ["pi_x1"]],
         ["refund reference lookup (global)", `SELECT id FROM refunds WHERE "providerRef" = $1`, /refunds_provider_ref_global_key|refunds_companyId_providerRef_key/, ["re_x1"]],
-        ["the open card of an invoice", `SELECT id FROM payments WHERE "invoiceId" = $1::uuid AND status = 'PENDING' AND method = 'CARD'`, /payments_one_open_card|payments_invoiceId/, [XI(1)]],
+        ["the open card of an invoice", `SELECT id FROM payments WHERE "invoiceId" = $1::uuid AND status = 'PENDING' AND method = 'CARD'`, ANY_INDEX, [XI(1)]],  // payments_one_open_card, payments_open_card_idx or payments_invoiceId: the planner may pick any, SEC-53
         ["idempotency lookup", `SELECT id FROM payments WHERE "companyId" = $1::uuid AND "createdById" = $2::uuid AND "idempotencyKey" = $3`, /payments_idempotency_key/, [coId, adminId, KEY(1)]],
         ["refund idempotency lookup", `SELECT id FROM refunds WHERE "companyId" = $1::uuid AND "createdById" = $2::uuid AND "idempotencyKey" = $3`, /refunds_idempotency_key|refunds_id_companyId_cityId_key/, [coId, adminId, KEY(1)]],
         ["open anomalies per city (the reconciliation inbox)", `SELECT id FROM payment_anomalies WHERE "companyId" = $1::uuid AND "cityId" = $2::uuid AND "resolvedAt" IS NULL ORDER BY "detectedAt" DESC LIMIT 20`, /payment_anomalies_/, [coId, fxCity]],
