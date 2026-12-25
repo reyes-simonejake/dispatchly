@@ -37,3 +37,5 @@ Specs: `e2e/tests/payments.spec.ts` (S1 to S6), `apps/web/src/lib/money-input.te
 
 **Acceptance:** the marked tests fail as "expected to fail, but passed"; remove the markers and the suite is green.
 **Link:** `roles/qa/reports/2026-12-25-phase4b-screens.md`
+
+**Done:** all seven fixed. Report: `roles/frontend/reports/2026-12-25-phase4b-screen-fixes.md`
