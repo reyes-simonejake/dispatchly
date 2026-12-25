@@ -8,7 +8,6 @@ import { FAILURE_WORDS, isOpenCardPayment, METHOD_LABEL, paymentState, type Paym
 import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
 import { DemoPay } from "./demo-pay";
-import { useWaitingRefunds } from "./use-payment-mutations";
 
 const LOOK: Record<PaymentTone, { tone: Tone; icon: LucideIcon }> = {
   received: { tone: "done", icon: CircleCheck },
@@ -24,9 +23,8 @@ const LOOK: Record<PaymentTone, { tone: Tone; icon: LucideIcon }> = {
  */
 export function PaymentRow({ payment: p, onRefund, onCancelLink, cancelling }: { payment: PaymentListItem; onRefund: () => void; onCancelLink: () => void; cancelling: boolean }) {
   const { persona } = useSession();
-  const waiting = useWaitingRefunds(p);
   const state = paymentState(p);
-  const canRefund = REFUND_ROLES.includes(persona.role) && refundLeft(p, waiting) > 0;
+  const canRefund = REFUND_ROLES.includes(persona.role) && refundLeft(p) > 0;
   const canCancel = PAYMENT_LINK_ROLES.includes(persona.role) && isOpenCardPayment(p);
   const what = p.kind === "DEPOSIT" ? "Deposit" : METHOD_LABEL[p.method];
   // A failed or unfinished payment received nothing, so its amount is not set as money in.
@@ -58,11 +56,11 @@ export function PaymentRow({ payment: p, onRefund, onCancelLink, cancelling }: {
         <div className="col-span-2 row-start-2 grid min-w-0 justify-items-start gap-1 md:col-span-1 md:col-start-2 md:row-start-1">
           <Status tone={LOOK[state.tone].tone} icon={LOOK[state.tone].icon} label={state.label} className="max-w-full text-xs whitespace-normal" />
           {p.status === "FAILED" && p.failureCode ? <p className="text-xs text-muted-foreground">{FAILURE_WORDS[p.failureCode]}</p> : null}
-          {waiting.map((w, i) => (
-            <p key={i} className="text-xs text-muted-foreground">
-              Refund of <span className="nums">{formatMoney(w.amountMinor)}</span> is waiting for the bank
+          {p.pendingRefundMinor > 0 ? (
+            <p className="text-xs text-muted-foreground">
+              Refund of <span className="nums">{formatMoney(p.pendingRefundMinor)}</span> is waiting for the bank
             </p>
-          ))}
+          ) : null}
         </div>
         {hasMore ? (
           <div className="col-span-2 row-start-3 flex flex-wrap justify-end gap-2 md:col-span-1 md:col-start-4 md:row-start-1 md:flex-col md:items-end">

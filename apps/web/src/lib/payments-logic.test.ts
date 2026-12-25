@@ -51,8 +51,9 @@ describe("payment words", () => {
     expect(paymentState(payment({ status: "FAILED", failureCode: "expired" })).tone).toBe("failed");
   });
   it("counts waiting refunds against what is left, as the server does", () => {
-    expect(refundLeft(payment({ refundedMinor: 2000 }), [{ amountMinor: 3000 }])).toBe(5000);
-    expect(refundLeft(payment({ status: "PENDING" }), [])).toBe(0);
+    expect(refundLeft(payment({ refundedMinor: 2000, pendingRefundMinor: 3000 }))).toBe(5000);
+    expect(refundLeft(payment({ pendingRefundMinor: 10_000 }))).toBe(0);
+    expect(refundLeft(payment({ status: "PENDING" }))).toBe(0);
   });
   it("words the same code differently for a link and for cash", () => {
     const e = new ApiError(409, "raw", "invoice_has_pending_payment");

@@ -1,28 +1,11 @@
-import type { Invoice, RecordCashPaymentInput, Refund, RefundInput } from "@dispatchly/shared";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { Invoice, RecordCashPaymentInput, RefundInput } from "@dispatchly/shared";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { p4b } from "@/api/phase4b";
 import { formatMoney } from "@/lib/format";
 import { invalidate } from "@/lib/optimistic";
 import { paymentProblem } from "@/lib/payment-words";
 import { useSession } from "@/lib/session";
-
-/** A card refund sent this session that the bank has not confirmed. The API does not list refunds yet, so we remember it. */
-export interface WaitingRefund {
-  paymentId: string;
-  amountMinor: number;
-  /** The payment's refunded total when we asked. Once it has grown by this amount, the bank has confirmed. */
-  refundedBefore: number;
-}
-
-const waitingKey = (personaId: string) => [personaId, "refunds-waiting"] as const;
-const NONE: WaitingRefund[] = [];
-
-export function useWaitingRefunds(payment: { id: string; refundedMinor: number }): WaitingRefund[] {
-  const { persona } = useSession();
-  const { data } = useQuery({ queryKey: waitingKey(persona.id), queryFn: () => NONE, initialData: NONE, staleTime: Infinity, gcTime: Infinity });
-  return data.filter((r) => r.paymentId === payment.id && payment.refundedMinor < r.refundedBefore + r.amountMinor);
-}
 
 /**
  * Changes to money. Nothing is optimistic: the screen shows what the server answered and then reads it again.
@@ -52,12 +35,7 @@ export function usePaymentMutations() {
   });
 
   const refund = useMutation({
-    mutationFn: ({ paymentId, input, key }: { paymentId: string; refundedBefore: number; input: RefundInput; key: string }) => p4b.refund(paymentId, input, key),
-    onSuccess: (answer: Refund, { paymentId, refundedBefore }) => {
-      if (answer.status === "PENDING") {
-        queryClient.setQueryData<WaitingRefund[]>(waitingKey(persona.id), (list = []) => [...list, { paymentId, amountMinor: answer.amountMinor, refundedBefore }]);
-      }
-    },
+    mutationFn: ({ paymentId, input, key }: { paymentId: string; input: RefundInput; key: string }) => p4b.refund(paymentId, input, key),
     onSettled: settle,
   });
 

@@ -114,6 +114,9 @@ describe("manual payments and refunds", () => {
     await call("POST", `/demo/payments/${link.json.paymentId}/pay`, ADMIN);
     const waiting = await call("POST", `/payments/${link.json.paymentId}/refunds`, ADMIN, { amountMinor: card.totalMinor, reason: "Cancelled the visit" }, "key-ref-card1");
     expect(waiting.json.status).toBe("PENDING");
+    // The list says so from the data, for whoever reads it, and nothing is left to refund.
+    const listed = (await call("GET", `/payments?invoiceId=${card.id}`, ADMIN)).json.items.find((p: { id: string }) => p.id === link.json.paymentId);
+    expect(listed.pendingRefundMinor).toBe(card.totalMinor);
     // The pending one already holds the whole amount.
     expect((await call("POST", `/payments/${link.json.paymentId}/refunds`, ADMIN, { amountMinor: 100, reason: "second try" }, "key-ref-card2")).json.code).toBe("payment_not_refundable");
   });

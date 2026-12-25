@@ -89,9 +89,7 @@ export function paymentProblem(error: unknown, action: MoneyAction): string {
 export const linkUntil = (iso: string, now: number) => formatWhen(iso, now).replace(/^(Today|Tomorrow)/, (day) => day.toLowerCase());
 
 /** The most that can still go back, counting refunds the bank has not confirmed yet (the same rule the server applies). */
-export function refundLeft(payment: Pick<PaymentListItem, "status" | "amountMinor" | "refundedMinor">, waiting: ReadonlyArray<{ amountMinor: number }>): number {
-  return refundableMinor(
-    payment,
-    waiting.map((w) => ({ kind: "REFUND" as const, status: "PENDING" as const, amountMinor: w.amountMinor })),
-  );
+export function refundLeft(payment: Pick<PaymentListItem, "status" | "amountMinor" | "refundedMinor" | "pendingRefundMinor">): number {
+  const waiting = payment.pendingRefundMinor > 0 ? [{ kind: "REFUND" as const, status: "PENDING" as const, amountMinor: payment.pendingRefundMinor }] : [];
+  return refundableMinor(payment, waiting);
 }

@@ -179,6 +179,8 @@ const listItem = (invoice: InvoiceDetail, p: Payment, now: number): PaymentListI
     customerName: invoice.customerName,
     failureCode: meta?.failureCode ?? null,
     linkOpen: p.status === "PENDING" && p.method === "CARD" && meta?.expiresAt !== undefined && Date.parse(meta.expiresAt) > now,
+    // As the API counts it: every refund row still pending on this payment, an open dispute included.
+    pendingRefundMinor: payments().refunds.filter((r) => r.paymentId === p.id && r.status === "PENDING").reduce((sum, r) => sum + r.amountMinor, 0),
   };
 };
 

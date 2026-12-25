@@ -13,7 +13,7 @@ import { formatMoney } from "@/lib/format";
 import { isTooLargePesos, parsePesos, pesosForInput } from "@/lib/money-input";
 import { METHOD_LABEL, paymentProblem, refundLeft } from "@/lib/payment-words";
 import { useReturnFocus } from "@/lib/use-return-focus";
-import { usePaymentMutations, useWaitingRefunds } from "./use-payment-mutations";
+import { usePaymentMutations } from "./use-payment-mutations";
 
 const schemaFor = (leftMinor: number) =>
   z.object({
@@ -41,8 +41,7 @@ export function RefundDialog({ payment, onClose }: { payment: PaymentListItem | 
 function RefundForm({ payment, onClose }: { payment: PaymentListItem; onClose: () => void }) {
   const { refund } = usePaymentMutations();
   const keys = useActionKeys();
-  const waiting = useWaitingRefunds(payment);
-  const left = refundLeft(payment, waiting);
+  const left = refundLeft(payment);
   const form = useForm<Form, unknown, z.output<ReturnType<typeof schemaFor>>>({
     resolver: zodResolver(schemaFor(left)),
     defaultValues: { amount: pesosForInput(left), reason: "" },
@@ -54,7 +53,7 @@ function RefundForm({ payment, onClose }: { payment: PaymentListItem; onClose: (
   const submit = form.handleSubmit((v) => {
     const input = RefundInput.parse({ amountMinor: parsePesos(v.amount), reason: v.reason });
     refund.mutate(
-      { paymentId: payment.id, refundedBefore: payment.refundedMinor, input, key: keys.keyFor(JSON.stringify(input)) },
+      { paymentId: payment.id, input, key: keys.keyFor(JSON.stringify(input)) },
       { onSuccess: () => keys.finish() },
     );
   });
@@ -100,7 +99,9 @@ function RefundForm({ payment, onClose }: { payment: PaymentListItem; onClose: (
             <Field data-invalid={Boolean(errors.amount)}>
               <FieldLabel htmlFor="refund-amount">Amount to refund (₱)</FieldLabel>
               <Input id="refund-amount" inputMode="decimal" autoComplete="off" className="nums" aria-invalid={Boolean(errors.amount)} aria-describedby="refund-amount-help" {...form.register("amount")} />
-              <FieldDescription id="refund-amount-help">Up to {formatMoney(left)}.</FieldDescription>
+              <FieldDescription id="refund-amount-help">
+                Up to {formatMoney(left)}.{payment.pendingRefundMinor > 0 ? ` ${formatMoney(payment.pendingRefundMinor)} more is already waiting for the bank.` : ""}
+              </FieldDescription>
               <FieldError errors={[errors.amount]} />
             </Field>
             <Field data-invalid={Boolean(errors.reason)}>

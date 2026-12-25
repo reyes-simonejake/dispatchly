@@ -103,7 +103,8 @@ function PaymentsScreen() {
         </QueryView>
       </section>
 
-      <RefundDialog payment={refunding} onClose={() => setRefunding(null)} />
+      {/* The row as last read, so the most that can be refunded is never an old figure. */}
+      <RefundDialog payment={query.data?.items.find((p) => p.id === refunding?.id) ?? refunding} onClose={() => setRefunding(null)} />
       <ConfirmDialog
         open={cancelling !== null}
         title="Cancel this pay link?"
