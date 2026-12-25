@@ -20,7 +20,7 @@ Local, on a shared machine whose load average ran from about 3 to 600. Own Postg
 | `pnpm test` (unit) | shared 235, API 614, web 112 and 1 expected failure |
 | `pnpm typecheck` / `pnpm lint` | 6 of 6 tasks / 0 errors, warnings only in application files |
 
-The counts in the table are from after merging `origin/main` with PR #120 (login clock fix).
+The counts in the table are from after merging `origin/main` with PR #120 (login clock fix), except the `--repeat-each=3` run, made before it; neither side changed those specs or application code under them.
 
 After that merge, one batch ran while other work on the machine pushed the load average past 400: the full real-API run had one failure (`story.spec.ts:245`, the public form answered 503 instead of 404) and two of three payments repeats stopped at their fifth test (output not kept, so the cause is not confirmed). The same code passed everything once the load fell.
 
