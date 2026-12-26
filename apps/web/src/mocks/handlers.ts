@@ -7,6 +7,7 @@ import { contractHandlers } from "./contract";
 import { demoWorkingWindows, phase3Handlers } from "./phase3";
 import { phase4Handlers } from "./phase4";
 import { phase4bHandlers } from "./phase4b";
+import { phase4cHandlers, resetPay } from "./phase4c";
 import { resetP3 } from "./phase3-data";
 import { getDb, resetDb, save } from "./db";
 import { type Ctx, guarded, inScope, MANAGERS, problem } from "./guard";
@@ -186,6 +187,7 @@ export const handlers = [
   ...phase3Handlers,
   ...phase4Handlers,
   ...phase4bHandlers,
+  ...phase4cHandlers,
 
   // Personas are public in the demo: the role switcher needs them before "login".
   http.get("/api/demo/personas", async () => {
@@ -196,6 +198,7 @@ export const handlers = [
   http.post("/api/demo/reset", async () => {
     resetDb();
     resetP3();
+    resetPay();
     await delay(150);
     return new HttpResponse(null, { status: 204 });
   }),
