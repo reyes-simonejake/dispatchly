@@ -117,3 +117,28 @@ export const Phase4bProblemCode = z.enum([
   "anomaly_already_resolved",
 ]);
 export type Phase4bProblemCode = z.infer<typeof Phase4bProblemCode>;
+
+/** Owner: backend. Problem `code`s added in Phase 4c (commission and pay runs, docs/PAYROLL.md). Status in front of each. */
+export const Phase4cProblemCode = z.enum([
+  /** 422. A rule cannot start or end in the past: finished work keeps its rate. */
+  "commission_rule_backdated",
+  /** 409. Another rule for the same service and role is in force in that time. End it first. */
+  "commission_rule_overlap",
+  /** 409. The rule has already ended or was used, and cannot change like that. */
+  "commission_rule_locked",
+  /** 409. This city already has a draft pay run for another period. Approve it first. Carries `payRunId`. */
+  "pay_run_draft_exists",
+  /** 422. The period is not a valid half month, or has not ended yet (a draft may be built, not approved). */
+  "pay_period_invalid",
+  /** 409. The statement is no longer what the approver saw. Reload and check it again. */
+  "pay_run_changed",
+  /** 409. The statement is not in a state that allows this (e.g. adjusting an approved one). */
+  "pay_statement_invalid_transition",
+  /** 403. Nobody adjusts, approves or pays their own statement. */
+  "pay_statement_own",
+  /** 409. A subcontractor's job has no agreed amount and they have no standard rate. */
+  "payout_amount_missing",
+  /** 409. The agreed amount is already on an approved statement: add an adjustment instead. */
+  "payout_locked",
+]);
+export type Phase4cProblemCode = z.infer<typeof Phase4cProblemCode>;

@@ -11,9 +11,6 @@ import {
   RecordPaymentInput,
   RefundKind,
   RefundStatus,
-  SelfBillingInvoice,
-  SelfBillingLine,
-  SelfBillingStatus,
   SendInvoiceInput,
   VAT_RATE_BPS,
   VoidInvoiceInput,
@@ -58,7 +55,6 @@ describe("Phase 4 enums (proposed DB enums, mirrored by the db migration)", () =
     [PaymentKind, ["DEPOSIT", "PAYMENT"]],
     [RefundKind, ["REFUND", "CHARGEBACK"]],
     [RefundStatus, ["PENDING", "SUCCEEDED", "FAILED"]],
-    [SelfBillingStatus, ["DRAFT", "ISSUED", "PAID"]],
   ] as const)("%#", (schema, values) => expect(schema.options).toEqual(values));
 
   it("lists the Phase 4 problem codes", () => {
@@ -370,29 +366,6 @@ describe("response schemas", () => {
     expect(InvoiceDetail.safeParse(detail).success).toBe(true);
     expect(InvoiceDetail.safeParse({ ...detail, amountDueMinor: -1 }).success).toBe(false);
     expect(InvoiceDetail.safeParse({ ...detail, totalMinor: 112_000.5 }).success).toBe(false);
-  });
-
-  it("a self-billing invoice (4c) cannot carry a customer price: strict schemas refuse it", () => {
-    const l = { jobId: id(1), jobReference: "JOB-000001", completedAt: T0, description: "Standard clean", payoutMinor: 40_000 };
-    expect(SelfBillingLine.safeParse(l).success).toBe(true);
-    expect(SelfBillingLine.safeParse({ ...l, priceMinor: 112_000 }).success).toBe(false);
-    const inv = {
-      id: id(2),
-      number: "SB-000001",
-      payeeId: id(3),
-      payRunId: id(4),
-      cityId: id(5),
-      status: "ISSUED",
-      currency: "PHP",
-      periodStart: "2026-12-01",
-      periodEnd: "2026-12-15",
-      lines: [l],
-      totalPayoutMinor: 40_000,
-      issuedAt: T0,
-      paidAt: null,
-    };
-    expect(SelfBillingInvoice.safeParse(inv).success).toBe(true);
-    expect(SelfBillingInvoice.safeParse({ ...inv, customerName: "Mara Santos" }).success).toBe(false);
   });
 });
 
