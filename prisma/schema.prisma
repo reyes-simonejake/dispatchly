@@ -223,6 +223,30 @@ enum AuditAction {
   OVERRIDE
 }
 
+/// Phase 4c. State of one person's pay statement; a run's state is derived from its statements (and stored for the one-draft index).
+enum PayStatus {
+  DRAFT
+  APPROVED
+  PAID
+}
+
+/// Phase 4c. ADJUSTMENT is typed by a person; every other kind is computed by the database.
+enum PayLineKind {
+  COMMISSION
+  REFUND_DEDUCTION
+  SUBCONTRACTOR_PAYOUT
+  CORRECTION
+  ADJUSTMENT
+  BROUGHT_FORWARD
+}
+
+enum PayRunWarningKind {
+  NO_CREW
+  NO_RULE
+  PAYOUT_AMOUNT_MISSING
+  CREW_CHANGED
+}
+
 // ───────────────────────── Tenant root ─────────────────────────
 
 model Company {
@@ -282,6 +306,11 @@ model Company {
   jobStatusEvents     JobStatusEvent[]
   scheduleOverrides   ScheduleOverride[]
   userRatingStats     UserRatingStats[]
+  commissionEarnings  CommissionEarning[]
+  payRuns             PayRun[]
+  payStatements       PayStatement[]
+  payLines            PayLine[]
+  payRunWarnings      PayRunWarning[]
 
   @@map("companies")
 }
@@ -345,6 +374,11 @@ model City {
   jobPhotos          JobPhoto[]
   jobStatusEvents    JobStatusEvent[]
   scheduleOverrides  ScheduleOverride[]
+  commissionEarnings CommissionEarning[]
+  payRuns            PayRun[]
+  payStatements      PayStatement[]
+  payLines           PayLine[]
+  payRunWarnings     PayRunWarning[]
 
   @@unique([companyId, slug])
   @@unique([id, companyId])
@@ -465,6 +499,15 @@ model User {
   scheduleOverrides     ScheduleOverride[]   @relation("OverrideUser")
   scheduleOverridesMade ScheduleOverride[]   @relation("OverrideActor")
   ratingStats           UserRatingStats[]
+  commissionEarnings    CommissionEarning[]
+  payRunsCreated        PayRun[]
+  payStatements         PayStatement[]       @relation("PayStatementUser")
+  payStatementsSigned   PayStatement[]       @relation("PayStatementApprover")
+  payStatementsPaidBy   PayStatement[]       @relation("PayStatementPayer")
+  payLinesMade          PayLine[]
+  payRunWarnings        PayRunWarning[]
+  payAdjustmentKeys     PayAdjustmentKey[]
+  jobPayPeople          JobPayPerson[]
 
   @@unique([companyId, email])
   @@unique([id, companyId])
@@ -877,13 +920,18 @@ model Job {
   address  Address  @relation(fields: [addressId, companyId, cityId], references: [id, companyId, cityId], onDelete: Restrict)
   booking  Booking? @relation(fields: [bookingId, companyId], references: [id, companyId], onDelete: SetNull)
 
-  assignments  JobAssignment[]
-  checklist    ChecklistItem[]
-  invoices     Invoice[]
-  messages     Message[]
-  photos       JobPhoto[]
-  statusEvents JobStatusEvent[]
-  overrides    ScheduleOverride[]
+  assignments        JobAssignment[]
+  checklist          ChecklistItem[]
+  invoices           Invoice[]
+  messages           Message[]
+  photos             JobPhoto[]
+  statusEvents       JobStatusEvent[]
+  overrides          ScheduleOverride[]
+  commissionEarnings CommissionEarning[]
+  payLines           PayLine[]
+  payRunWarnings     PayRunWarning[]
+  payFacts           JobPayFacts?
+  payCutover         JobPayCutover?
 
   @@unique([id, companyId])
   @@unique([companyId, reference])
@@ -1115,6 +1163,7 @@ model Refund {
   payment   Payment          @relation(fields: [paymentId, companyId, cityId], references: [id, companyId, cityId], onDelete: Restrict)
   createdBy User?            @relation(fields: [createdById, companyId], references: [id, companyId], onDelete: Restrict)
   anomalies PaymentAnomaly[]
+  payLines  PayLine[]
 
   @@unique([companyId, providerRef])
   @@unique([id, companyId, cityId])
@@ -1191,9 +1240,13 @@ model CommissionRule {
   effectiveTo   DateTime?      @db.Timestamptz(3)
   createdAt     DateTime       @default(now()) @db.Timestamptz(3)
 
-  company Company  @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  service Service? @relation(fields: [serviceId, companyId], references: [id, companyId], onDelete: Restrict)
+  company  Company             @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  service  Service?            @relation(fields: [serviceId, companyId], references: [id, companyId], onDelete: Restrict)
+  /// Set by the database when some commission is first computed from the rule; from then only effectiveTo can change.
+  usedAt   DateTime?           @db.Timestamptz(3)
+  earnings CommissionEarning[]
 
+  @@unique([id, companyId])
   @@index([companyId, serviceId, role, effectiveFrom(sort: Desc)])
   @@map("commission_rules")
 }
@@ -1545,4 +1598,215 @@ model UserRatingStats {
 
   @@index([companyId])
   @@map("user_rating_stats")
+}
+
+// ───── Phase 4c: commission and pay runs ─────
+// The app role has SELECT only on these (nothing at all on pay_adjustment_keys): every write goes through the SECURITY DEFINER functions
+// of migration 20261226000100_payroll_pay_runs. Do not create, update or delete them with Prisma.
+
+/// The snapshot: one row per job and person. Never updated or deleted. A manager cannot read their own rows (rate, base, crew size).
+model CommissionEarning {
+  id                 String   @id @db.Uuid
+  companyId          String   @db.Uuid
+  cityId             String   @db.Uuid
+  jobId              String   @db.Uuid
+  userId             String   @db.Uuid
+  ruleId             String   @db.Uuid
+  role               Role
+  baseMinor          Int
+  jobCommissionMinor Int
+  shareMinor         Int
+  sharedBy           Int
+  earnedAt           DateTime @db.Timestamptz(3)
+  createdAt          DateTime @default(now()) @db.Timestamptz(3)
+
+  company Company        @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  city    City           @relation(fields: [cityId, companyId], references: [id, companyId], onDelete: Restrict)
+  job     Job            @relation(fields: [jobId, companyId, cityId], references: [id, companyId, cityId], onDelete: Restrict)
+  user    User           @relation(fields: [userId, companyId], references: [id, companyId], onDelete: Restrict)
+  rule    CommissionRule @relation(fields: [ruleId, companyId], references: [id, companyId], onDelete: Restrict)
+  lines   PayLine[]
+
+  @@unique([jobId, userId])
+  @@unique([id, companyId, cityId])
+  @@index([companyId, cityId, earnedAt])
+  @@index([ruleId])
+  @@map("commission_earnings")
+}
+
+model PayRun {
+  id           String    @id @db.Uuid
+  companyId    String    @db.Uuid
+  cityId       String    @db.Uuid
+  currency     String    @default("PHP") @db.Char(3)
+  periodStart  DateTime  @db.Date
+  periodEnd    DateTime  @db.Date
+  status       PayStatus @default(DRAFT)
+  calculatedAt DateTime  @default(now()) @db.Timestamptz(3)
+  createdById  String    @db.Uuid
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+
+  company    Company         @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  city       City            @relation(fields: [cityId, companyId], references: [id, companyId], onDelete: Restrict)
+  createdBy  User            @relation(fields: [createdById, companyId], references: [id, companyId], onDelete: Restrict)
+  statements PayStatement[]
+  warnings   PayRunWarning[]
+
+  @@unique([cityId, periodStart])
+  @@unique([id, companyId, cityId])
+  @@index([companyId, cityId, periodStart(sort: Desc)])
+  // Not modelled here: pay_runs_one_draft_per_city (UNIQUE (cityId) WHERE status = 'DRAFT').
+  @@map("pay_runs")
+}
+
+model PayStatement {
+  id                 String    @id @db.Uuid
+  companyId          String    @db.Uuid
+  cityId             String    @db.Uuid
+  payRunId           String    @db.Uuid
+  userId             String    @db.Uuid
+  role               Role
+  status             PayStatus @default(DRAFT)
+  /// "PS-000123", assigned on approval.
+  number             String?
+  netMinor           Int       @default(0)
+  /// = max(netMinor, 0) (CHECK).
+  payoutMinor        Int       @default(0)
+  missingAmountCount Int       @default(0)
+  approvedAt         DateTime? @db.Timestamptz(3)
+  approvedById       String?   @db.Uuid
+  paidAt             DateTime? @db.Timestamptz(3)
+  paidById           String?   @db.Uuid
+  createdAt          DateTime  @default(now()) @db.Timestamptz(3)
+
+  company    Company   @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  city       City      @relation(fields: [cityId, companyId], references: [id, companyId], onDelete: Restrict)
+  payRun     PayRun    @relation(fields: [payRunId, companyId, cityId], references: [id, companyId, cityId], onDelete: Restrict)
+  user       User      @relation("PayStatementUser", fields: [userId, companyId], references: [id, companyId], onDelete: Restrict)
+  approvedBy User?     @relation("PayStatementApprover", fields: [approvedById, companyId], references: [id, companyId], onDelete: Restrict)
+  paidBy     User?     @relation("PayStatementPayer", fields: [paidById, companyId], references: [id, companyId], onDelete: Restrict)
+  lines      PayLine[] @relation("PayLineStatement")
+  carriedTo  PayLine[] @relation("PayLineBroughtFrom")
+
+  @@unique([payRunId, userId])
+  @@unique([companyId, number])
+  @@unique([id, companyId, cityId, userId])
+  @@index([companyId, userId, cityId, approvedAt(sort: Desc)])
+  @@index([companyId, cityId, status])
+  @@map("pay_statements")
+}
+
+model PayLine {
+  id                     String      @id @db.Uuid
+  companyId              String      @db.Uuid
+  cityId                 String      @db.Uuid
+  statementId            String      @db.Uuid
+  userId                 String      @db.Uuid
+  kind                   PayLineKind
+  amountMinor            Int
+  jobId                  String?     @db.Uuid
+  refundId               String?     @db.Uuid
+  earningId              String?     @db.Uuid
+  broughtFromStatementId String?     @db.Uuid
+  reason                 String?
+  createdById            String?     @db.Uuid
+  createdAt              DateTime    @default(now()) @db.Timestamptz(3)
+
+  company     Company            @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  city        City               @relation(fields: [cityId, companyId], references: [id, companyId], onDelete: Restrict)
+  statement   PayStatement       @relation("PayLineStatement", fields: [statementId, companyId, cityId, userId], references: [id, companyId, cityId, userId], onDelete: Restrict, map: "pay_lines_statement_fkey")
+  job         Job?               @relation(fields: [jobId, companyId, cityId], references: [id, companyId, cityId], onDelete: Restrict)
+  refund      Refund?            @relation(fields: [refundId, companyId, cityId], references: [id, companyId, cityId], onDelete: Restrict)
+  earning     CommissionEarning? @relation(fields: [earningId, companyId, cityId], references: [id, companyId, cityId], onDelete: Restrict)
+  broughtFrom PayStatement?      @relation("PayLineBroughtFrom", fields: [broughtFromStatementId, companyId, cityId, userId], references: [id, companyId, cityId, userId], onDelete: Restrict, map: "pay_lines_broughtFrom_fkey")
+  createdBy   User?              @relation(fields: [createdById, companyId], references: [id, companyId], onDelete: Restrict)
+
+  @@unique([broughtFromStatementId])
+  @@index([statementId])
+  @@index([jobId, userId])
+  // Not modelled here: pay_lines_one_per_job (UNIQUE (statementId, jobId) WHERE jobId IS NOT NULL), pay_lines_companyId_cityId_idx (partial).
+  @@map("pay_lines")
+}
+
+model PayRunWarning {
+  id        String            @id @db.Uuid
+  companyId String            @db.Uuid
+  cityId    String            @db.Uuid
+  payRunId  String            @db.Uuid
+  kind      PayRunWarningKind
+  jobId     String            @db.Uuid
+  userId    String?           @db.Uuid
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  city    City    @relation(fields: [cityId, companyId], references: [id, companyId], onDelete: Restrict)
+  payRun  PayRun  @relation(fields: [payRunId, companyId, cityId], references: [id, companyId, cityId], onDelete: Cascade)
+  job     Job     @relation(fields: [jobId, companyId, cityId], references: [id, companyId, cityId], onDelete: Cascade)
+  user    User?   @relation(fields: [userId, companyId], references: [id, companyId], onDelete: Cascade)
+
+  @@index([payRunId])
+  @@index([jobId, userId])
+  @@map("pay_run_warnings")
+}
+
+model PayAdjustmentKey {
+  companyId   String   @db.Uuid
+  createdById String   @db.Uuid
+  key         String
+  requestHash String
+  statementId String   @db.Uuid
+  lineId      String   @db.Uuid
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  createdBy User @relation(fields: [createdById, companyId], references: [id, companyId], onDelete: Restrict)
+
+  @@id([companyId, createdById, key])
+  @@map("pay_adjustment_keys")
+}
+
+// Pay facts (20261226000100): what a job pays on, recorded by a trigger when it becomes DONE. The app role has no access at all.
+
+/// A job finished before the pay migration: never gets facts, never paid by this system.
+model JobPayCutover {
+  jobId     String @id @db.Uuid
+  companyId String @db.Uuid
+  cityId    String @db.Uuid
+
+  job Job @relation(fields: [jobId, companyId, cityId], references: [id, companyId, cityId], onDelete: Cascade)
+
+  @@unique([jobId, companyId, cityId])
+  @@map("job_pay_cutover")
+}
+
+model JobPayFacts {
+  jobId       String   @id @db.Uuid
+  companyId   String   @db.Uuid
+  cityId      String   @db.Uuid
+  serviceId   String   @db.Uuid
+  /// The first time the job was ever DONE, kept across reopens: it chooses the commission rule.
+  firstDoneAt DateTime @db.Timestamptz(3)
+  capturedAt  DateTime @default(now()) @db.Timestamptz(3)
+
+  job    Job            @relation(fields: [jobId, companyId, cityId], references: [id, companyId, cityId], onDelete: Cascade)
+  people JobPayPerson[]
+
+  @@unique([jobId, companyId, cityId])
+  @@index([companyId, cityId, firstDoneAt])
+  @@map("job_pay_facts")
+}
+
+model JobPayPerson {
+  jobId     String  @db.Uuid
+  companyId String  @db.Uuid
+  cityId    String  @db.Uuid
+  userId    String  @db.Uuid
+  role      Role
+  isLead    Boolean @default(false)
+  rateMinor Int?
+  onCrew    Boolean @default(true)
+
+  facts JobPayFacts @relation(fields: [jobId, companyId, cityId], references: [jobId, companyId, cityId], onDelete: Cascade)
+  user  User        @relation(fields: [userId, companyId], references: [id, companyId], onDelete: Restrict)
+
+  @@id([jobId, userId])
+  @@map("job_pay_people")
 }

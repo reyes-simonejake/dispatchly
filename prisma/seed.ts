@@ -19,6 +19,7 @@ import { pathToFileURL } from "node:url";
 import { PrismaClient, Prisma } from "@prisma/client";
 import { bpsOfMinor, computeTotals, CURRENCY, VAT_RATE_BPS } from "@dispatchly/shared";
 import { isLocalTarget, resetDatabase } from "./db-reset.ts";
+import { seedPayroll } from "./seed-payroll.ts";
 
 // ───────── determinism helpers ─────────
 function mulberry32(seed: number) {
@@ -317,8 +318,9 @@ export async function seed(prisma: PrismaClient): Promise<void> {
       { id: uid("rule", 1), companyId, role: "STAFF", kind: "PERCENT", rateBps: 800, effectiveFrom: at(Date.UTC(2025, 0, 1)), effectiveTo: at(Date.UTC(2026, 2, 1)) },
       { id: uid("rule", 2), companyId, role: "STAFF", kind: "PERCENT", rateBps: 1000, effectiveFrom: at(Date.UTC(2026, 2, 1)) },
       { id: uid("rule", 3), companyId, serviceId: services[1]!.id, role: "STAFF", kind: "PERCENT", rateBps: 1200, effectiveFrom: at(Date.UTC(2026, 3, 15)) },
-      { id: uid("rule", 4), companyId, role: "CITY_MANAGER", kind: "TIERED", tiers: [{ fromMinor: 0, toMinor: pesos(50000), rateBps: 200 }, { fromMinor: pesos(50000), toMinor: null, rateBps: 350 }], effectiveFrom: at(Date.UTC(2025, 0, 1)) },
-      { id: uid("rule", 5), companyId, role: "SUBCONTRACTOR", kind: "FLAT", flatMinor: pesos(100), effectiveFrom: at(Date.UTC(2025, 0, 1)) },
+      // The manager's second tier starts at 5,000 so that one big job reaches it.
+      { id: uid("rule", 4), companyId, role: "CITY_MANAGER", kind: "TIERED", tiers: [{ fromMinor: 0, toMinor: pesos(5000), rateBps: 200 }, { fromMinor: pesos(5000), toMinor: null, rateBps: 350 }], effectiveFrom: at(Date.UTC(2025, 0, 1)) },
+      // No SUBCONTRACTOR rule: a subcontractor earns an agreed amount per job, never commission (docs/PAYROLL.md).
     ],
   });
 
@@ -1105,6 +1107,8 @@ export async function seed(prisma: PrismaClient): Promise<void> {
     await toff("rejected", staff0[staff0.length - 1]!, "VACATION", "REJECTED", D(9), D(12, 10), "Peak week: please pick another date");
     await toff("cancelled", staff0[0]!, "OTHER", "CANCELLED", D(14), D(14, 10), "No longer needed");
   }
+
+  await seedPayroll(prisma, companyId, people[0]!.id, cities.map((c) => c.id), ANCHOR);
 
   // Prisma stamps defaulted createdAt / @updatedAt with the real clock; pin them so the seed is byte-for-byte repeatable.
   const base = at(ANCHOR - 120 * DAY);

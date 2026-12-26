@@ -14,6 +14,79 @@ import { decidePaymentEvent, type PaymentEventDecision, type PaymentEventTarget,
 import { bpsOfMinor, computeInvoiceTotals, computeTotals, invoiceLinesFromQuote, invoiceStatusAfterPayments, LEGACY_DISCOUNT_REASON, PaymentKind, ReconciliationMismatchKind, RefundKind, RefundStatus, taxMinor, VAT_RATE_BPS, type QuoteLine } from "@dispatchly/shared";
 import { isLocalTarget } from "./db-reset.ts";
 
+/**
+ * Phase 4c parity: inputs and expected outputs generated from the reference calculator (packages/shared/src/payroll.ts:
+ * commissionForJobMinor, splitCommission in lead-first order, commissionDueMinor, areTiersValid). Fixed here so CI needs no import.
+ */
+const PAY_VECTORS: {
+  commission: { kind: string; rate: number | null; flat: number | null; tiers: object[] | null; base: number; want: number }[];
+  split: { amt: number; n: number; want: number[] }[];
+  due: { share: number; total: number; paid: number; want: number }[];
+  tiers: { tiers: object[]; want: boolean }[];
+} = {
+  commission: [
+    {"kind":"PERCENT","rate":10000,"flat":null,"tiers":null,"base":101,"want":101},
+    {"kind":"PERCENT","rate":1250,"flat":null,"tiers":null,"base":2147483646,"want":268435456},
+    {"kind":"PERCENT","rate":1871,"flat":null,"tiers":null,"base":1956770189,"want":366111702},
+    {"kind":"PERCENT","rate":1,"flat":null,"tiers":null,"base":22797258,"want":2280},
+    {"kind":"PERCENT","rate":333,"flat":null,"tiers":null,"base":2147483647,"want":71511205},
+    {"kind":"FLAT","rate":null,"flat":491020370,"tiers":null,"base":99,"want":491020370},
+    {"kind":"FLAT","rate":null,"flat":809613,"tiers":null,"base":449254,"want":809613},
+    {"kind":"TIERED","rate":null,"flat":null,"tiers":[{"fromMinor":0,"toMinor":1331979410,"rateBps":0},{"fromMinor":1331979410,"toMinor":null,"rateBps":1}],"base":1331979411,"want":0},
+    {"kind":"TIERED","rate":null,"flat":null,"tiers":[{"fromMinor":0,"toMinor":1306048054,"rateBps":5623},{"fromMinor":1306048054,"toMinor":null,"rateBps":10000}],"base":1306048055,"want":734390822},
+    {"kind":"TIERED","rate":null,"flat":null,"tiers":[{"fromMinor":0,"toMinor":20138,"rateBps":7296},{"fromMinor":20138,"toMinor":57220,"rateBps":1210},{"fromMinor":57220,"toMinor":null,"rateBps":5000}],"base":2147483647,"want":1073732393},
+    {"kind":"TIERED","rate":null,"flat":null,"tiers":[{"fromMinor":0,"toMinor":54499,"rateBps":6912},{"fromMinor":54499,"toMinor":null,"rateBps":5000}],"base":54500,"want":37670},
+    {"kind":"TIERED","rate":null,"flat":null,"tiers":[{"fromMinor":0,"toMinor":998343768,"rateBps":9883},{"fromMinor":998343768,"toMinor":null,"rateBps":10000}],"base":306,"want":302},
+    {"kind":"TIERED","rate":null,"flat":null,"tiers":[{"fromMinor":0,"toMinor":333655092,"rateBps":333},{"fromMinor":333655092,"toMinor":1613008235,"rateBps":1250},{"fromMinor":1613008235,"toMinor":null,"rateBps":5000}],"base":333655092,"want":11110715},
+    {"kind":"TIERED","rate":null,"flat":null,"tiers":[{"fromMinor":0,"toMinor":930990404,"rateBps":333},{"fromMinor":930990404,"toMinor":1236528185,"rateBps":333},{"fromMinor":1236528185,"toMinor":null,"rateBps":7790}],"base":1661038454,"want":371869888},
+    {"kind":"TIERED","rate":null,"flat":null,"tiers":[{"fromMinor":0,"toMinor":1383874641,"rateBps":9999},{"fromMinor":1383874641,"toMinor":null,"rateBps":7541}],"base":1383874640,"want":1383736253},
+    {"kind":"PERCENT","rate":800,"flat":null,"tiers":null,"base":5,"want":0},
+    {"kind":"PERCENT","rate":1000,"flat":null,"tiers":null,"base":5,"want":1},
+    {"kind":"PERCENT","rate":1,"flat":null,"tiers":null,"base":4999,"want":0},
+    {"kind":"PERCENT","rate":1,"flat":null,"tiers":null,"base":5000,"want":1},
+    {"kind":"PERCENT","rate":333,"flat":null,"tiers":null,"base":2147483647,"want":71511205},
+    {"kind":"PERCENT","rate":10000,"flat":null,"tiers":null,"base":2147483647,"want":2147483647},
+  ],
+  split: [
+    {"amt":99,"n":5,"want":[20,20,20,20,19]},
+    {"amt":690348065,"n":6,"want":[115058011,115058011,115058011,115058011,115058011,115058010]},
+    {"amt":100,"n":2,"want":[50,50]},
+    {"amt":544658839,"n":6,"want":[90776474,90776473,90776473,90776473,90776473,90776473]},
+    {"amt":71846,"n":3,"want":[23949,23949,23948]},
+    {"amt":991,"n":3,"want":[331,330,330]},
+    {"amt":907,"n":6,"want":[152,151,151,151,151,151]},
+    {"amt":199403,"n":5,"want":[39881,39881,39881,39880,39880]},
+  ],
+  due: [
+    {"share":99,"total":2147483647,"paid":2147483647,"want":99},
+    {"share":0,"total":274602,"paid":274602,"want":0},
+    {"share":100,"total":48361258,"paid":16120419,"want":33},
+    {"share":23711,"total":23843113,"paid":11921556,"want":11855},
+    {"share":30171774,"total":101,"paid":102,"want":30171774},
+    {"share":164,"total":508850,"paid":254425,"want":82},
+    {"share":99,"total":290,"paid":289,"want":99},
+    {"share":425337,"total":2147483646,"paid":715827882,"want":141779},
+    {"share":99,"total":649197,"paid":496780,"want":76},
+    {"share":188,"total":610,"paid":0,"want":0},
+    {"share":1884560921,"total":525,"paid":262,"want":940485641},
+    {"share":99,"total":135,"paid":0,"want":0},
+    {"share":1,"total":2,"paid":1,"want":1},
+    {"share":3,"total":2,"paid":1,"want":2},
+    {"share":2147483647,"total":2147483647,"paid":2147483646,"want":2147483646},
+    {"share":5000,"total":0,"paid":0,"want":5000},
+  ],
+  tiers: [
+    {"tiers":[{"fromMinor":0,"toMinor":5,"rateBps":1250},{"fromMinor":5,"toMinor":8,"rateBps":1250},{"fromMinor":8,"toMinor":null,"rateBps":5704}],"want":true},
+    {"tiers":[{"fromMinor":0,"toMinor":34587,"rateBps":333},{"fromMinor":34587,"toMinor":80549,"rateBps":4661},{"fromMinor":80549,"toMinor":null,"rateBps":1}],"want":true},
+    {"tiers":[{"fromMinor":0,"toMinor":null,"rateBps":5000}],"want":true},
+    {"tiers":[{"fromMinor":0,"toMinor":6,"rateBps":9999},{"fromMinor":6,"toMinor":null,"rateBps":5000},{"fromMinor":18,"toMinor":null,"rateBps":9999}],"want":false},
+    {"tiers":[{"fromMinor":0,"toMinor":null,"rateBps":6129},{"fromMinor":7,"toMinor":null,"rateBps":1}],"want":false},
+    {"tiers":[],"want":false},
+    {"tiers":[],"want":false},
+    {"tiers":[{"fromMinor":1,"toMinor":1280,"rateBps":10000},{"fromMinor":1280,"toMinor":82762,"rateBps":0},{"fromMinor":82762,"toMinor":null,"rateBps":9563}],"want":false},
+  ],
+};
+
 const prisma = new PrismaClient();
 type Tx = Parameters<Parameters<PrismaClient["$transaction"]>[0]>[0];
 
@@ -156,8 +229,8 @@ async function main() {
   await check("CHECK rejects a non-PHP currency on companies, quotes and invoices", async () => {
     await rolledBack(async (tx) => {
       await expectFail(tx, "company", `UPDATE companies SET currency = 'GBP'`, "companies_currency_php");
-      await expectFail(tx, "quote", `UPDATE quotes SET currency = 'USD' WHERE id = (SELECT id FROM quotes WHERE status = 'DRAFT' LIMIT 1)`, "quotes_currency_php");
-      await expectFail(tx, "invoice", `UPDATE invoices SET currency = 'EUR' WHERE id = (SELECT id FROM invoices LIMIT 1)`, "invoices_currency_php");
+      await expectFail(tx, "quote", `UPDATE quotes SET currency = 'USD' WHERE id = (SELECT id FROM quotes WHERE status = 'DRAFT' ORDER BY id LIMIT 1)`, "quotes_currency_php");
+      await expectFail(tx, "invoice", `UPDATE invoices SET currency = 'EUR' WHERE id = (SELECT id FROM invoices WHERE status = 'DRAFT' ORDER BY id LIMIT 1)`, "invoices_currency_php");
     });
   });
 
@@ -658,7 +731,10 @@ async function main() {
       const staff = await rates("STAFF", ctxStaff)();
       assert(staff.length === 1 && staff[0]!.id === fx.staffId && staff[0]!.rateMinor !== null, "staff must read its own rate only");
       const sub = await rates("SUBCONTRACTOR", ctxCrew)();
-      assert(sub.length === 1 && sub[0]!.id === fx.crewId && sub[0]!.rateMinor !== null, "subcontractor must read its own rate only");
+      // the seed leaves one subcontractor without a standard rate (the Phase 4c missing-amount story): compare with what is stored
+      await exec(tx, "RESET ROLE");
+      const [stored] = await q<{ rateMinor: number | null }>(tx, `SELECT "rateMinor" FROM users WHERE id = '${fx.crewId}'`);
+      assert(sub.length === 1 && sub[0]!.id === fx.crewId && sub[0]!.rateMinor === stored!.rateMinor, "subcontractor must read its own rate only");
       const mgr = await rates("CITY_MANAGER", ctxMgr)();
       assert(mgr.length > 1 && mgr.some((r) => r.id === fx.staffId) && mgr.some((r) => r.id === mgrOf), "manager reads same-city rates");
       const mgrIds = mgr.map((r) => r.id);
@@ -2372,7 +2448,10 @@ async function main() {
         assert(!moneyTables.includes(t), `${t} has a money-looking column: ${js(tables.filter((x) => x.table_name === t))}`);
       }
       await exec(tx, "RESET ROLE"); await as(tx, "SUBCONTRACTOR", ctxOf(sub1));
-      for (const t of moneyTables.filter((x) => !["job_assignments", "users", "cities", "companies", "company_counters"].includes(x))) {
+      // Phase 4c: their own APPROVED or PAID statements are the one money record they may read (no rate, base or price on them).
+      for (const r of await q<{ userId: string; status: string }>(tx, `SELECT "userId", status::text FROM pay_statements`)) assert(r.userId === sub1 && r.status !== "DRAFT", `a subcontractor reads another statement: ${js(r)}`);
+      for (const r of await q<{ userId: string }>(tx, `SELECT "userId" FROM pay_lines`)) assert(r.userId === sub1, "a subcontractor reads another person's pay line");
+      for (const t of moneyTables.filter((x) => !["job_assignments", "users", "cities", "companies", "company_counters", "pay_statements", "pay_lines"].includes(x))) {
         await exec(tx, "SAVEPOINT sp3");
         const n = await q<{ n: bigint }>(tx, `SELECT count(*) n FROM "${t}"`).then((r) => Number(r[0]!.n), () => 0);   // no privilege at all also counts as nothing
         await exec(tx, "ROLLBACK TO SAVEPOINT sp3");
@@ -4942,6 +5021,655 @@ async function main() {
               (SELECT count(*) FROM (SELECT "jobId" FROM invoices WHERE "jobId" IS NOT NULL AND status <> 'VOID' GROUP BY "jobId" HAVING count(*) > 1) d) live`);
     assert(Number(r!.lines) + Number(r!.paid) + Number(r!.refunded) + Number(r!.live) === 0, js(r));
   });
+
+  // ═════════════ Phase 4c: commission and pay runs (20261226000100_payroll_pay_runs) ═════════════
+  console.log("\nPhase 4c: commission and pay runs (20261226000100_payroll_pay_runs)");
+  {
+    const P = (n: number) => `00000000-0000-4000-8000-00000004${String(n).padStart(4, "0")}`;
+    const C = P(1), M1 = P(11), M2 = P(12), S1 = P(21), S2 = P(22), S3 = P(23), SUB = P(31), CUS = P(2), ADR = P(3), OTHER_CO = P(9001), OTHER_ADMIN = P(9002);
+    const [admin] = await prisma.$queryRawUnsafe<{ id: string }[]>(`SELECT id FROM users WHERE role = 'ADMIN' ORDER BY id LIMIT 1`);
+    const [svc] = await prisma.$queryRawUnsafe<{ id: string }[]>(`SELECT id FROM services WHERE slug = 'regular-clean'`);
+    const ADM = { companyId: co.id, userId: admin!.id };
+    const MGR = { companyId: co.id, userId: M1, cityIds: [C] };
+    const who = async (tx: Tx, role: string, ctx: object) => { await exec(tx, "RESET ROLE"); await as(tx, role, ctx); };
+    const owner = (tx: Tx) => noSession(tx).then(() => exec(tx, "RESET ROLE"));
+    const asAdmin = (tx: Tx) => who(tx, "ADMIN", ADM);
+    const asMgr = (tx: Tx) => who(tx, "CITY_MANAGER", MGR);
+
+    /** A fresh city of the seeded company: two managers, three cleaners, one subcontractor with no standard rate. */
+    const world = async (tx: Tx) => {
+      await exec(tx, `INSERT INTO cities (id, "companyId", name, slug, "updatedAt") VALUES ('${C}', '${co.id}', 'Payroll Test City', 'payroll-test-city', now())`);
+      for (const [u, role] of [[M1, "CITY_MANAGER"], [M2, "CITY_MANAGER"], [S1, "STAFF"], [S2, "STAFF"], [S3, "STAFF"], [SUB, "SUBCONTRACTOR"]] as const) {
+        await exec(tx, `INSERT INTO users (id, "companyId", email, name, "passwordHash", role, "updatedAt") VALUES ('${u}', '${co.id}', 'p${u.slice(-4)}@example.test', 'Test Person ${u.slice(-4)}', 'x', '${role}', now())`);
+        await exec(tx, `INSERT INTO user_cities ("companyId", "userId", "cityId") VALUES ('${co.id}', '${u}', '${C}')`);
+      }
+      await exec(tx, `INSERT INTO customers (id, "companyId", "cityId", name, phone, "phoneNorm", "updatedAt") VALUES ('${CUS}', '${co.id}', '${C}', 'Test Customer', '+63 900 009 4001', '+639000094001', now())`);
+      await exec(tx, `INSERT INTO addresses (id, "companyId", "cityId", "customerId", line1, postcode, "updatedAt") VALUES ('${ADR}', '${co.id}', '${C}', '${CUS}', '1 Test Street', '0001', now())`);
+    };
+    const J = (n: number) => P(1000 + n), INV = (n: number) => P(2000 + n), PAY = (n: number) => P(3000 + n);
+    interface JobOpts { done?: string; paid?: string | null; base?: number; crew?: [string, boolean?, number?][] }
+    /** A finished job; `paid` (null = not paid) invoices it at 12% VAT, pays it in full and moves it to PAID at that time. */
+    const job = async (tx: Tx, n: number, o: JobOpts = {}) => {
+      await owner(tx);
+      const done = o.done ?? `2026-01-0${(n % 8) + 1}T0${n % 8}:00:00Z`, paid = o.paid === undefined ? "2026-01-10T00:00:00Z" : o.paid;
+      const base = o.base ?? 100_000, tax = bpsOfMinor(base, 1200), total = base + tax;
+      const start = new Date(Date.parse(done) - 3_600_000).toISOString();
+      await exec(tx, `INSERT INTO jobs (id, "companyId", "cityId", "serviceId", "customerId", "addressId", "scheduledStart", "scheduledEnd", "updatedAt") VALUES ('${J(n)}', '${co.id}', '${C}', '${svc!.id}', '${CUS}', '${ADR}', '${start}', '${done}', '${start}')`);
+      for (const [u, lead, payout] of o.crew ?? [[S1, true]]) await exec(tx, `INSERT INTO job_assignments (id, "companyId", "cityId", "jobId", "userId", "isLead", "payoutMinor") VALUES (gen_random_uuid(), '${co.id}', '${C}', '${J(n)}', '${u}', ${!!lead}, ${payout ?? "NULL"})`);
+      await exec(tx, `INSERT INTO checklist_items (id, "companyId", "cityId", "jobId", label, done, "doneAt") VALUES (gen_random_uuid(), '${co.id}', '${C}', '${J(n)}', 'Done', true, '${done}')`);
+      await exec(tx, `UPDATE jobs SET status = 'IN_PROGRESS', "startedAt" = '${start}' WHERE id = '${J(n)}'`);
+      await exec(tx, `UPDATE jobs SET status = 'DONE', "completedAt" = '${done}' WHERE id = '${J(n)}'`);
+      if (paid !== null) await pay(tx, n, base, paid, done);
+      return { total };
+    };
+    /** Invoices job n, pays it in full at `paid` and moves it to PAID. */
+    const pay = async (tx: Tx, n: number, base = 100_000, paid = "2026-01-10T00:00:00Z", done = paid) => {
+      await owner(tx);
+      const tax = bpsOfMinor(base, 1200), total = base + tax;
+      await exec(tx, `INSERT INTO invoices (id, "companyId", "cityId", "customerId", "jobId", "subtotalMinor", "taxMinor", "totalMinor", "updatedAt") VALUES ('${INV(n)}', '${co.id}', '${C}', '${CUS}', '${J(n)}', ${base}, ${tax}, ${total}, now())`);
+      await exec(tx, `INSERT INTO invoice_lines (id, "companyId", "cityId", "invoiceId", description, quantity, "unitPriceMinor", "lineTotalMinor") VALUES (gen_random_uuid(), '${co.id}', '${C}', '${INV(n)}', 'Clean', 1, ${base}, ${base})`);
+      await exec(tx, `INSERT INTO payments (id, "companyId", "cityId", "invoiceId", status, method, "amountMinor", "paidAt", "updatedAt") VALUES ('${PAY(n)}', '${co.id}', '${C}', '${INV(n)}', 'SUCCEEDED', 'BANK_TRANSFER', ${total}, '${paid}', now())`);
+      await exec(tx, `UPDATE invoices SET status = 'PAID', "paidMinor" = ${total}, "issuedAt" = '${done}', "dueAt" = '${paid}', "paidAt" = '${paid}' WHERE id = '${INV(n)}'`);
+      await exec(tx, `UPDATE jobs SET status = 'PAID', "updatedAt" = '${paid}' WHERE id = '${J(n)}'`);
+    };
+    const move = (tx: Tx, n: number, status: string, extra = "") => exec(tx, `UPDATE jobs SET status = '${status}'${extra} WHERE id = '${J(n)}'`);
+    const assignSql = (n: number, user: string, payout: number | "NULL" = "NULL") => `INSERT INTO job_assignments (id, "companyId", "cityId", "jobId", "userId", "payoutMinor") VALUES (gen_random_uuid(), '${co.id}', '${C}', '${J(n)}', '${user}', ${payout})`;
+    /** The owner records a settled refund (or lost dispute) on job n's payment. */
+    const refund = async (tx: Tx, n: number, amount: number, kind = "REFUND") => {
+      await owner(tx);
+      const [r] = await q<{ id: string }>(tx, `INSERT INTO refunds (id, "companyId", "cityId", "paymentId", kind, status, "amountMinor", reason, "succeededAt") VALUES (gen_random_uuid(), '${co.id}', '${C}', '${PAY(n)}', '${kind}', 'SUCCEEDED', ${amount}, 'test refund', now()) RETURNING id`);
+      await exec(tx, `UPDATE payments SET "refundedMinor" = "refundedMinor" + ${amount}, status = (CASE WHEN "refundedMinor" + ${amount} = "amountMinor" THEN 'REFUNDED' ELSE 'SUCCEEDED' END)::"PaymentStatus" WHERE id = '${PAY(n)}'`);
+      await q(tx, `SELECT pay_recompute_invoice('${INV(n)}'::uuid, '${co.id}'::uuid)::text`);
+      return r!.id;
+    };
+
+    interface Line { user: string; kind: string; amount: number; job: string | null; refundId: string | null }
+    interface Statement { id: string; user: string; status: string; net: number; payout: number; missing: number; number: string | null; run: string }
+    const build = async (tx: Tx, start: string, city = C) => (await q<{ r: { payRunId: string; status: string; statementCount: number } }>(tx, `SELECT app_pay_run_build('${city}'::uuid, '${start}'::date) AS r`))[0]!.r;
+    const statements = (tx: Tx, run: string) => q<Statement>(tx, `SELECT id, "userId" AS user, status::text, "netMinor" net, "payoutMinor" payout, "missingAmountCount" missing, number, "payRunId" run FROM pay_statements WHERE "payRunId" = '${run}' ORDER BY "userId"`);
+    const st = async (tx: Tx, run: string, user: string) => { const s = (await statements(tx, run)).find((x) => x.user === user); assert(s, `no statement for ${user.slice(-4)}`); return s; };
+    const lines = (tx: Tx, run: string) => q<Line>(tx, `SELECT l."userId" AS user, l.kind::text, l."amountMinor" amount, l."jobId" job, l."refundId" FROM pay_lines l JOIN pay_statements s ON s.id = l."statementId" WHERE s."payRunId" = '${run}' ORDER BY l."userId", l."jobId", l.kind`);
+    const of = async (tx: Tx, run: string, user: string) => (await lines(tx, run)).filter((l) => l.user === user).map((l) => [l.kind, l.amount]);
+    const approve = async (tx: Tx, run: string, user: string) => { const s = await st(tx, run, user); await q(tx, `SELECT app_pay_statement_approve('${s.id}'::uuid, ${s.net})::text`); return s; };
+    const approveAll = async (tx: Tx, run: string) => { for (const s of await statements(tx, run)) await q(tx, `SELECT app_pay_statement_approve('${s.id}'::uuid, ${s.net})::text`); };
+    const adjustSql = (statement: string, amount: number, key: string, reason = "test adjustment", hash = key) => `SELECT app_pay_adjustment_add('${statement}'::uuid, ${amount}, '${reason}', '${key}', '${createHash("sha256").update(hash).digest("hex")}') AS r`;
+    const adjust = async (tx: Tx, statement: string, amount: number, key: string) => (await q<{ r: { action: string; lineId: string } }>(tx, adjustSql(statement, amount, key)))[0]!.r;
+    const scene = (name: string, fn: (tx: Tx) => Promise<void>) => check(`payroll: ${name}`, () => rolledBack(async (tx) => { await world(tx); await fn(tx); }));
+    const JAN1 = "2026-01-01", JAN16 = "2026-01-16", FEB1 = "2026-02-01";
+
+    await check("payroll: fixed vectors from packages/shared/src/payroll.ts (commission, split, due, tiers) give the same centavos in SQL", async () => {
+      const V = PAY_VECTORS;
+      for (const c of V.commission) {
+        const [r] = await prisma.$queryRawUnsafe<{ n: number }[]>(`SELECT pay_commission_minor($1::"CommissionKind", $2::int, $3::int, $4::jsonb, $5::int) n`, c.kind, c.rate, c.flat, c.tiers === null ? null : JSON.stringify(c.tiers), c.base);
+        assert(r!.n === c.want, `commission ${js(c)} gave ${r!.n}`);
+      }
+      for (const c of V.split) {
+        const r = await prisma.$queryRawUnsafe<{ n: number }[]>(`SELECT pay_share_minor($1::int, $2::int, g::int) n FROM generate_series(1, $2::int) g ORDER BY g`, c.amt, c.n);
+        assert(js(r.map((x) => x.n)) === js(c.want) && r.reduce((a, x) => a + x.n, 0) === c.amt, `split ${js(c)} gave ${js(r)}`);
+      }
+      for (const c of V.due) {
+        const [r] = await prisma.$queryRawUnsafe<{ n: number }[]>(`SELECT pay_due_minor($1::int, $2::int, $3::int) n`, c.share, c.total, c.paid);
+        assert(r!.n === c.want, `due ${js(c)} gave ${r!.n}`);
+      }
+      for (const c of V.tiers) {
+        const [r] = await prisma.$queryRawUnsafe<{ ok: boolean }[]>(`SELECT pay_tiers_valid($1::jsonb) ok`, JSON.stringify(c.tiers));
+        assert(r!.ok === c.want, `tiers ${js(c)}`);
+      }
+    });
+
+    await check("payroll: functions are SECURITY DEFINER with a fixed search_path, only dispatchly_app (not PUBLIC) runs them, helpers have no grant; the app role has SELECT only on pay tables and nothing on the key table", async () => {
+      const fns = await prisma.$queryRawUnsafe<{ name: string; definer: boolean; path: boolean; pub: boolean; app: boolean }[]>(
+        `SELECT p.proname AS name, p.prosecdef definer, coalesce(array_to_string(p.proconfig, ';'), '') LIKE '%search_path=public, pg_temp%' AS path,
+                EXISTS (SELECT 1 FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a WHERE a.grantee = 0) pub, has_function_privilege('dispatchly_app', p.oid, 'execute') app
+           FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND (p.proname ~ '^app_(pay_|job_payout|my_pay)' OR p.proname ~ '^pay_(commission|share|due|choose|earned|job_earn|job_has|snapshot|pending|carry|totals|run_|gate|statement_gate|audit|tiers)')`);
+      assert(fns.filter((f) => f.name.startsWith("app_")).length === 7, js(fns.map((f) => f.name)));
+      for (const f of fns) {
+        assert(f.path && !f.pub, `${f.name}: ${js(f)}`);
+        assert(f.name.startsWith("app_") ? f.definer && f.app : !f.definer && (f.app === (f.name === "pay_tiers_valid")), `${f.name}: ${js(f)}`);
+      }
+      const t = await prisma.$queryRawUnsafe<{ t: string; sel: boolean; write: boolean; rls: boolean }[]>(
+        `SELECT t, has_table_privilege('dispatchly_app', t, 'select') sel, has_table_privilege('dispatchly_app', t, 'insert, update, delete, truncate') write,
+                (SELECT relrowsecurity FROM pg_class WHERE oid = t::regclass) rls
+           FROM unnest(ARRAY['commission_earnings','pay_runs','pay_statements','pay_lines','pay_run_warnings','pay_adjustment_keys']) t`);
+      for (const r of t) assert(r.rls && !r.write && r.sel === (r.t !== "pay_adjustment_keys"), js(r));
+    });
+
+    await scene("a build computes each amount: split to the centavo with the lead first, managers share the tiered amount, a subcontractor gets the agreed amount, warnings for no crew, no rule and no amount; building again changes nothing", async (tx) => {
+      await job(tx, 1, { base: 100_001, crew: [[S3, true], [S2], [S1]] });             // 8% = 8000.08 -> 8000 = 2667 lead, 2667, 2666
+      await job(tx, 2, { base: 2_000_000, crew: [[S1, true], [SUB, false, 75_000]] }); // manager 2% of 5,000 + 3.5% of 15,000 = 62,500
+      await job(tx, 3, { crew: [] });                                                   // nobody on it
+      await job(tx, 4, { done: "2024-12-10T02:00:00Z" });                               // completed before any rule
+      await job(tx, 5, { paid: null, crew: [[SUB, true]] });                            // done, not paid, no amount and no rate
+      await asMgr(tx);
+      const run = await build(tx, JAN1);
+      const got = await lines(tx, run.payRunId);
+      const of_ = (u: string) => got.filter((l) => l.user === u).map((l) => [l.job, l.kind, l.amount]);
+      assert(js(of_(S3)) === js([[J(1), "COMMISSION", 2667]]) && js(of_(S2)) === js([[J(1), "COMMISSION", 2666]]), `split ${js(got)}`);
+      assert(js(of_(S1)) === js([[J(1), "COMMISSION", 2667], [J(2), "COMMISSION", 160_000]]), `S1 ${js(of_(S1))}`);
+      assert(js(of_(M1)) === js([[J(1), "COMMISSION", 1000], [J(2), "COMMISSION", 31_250]]) && js(of_(M2)) === js(of_(M1)), `managers ${js(of_(M1))} ${js(of_(M2))}`);
+      assert(js(of_(SUB)) === js([[J(2), "SUBCONTRACTOR_PAYOUT", 75_000]]), `sub ${js(of_(SUB))}`);
+      assert((await st(tx, run.payRunId, SUB)).missing === 1, "the missing amount is not counted");
+      const w = await q<{ kind: string; job: string; user: string | null }>(tx, `SELECT kind::text, "jobId" job, "userId" AS user FROM pay_run_warnings WHERE "payRunId" = '${run.payRunId}' ORDER BY kind, "jobId"`);
+      assert(js(w.map((x) => [x.kind, x.job, x.user])) === js([["NO_CREW", J(3), null], ["NO_RULE", J(4), null], ["PAYOUT_AMOUNT_MISSING", J(5), SUB]]), `warnings ${js(w)}`);
+      const before = js([await statements(tx, run.payRunId), got]);
+      assert((await build(tx, JAN1)).payRunId === run.payRunId && js([await statements(tx, run.payRunId), await lines(tx, run.payRunId)]) === before, "a second build changed the draft");
+      // approve all but the blocked one, then the next period has nothing new for them
+      await asAdmin(tx);
+      await expectFail(tx, "approve with a missing amount", `SELECT app_pay_statement_approve('${(await st(tx, run.payRunId, SUB)).id}'::uuid, 75000)`, "payout_amount_missing");
+      for (const u of [S1, S2, S3, M1, M2]) await approve(tx, run.payRunId, u);
+      await asMgr(tx);
+      await expectFail(tx, "another period while this run is a draft", `SELECT app_pay_run_build('${C}'::uuid, '${JAN16}'::date)`, `pay_run_draft_exists: ${run.payRunId}`);
+      await q(tx, `SELECT app_job_payout_set('${J(5)}'::uuid, '${SUB}'::uuid, 50000)::text`);
+      assert((await st(tx, run.payRunId, SUB)).missing === 0 && (await st(tx, run.payRunId, SUB)).net === 125_000, "setting the amount did not recalculate the draft");
+      await asAdmin(tx);
+      await approve(tx, run.payRunId, SUB);
+      const next = await build(tx, JAN16);
+      assert(next.statementCount === 0, `already approved work was picked up again: ${js(await lines(tx, next.payRunId))}`);
+      const [n] = await q<{ numbers: string[]; status: string; audits: bigint }>(tx, `SELECT array_agg(number ORDER BY number) numbers, (SELECT status::text FROM pay_runs WHERE id = '${run.payRunId}') status,
+        (SELECT count(*) FROM audit_logs WHERE entity = 'pay_statement' AND "cityId" = '${C}') audits FROM pay_statements WHERE "payRunId" = '${run.payRunId}'`);
+      assert(n!.status === "APPROVED" && n!.numbers.every((x) => /^PS-\d{6}$/.test(x)) && new Set(n!.numbers).size === 6 && Number(n!.audits) === 6, js(n));
+      // an empty draft does not block the city
+      await build(tx, FEB1);
+      assert((await q(tx, `SELECT 1 FROM pay_runs WHERE "cityId" = '${C}' AND status = 'DRAFT'`)).length === 1, "the empty draft was not replaced");
+    });
+
+    await scene("refunds: a partial refund deducts the matching share and names the refund, a repayment adds it back, a lost dispute takes the rest; a running build never counts twice", async (tx) => {
+      const { total } = await job(tx, 1, { crew: [[S1, true]] });                        // S1 earns 8000
+      await asAdmin(tx);
+      const r1 = await build(tx, JAN1); await approveAll(tx, r1.payRunId);
+      const ref = await refund(tx, 1, 37_333);
+      await asAdmin(tx);
+      const r2 = await build(tx, JAN16);
+      const due = Number((BigInt(8000) * BigInt(total - 37_333) * 2n + BigInt(total)) / (2n * BigInt(total)));
+      const l2 = (await lines(tx, r2.payRunId)).filter((l) => l.user === S1);
+      assert(l2.length === 1 && l2[0]!.kind === "REFUND_DEDUCTION" && l2[0]!.amount === due - 8000 && l2[0]!.refundId === ref, `partial ${js(l2)} want ${due - 8000}`);
+      const s2 = await st(tx, r2.payRunId, S1);
+      assert(s2.net === due - 8000 && s2.payout === 0, js(s2));
+      await approveAll(tx, r2.payRunId);
+      await owner(tx);                                                                   // the customer pays the refunded part again
+      await exec(tx, `INSERT INTO payments (id, "companyId", "cityId", "invoiceId", status, method, "amountMinor", "paidAt", "updatedAt") VALUES ('${PAY(91)}', '${co.id}', '${C}', '${INV(1)}', 'SUCCEEDED', 'BANK_TRANSFER', 37333, now(), now())`);
+      await q(tx, `SELECT pay_recompute_invoice('${INV(1)}'::uuid, '${co.id}'::uuid)::text`);
+      await asAdmin(tx);
+      const r3 = await build(tx, FEB1);
+      // the repayment comes back, next to the deduction the last statement could not take: they cancel out
+      assert(js(await of(tx, r3.payRunId, S1)) === js([["COMMISSION", 8000 - due], ["BROUGHT_FORWARD", due - 8000]]), `repaid ${js(await of(tx, r3.payRunId, S1))}`);
+      await approveAll(tx, r3.payRunId);
+      await refund(tx, 1, total - 37_333, "CHARGEBACK");
+      await owner(tx);
+      await exec(tx, `UPDATE payments SET "refundedMinor" = 37333, status = 'REFUNDED' WHERE id = '${PAY(91)}'`);
+      await q(tx, `SELECT pay_recompute_invoice('${INV(1)}'::uuid, '${co.id}'::uuid)::text`);
+      await asAdmin(tx);
+      const r4 = await build(tx, "2026-02-16");
+      assert(js((await of(tx, r4.payRunId, S1)).filter((l) => l[0] !== "BROUGHT_FORWARD")) === js([["REFUND_DEDUCTION", -8000]]), `full ${js(await of(tx, r4.payRunId, S1))}`);
+      await approveAll(tx, r4.payRunId);
+      const r5 = await build(tx, "2026-03-01");
+      assert((await of(tx, r5.payRunId, S1)).length === 0, `deducted twice: ${js(await of(tx, r5.payRunId, S1))}`);
+      const [sum] = await q<{ n: number }>(tx, `SELECT coalesce(sum("amountMinor"), 0)::int n FROM pay_lines WHERE "jobId" = '${J(1)}' AND "userId" = '${S1}'`);
+      assert(sum!.n === 0, `a fully refunded job still holds ${sum!.n}`);
+    });
+
+    await scene("a negative statement pays nothing and is brought forward once, only beside another line; adjustments survive a rebuild; an idempotency key replays and never adds twice", async (tx) => {
+      await job(tx, 1);
+      await asAdmin(tx);
+      const r1 = await build(tx, JAN1);
+      const s = await st(tx, r1.payRunId, S1);
+      const a = await adjust(tx, s.id, -20_000, "payroll-key-0001");
+      assert(a.action === "CREATE", js(a));
+      assert((await adjust(tx, s.id, -20_000, "payroll-key-0001")).action === "REPLAY", "no replay");
+      await expectFail(tx, "same key, another request", adjustSql(s.id, -1, "payroll-key-0001", "test adjustment", "other"), "idempotency key reused");
+      await expectFail(tx, "same key, another statement", adjustSql((await st(tx, r1.payRunId, M2)).id, -20_000, "payroll-key-0001"), "idempotency key reused");
+      await expectFail(tx, "zero", adjustSql(s.id, 0, "payroll-key-0002"), "invalid adjustment amount");
+      await expectFail(tx, "short reason", adjustSql(s.id, 5, "payroll-key-0002", " x "), "invalid adjustment reason");
+      const extra = await adjust(tx, s.id, 555, "payroll-key-0003");
+      await q(tx, `SELECT app_pay_adjustment_remove('${extra.lineId}'::uuid)::text`);
+      assert((await adjust(tx, s.id, 555, "payroll-key-0003")).action === "REPLAY", "a removed adjustment came back");
+      await build(tx, JAN1);
+      let now = await st(tx, r1.payRunId, S1);
+      assert(now.id === s.id && now.net === -12_000 && now.payout === 0, `after rebuild ${js(now)}`);
+      await expectFail(tx, "stale total", `SELECT app_pay_statement_approve('${s.id}'::uuid, 8000)`, "pay_run_changed: net is now -12000");
+      await approveAll(tx, r1.payRunId);
+      const r2 = await build(tx, JAN16);
+      assert(r2.statementCount === 0, "brought forward with nothing else to pay");
+      await job(tx, 2, { done: "2026-01-20T02:00:00Z", paid: "2026-01-21T00:00:00Z" });
+      await asAdmin(tx);
+      await build(tx, JAN16);
+      assert(js((await of(tx, r2.payRunId, S1)).sort()) === js([["BROUGHT_FORWARD", -12_000], ["COMMISSION", 8000]]), js(await of(tx, r2.payRunId, S1)));
+      await build(tx, JAN16);
+      assert((await of(tx, r2.payRunId, S1)).length === 2, "a rebuild doubled the carried balance");
+      now = await st(tx, r2.payRunId, S1);
+      await approveAll(tx, r2.payRunId);
+      await job(tx, 3, { done: "2026-02-02T02:00:00Z", paid: "2026-02-03T00:00:00Z" });
+      await asAdmin(tx);
+      const r3 = await build(tx, FEB1);
+      assert(js((await of(tx, r3.payRunId, S1)).sort()) === js([["BROUGHT_FORWARD", -4000], ["COMMISSION", 8000]]), `second carry ${js(await of(tx, r3.payRunId, S1))}`);
+    });
+
+    await scene("state and period rules: not before the period ends, only 1st or 16th, nothing future; approve then pay once; an approved run cannot be rebuilt", async (tx) => {
+      await job(tx, 1);
+      await asAdmin(tx);
+      for (const d of ["2026-01-02", "2099-01-01"]) await expectFail(tx, d, `SELECT app_pay_run_build('${C}'::uuid, '${d}'::date)`, "pay_period_invalid");
+      const [today] = await q<{ d: string }>(tx, `SELECT to_char(now() AT TIME ZONE 'Asia/Manila', 'YYYY-MM-') || CASE WHEN extract(day FROM now() AT TIME ZONE 'Asia/Manila') > 15 THEN '16' ELSE '01' END d`);
+      const running = await build(tx, today!.d);
+      await expectFail(tx, "approve a running period", `SELECT app_pay_statement_approve('${(await st(tx, running.payRunId, S1)).id}'::uuid, 8000)`, "pay_period_invalid");
+      await owner(tx);
+      await exec(tx, `DELETE FROM pay_lines WHERE "cityId" = '${C}'`); await exec(tx, `DELETE FROM pay_statements WHERE "cityId" = '${C}'`);
+      await asAdmin(tx);
+      const run = await build(tx, JAN1);                                                  // the empty one is replaced
+      const s = await st(tx, run.payRunId, S1);
+      await expectFail(tx, "pay a draft", `SELECT app_pay_statement_mark_paid('${s.id}'::uuid)`, "pay_statement_invalid_transition");
+      await approveAll(tx, run.payRunId);
+      await expectFail(tx, "approve twice", `SELECT app_pay_statement_approve('${s.id}'::uuid, ${s.net})`, "pay_statement_invalid_transition");
+      await expectFail(tx, "adjust an approved one", adjustSql(s.id, 5, "payroll-key-0009"), "pay_statement_invalid_transition");
+      await expectFail(tx, "rebuild an approved run", `SELECT app_pay_run_build('${C}'::uuid, '${JAN1}'::date)`, "pay_statement_invalid_transition");
+      for (const x of await statements(tx, run.payRunId)) await q(tx, `SELECT app_pay_statement_mark_paid('${x.id}'::uuid)::text`);
+      await expectFail(tx, "pay twice", `SELECT app_pay_statement_mark_paid('${s.id}'::uuid)`, "pay_statement_invalid_transition");
+      const [r] = await q<{ status: string }>(tx, `SELECT status::text FROM pay_runs WHERE id = '${run.payRunId}'`);
+      assert(r!.status === "PAID", r!.status);
+    });
+
+    await scene("frozen for every role: no direct write by any role, and the owner cannot change an approved statement, its lines or a snapshot", async (tx) => {
+      await job(tx, 1);
+      await asAdmin(tx);
+      const run = await build(tx, JAN1);
+      const s = await st(tx, run.payRunId, S1);
+      await approveAll(tx, run.payRunId);
+      for (const [role, ctx] of [["ADMIN", ADM], ["SYSTEM", { companyId: co.id }], ["CITY_MANAGER", MGR], ["STAFF", { companyId: co.id, userId: S1 }], ["SUBCONTRACTOR", { companyId: co.id, userId: SUB }]] as const) {
+        await who(tx, role, ctx);
+        for (const t of ["commission_earnings", "pay_runs", "pay_statements", "pay_lines", "pay_run_warnings", "pay_adjustment_keys", "job_pay_facts", "job_pay_people", "job_pay_cutover"]) {
+          await expectFail(tx, `${role} insert ${t}`, `INSERT INTO ${t} SELECT * FROM ${t}`, "permission denied");
+          await expectFail(tx, `${role} update ${t}`, `UPDATE ${t} SET "companyId" = "companyId"`, "permission denied");
+          await expectFail(tx, `${role} delete ${t}`, `DELETE FROM ${t}`, "permission denied");
+        }
+      }
+      await owner(tx);
+      await expectFail(tx, "owner changes a line", `UPDATE pay_lines SET "amountMinor" = 1 WHERE "statementId" = '${s.id}'`, "a pay line never changes");
+      await expectFail(tx, "owner deletes a line", `DELETE FROM pay_lines WHERE "statementId" = '${s.id}'`, "are frozen");
+      await expectFail(tx, "owner adds a line", `INSERT INTO pay_lines (id, "companyId", "cityId", "statementId", "userId", kind, "amountMinor", reason, "createdById") VALUES (gen_random_uuid(), '${co.id}', '${C}', '${s.id}', '${S1}', 'ADJUSTMENT', 5, 'late', '${admin!.id}')`, "are frozen");
+      await expectFail(tx, "owner changes a total", `UPDATE pay_statements SET "netMinor" = 1, "payoutMinor" = 1 WHERE id = '${s.id}'`, "frozen");
+      await expectFail(tx, "owner reopens", `UPDATE pay_statements SET status = 'DRAFT', number = NULL, "approvedAt" = NULL, "approvedById" = NULL WHERE id = '${s.id}'`, "frozen");
+      await expectFail(tx, "owner deletes a statement", `DELETE FROM pay_statements WHERE id = '${s.id}'`, "cannot be deleted");
+      await expectFail(tx, "owner changes a snapshot", `UPDATE commission_earnings SET "shareMinor" = 0 WHERE "jobId" = '${J(1)}'`, "snapshot");
+      await expectFail(tx, "owner deletes a snapshot", `DELETE FROM commission_earnings WHERE "jobId" = '${J(1)}'`, "legal records");
+    });
+
+    await scene("who may do what: not your own statement, not another city or company, no field or system role; each person reads only their own approved pay, without rate, base or share count", async (tx) => {
+      await job(tx, 1, { crew: [[S1, true], [S2], [SUB, false, 9000]] });
+      await asAdmin(tx);
+      const run = await build(tx, JAN1);
+      const own = await st(tx, run.payRunId, M1), s1 = await st(tx, run.payRunId, S1);
+      await asMgr(tx);
+      await expectFail(tx, "approve own", `SELECT app_pay_statement_approve('${own.id}'::uuid, ${own.net})`, "pay_statement_own");
+      await expectFail(tx, "adjust own", adjustSql(own.id, 100_000, "payroll-key-0010"), "pay_statement_own");
+      const co2 = await st(tx, run.payRunId, M2);
+      await expectFail(tx, "a co-manager's statement", `SELECT app_pay_statement_approve('${co2.id}'::uuid, ${co2.net})`, "not allowed");
+      await expectFail(tx, "adjust a co-manager's", adjustSql(co2.id, 100_000, "payroll-key-0012"), "not allowed");
+      await expectFail(tx, "set own amount", `SELECT app_job_payout_set('${J(1)}'::uuid, '${M1}'::uuid, 5)`, "pay_statement_own");
+      await expectFail(tx, "amount for a cleaner", `SELECT app_job_payout_set('${J(1)}'::uuid, '${S1}'::uuid, 5)`, "not allowed");
+      await expectFail(tx, "negative amount", `SELECT app_job_payout_set('${J(1)}'::uuid, '${SUB}'::uuid, -5)`, "invalid payout amount");
+      const [e] = await q<{ own: bigint; others: bigint }>(tx, `SELECT count(*) FILTER (WHERE "userId" = '${M1}') own, count(*) FILTER (WHERE "userId" <> '${M1}') others FROM commission_earnings`);
+      assert(Number(e!.own) === 0 && Number(e!.others) === 3, `a manager reads their own basis: ${js(e)}`);
+      await approve(tx, run.payRunId, S1);
+      const calls = [`SELECT app_pay_run_build('${C}'::uuid, '${JAN1}'::date)`, `SELECT app_pay_statement_approve('${own.id}'::uuid, ${own.net})`, adjustSql(own.id, 5, "payroll-key-0011"), `SELECT app_pay_statement_mark_paid('${s1.id}'::uuid)`, `SELECT app_job_payout_set('${J(1)}'::uuid, '${SUB}'::uuid, 5)`];
+      await owner(tx);
+      await exec(tx, `INSERT INTO companies (id, name, slug, "updatedAt") VALUES ('${OTHER_CO}', 'Other Co', 'other-co-pay', now())`);
+      await exec(tx, `INSERT INTO users (id, "companyId", email, name, "passwordHash", role, "updatedAt") VALUES ('${OTHER_ADMIN}', '${OTHER_CO}', 'o@other.test', 'Other Admin', 'x', 'ADMIN', now())`);
+      const outsiders = [["another city's manager", "CITY_MANAGER", { companyId: co.id, userId: mgrB, cityIds: [cityB.id] }], ["another company's admin", "ADMIN", { companyId: OTHER_CO, userId: OTHER_ADMIN }],
+        ["STAFF", "STAFF", { companyId: co.id, userId: S2, cityIds: [C] }], ["SUBCONTRACTOR", "SUBCONTRACTOR", { companyId: co.id, userId: SUB, cityIds: [C] }], ["SYSTEM", "SYSTEM", { companyId: co.id }], ["no user", "ADMIN", { companyId: co.id }]] as const;
+      for (const [label, role, ctx] of outsiders) {
+        await who(tx, role, ctx);
+        for (const c of calls) await expectFail(tx, `${label}: ${c.slice(7, 30)}`, c, "not allowed");
+        if (role !== "SYSTEM" && label !== "no user") for (const t of ["commission_earnings", "pay_runs", "pay_run_warnings"]) assert((await q(tx, `SELECT 1 FROM ${t} WHERE "cityId" = '${C}'`)).length === 0, `${label} reads ${t}`);
+      }
+      for (const [label, user, role] of [["STAFF", S1, "STAFF"], ["another cleaner", S2, "STAFF"], ["SUBCONTRACTOR", SUB, "SUBCONTRACTOR"]] as const) {
+        await who(tx, role, { companyId: co.id, userId: user, cityIds: [C] });
+        const seen = await q<{ userId: string; status: string }>(tx, `SELECT "userId", status::text FROM pay_statements WHERE "cityId" = '${C}'`);
+        const ls = await q<{ userId: string }>(tx, `SELECT "userId" FROM pay_lines WHERE "cityId" = '${C}'`);
+        const mine = await q<{ s: Record<string, unknown> }>(tx, `SELECT s FROM app_my_pay_statements() s`);
+        const approved = user === S1 ? 1 : 0;
+        assert(seen.length === approved && ls.length === approved && mine.length === approved, `${label}: ${seen.length}/${ls.length}/${mine.length}`);
+      }
+      await who(tx, "STAFF", { companyId: co.id, userId: S1 });
+      const [m] = await q<{ s: { lines: object[] } }>(tx, `SELECT s FROM app_my_pay_statements('${s1.id}'::uuid) s`);
+      assert(js(Object.keys(m!.s).sort()) === js(["approvedAt", "currency", "id", "lines", "netMinor", "number", "paidAt", "payoutMinor", "periodEnd", "periodStart", "status"]), js(Object.keys(m!.s)));
+      assert(js(Object.keys(m!.s.lines[0]!).sort()) === js(["amountMinor", "completedAt", "jobReference", "kind", "reason", "serviceName"]), js(m!.s.lines[0]));
+      await who(tx, "STAFF", { companyId: co.id, userId: S2 });
+      assert((await q(tx, `SELECT s FROM app_my_pay_statements('${s1.id}'::uuid) s`)).length === 0, "a colleague's statement by id");
+      await who(tx, "SYSTEM", { companyId: co.id });
+      await expectFail(tx, "SYSTEM my pay", `SELECT app_my_pay_statements()`, "not allowed");
+    });
+
+    await scene("a subcontractor's agreed amount: a new standard rate does not reprice approved work, it is locked for function and direct write, and taking them off the job claws it back as a correction", async (tx) => {
+      await owner(tx);
+      await exec(tx, `UPDATE users SET "rateMinor" = 40000 WHERE id = '${SUB}'`);
+      await job(tx, 1, { paid: null, crew: [[SUB, true]] });
+      await asMgr(tx);
+      const run = await build(tx, JAN1);
+      assert((await st(tx, run.payRunId, SUB)).net === 40_000, "standard rate not used");
+      await q(tx, `SELECT app_job_payout_set('${J(1)}'::uuid, '${SUB}'::uuid, 45000)::text`);
+      assert((await st(tx, run.payRunId, SUB)).net === 45_000, "agreed amount not used");
+      await q(tx, `SELECT app_job_payout_set('${J(1)}'::uuid, '${SUB}'::uuid, NULL)::text`);
+      await approveAll(tx, run.payRunId);
+      await expectFail(tx, "function after approval", `SELECT app_job_payout_set('${J(1)}'::uuid, '${SUB}'::uuid, 99999)`, "payout_locked");
+      await expectFail(tx, "direct write after approval", `UPDATE job_assignments SET "payoutMinor" = 99999 WHERE "jobId" = '${J(1)}'`, "payout_locked");
+      await asAdmin(tx);
+      await expectFail(tx, "admin direct write", `UPDATE job_assignments SET "payoutMinor" = 99999 WHERE "jobId" = '${J(1)}'`, "payout_locked");
+      await owner(tx);
+      await exec(tx, `UPDATE users SET "rateMinor" = 90000 WHERE id = '${SUB}'`);
+      await asAdmin(tx);
+      const next = await build(tx, JAN16);
+      assert(next.statementCount === 0, `a rate change repriced approved work: ${js(await lines(tx, next.payRunId))}`);
+      await owner(tx);
+      await exec(tx, `DELETE FROM job_assignments WHERE "jobId" = '${J(1)}'`);
+      await expectFail(tx, "re-added at another amount", `INSERT INTO job_assignments (id, "companyId", "cityId", "jobId", "userId", "payoutMinor") VALUES (gen_random_uuid(), '${co.id}', '${C}', '${J(1)}', '${SUB}', 99999)`, "payout_locked");
+      await asAdmin(tx);
+      await build(tx, JAN16);
+      assert(js(await of(tx, next.payRunId, SUB)) === js([["CORRECTION", -40_000]]), js(await of(tx, next.payRunId, SUB)));
+    });
+
+    await scene("commission rules: ADMIN only; no past start or end, no overlap (no service and no role count as values), a used or running rule only ends, a future unused one can change; rules snapshot and audit", async (tx) => {
+      await job(tx, 1);
+      await asAdmin(tx);
+      await build(tx, JAN1);
+      const rule = (n: number, from: string, extra = `'STAFF', 'PERCENT', 100`, to = "NULL") => `INSERT INTO commission_rules (id, "companyId", role, kind, "rateBps", "effectiveFrom", "effectiveTo") VALUES ('${P(500 + n)}', '${co.id}', ${extra}, ${from}, ${to})`;
+      const [used] = await q<{ id: string; usedAt: Date | null }>(tx, `SELECT r.id, r."usedAt" FROM commission_rules r JOIN commission_earnings e ON e."ruleId" = r.id WHERE e."jobId" = '${J(1)}' AND e.role = 'STAFF'`);
+      assert(used!.usedAt, "the rule was not marked used");
+      await expectFail(tx, "backdated", rule(1, "now() - interval '1 day'", `NULL, 'PERCENT', 100`), "commission_rule_backdated");
+      await expectFail(tx, "overlap", rule(1, "now() + interval '1 day'"), "commission_rule_overlap");
+      await expectFail(tx, "edit used", `UPDATE commission_rules SET "rateBps" = 1 WHERE id = '${used!.id}'`, "commission_rule_locked");
+      await expectFail(tx, "delete used", `DELETE FROM commission_rules WHERE id = '${used!.id}'`, "commission_rule_locked");
+      // the January job used the rule that ended on 1 March; the open STAFF rule is the seed's 10%
+      const [open] = await q<{ id: string }>(tx, `SELECT id FROM commission_rules WHERE role = 'STAFF' AND "serviceId" IS NULL AND "effectiveTo" IS NULL`);
+      await expectFail(tx, "move an ended rule's end", `UPDATE commission_rules SET "effectiveTo" = now() + interval '1 day' WHERE id = '${used!.id}'`, "already ended");
+      await expectFail(tx, "end in the past", `UPDATE commission_rules SET "effectiveTo" = now() - interval '1 day' WHERE id = '${open!.id}'`, "commission_rule_backdated");
+      await expectFail(tx, "forge usedAt", `UPDATE commission_rules SET "usedAt" = NULL WHERE id = '${open!.id}'`, "commission_rule_locked");
+      await expectFail(tx, "a subcontractor rule", rule(1, "now() + interval '1 day'", `'SUBCONTRACTOR', 'PERCENT', 100`), "commission_rules_role");
+      await expectFail(tx, "bad tiers", `INSERT INTO commission_rules (id, "companyId", kind, tiers, "effectiveFrom") VALUES (gen_random_uuid(), '${co.id}', 'TIERED', '[{"fromMinor":1,"toMinor":null,"rateBps":1}]', now() + interval '1 day')`, "invalid commission tiers");
+      await exec(tx, `UPDATE commission_rules SET "effectiveTo" = now() + interval '1 day' WHERE id = '${open!.id}'`);
+      await exec(tx, rule(2, "now() + interval '1 day'"));                                 // touching ends do not overlap
+      await exec(tx, `UPDATE commission_rules SET "rateBps" = 200 WHERE id = '${P(502)}'`);
+      await exec(tx, `DELETE FROM commission_rules WHERE id = '${P(502)}'`);
+      await exec(tx, rule(3, "now()", `NULL, 'PERCENT', 100`));                            // "now" from a client is accepted
+      await expectFail(tx, "a second any-role rule", rule(4, "now() + interval '1 day'", `NULL, 'PERCENT', 100`), "commission_rule_overlap");
+      await expectFail(tx, "edit a running unused rule", `UPDATE commission_rules SET "rateBps" = 1 WHERE id = '${P(503)}'`, "commission_rule_locked");
+      const [a] = await q<{ n: bigint }>(tx, `SELECT count(*) n FROM audit_logs WHERE entity = 'commission_rule' AND "actorId" = '${admin!.id}' AND "entityId" IN ('${P(502)}', '${P(503)}', '${open!.id}')`);
+      assert(Number(a!.n) === 5, `${a!.n} audit rows`);
+      await asMgr(tx);
+      await expectFail(tx, "manager adds a rule", rule(5, "now() + interval '9 day'"), "row-level security");
+      assert((await exec(tx, `UPDATE commission_rules SET "effectiveTo" = now() + interval '9 day' WHERE id = '${P(503)}'`)) === 0, "a manager ended a rule");
+      await asAdmin(tx);
+      const next = await build(tx, JAN1);
+      assert(js(await of(tx, next.payRunId, S1)) === js([["COMMISSION", 8000]]), "a rule change touched computed work");
+    });
+
+    await scene("SEC-63: an assignment never moves to another person or job, so the locked amount cannot be rewritten; a finished job's crew cannot be added to, removed or re-led; a reopened one can", async (tx) => {
+      await job(tx, 1, { paid: null, crew: [[SUB, true, 9000]] });
+      await job(tx, 2, { paid: null, crew: [[S3, true]] });
+      await asAdmin(tx);
+      const run = await build(tx, JAN1);
+      await approveAll(tx, run.payRunId);
+      for (const [role, as_] of [["manager", asMgr], ["admin", asAdmin]] as const) {
+        await as_(tx);
+        await expectFail(tx, `${role} adds to a finished job`, assignSql(1, S2, 99_999_999), "crew cannot change");
+        await expectFail(tx, `${role} removes from a finished job`, `DELETE FROM job_assignments WHERE "jobId" = '${J(1)}'`, "crew cannot change");
+        await expectFail(tx, `${role} changes the lead`, `UPDATE job_assignments SET "isLead" = false WHERE "jobId" = '${J(1)}'`, "crew cannot change");
+      }
+      // the attack itself, on the reopened job where adding and removing are allowed: Y at a huge amount, X removed, Y renamed to X
+      await asMgr(tx);
+      await move(tx, 1, "IN_PROGRESS");
+      await exec(tx, assignSql(1, S2, 99_999_999));
+      await expectFail(tx, "locked amount, re-added as X", `UPDATE job_assignments SET "userId" = '${SUB}' WHERE "jobId" = '${J(1)}' AND "userId" = '${S2}'`, "cannot move");
+      await exec(tx, `DELETE FROM job_assignments WHERE "jobId" = '${J(1)}' AND "userId" = '${SUB}'`);
+      for (const [label, set] of [["to another person", `"userId" = '${SUB}'`], ["to another job", `"jobId" = '${J(2)}'`], ["to another city", `"cityId" = '${cityB.id}'`]] as const) {
+        await expectFail(tx, label, `UPDATE job_assignments SET ${set} WHERE "jobId" = '${J(1)}' AND "userId" = '${S2}'`, "cannot move");
+      }
+      await expectFail(tx, "X back at another amount", assignSql(1, SUB, 99_999_999), "payout_locked");
+      await exec(tx, `DELETE FROM job_assignments WHERE "jobId" = '${J(1)}' AND "userId" = '${S2}'`);
+      await exec(tx, assignSql(1, SUB, 9000));
+      await move(tx, 1, "DONE");
+      await asAdmin(tx);
+      assert((await build(tx, JAN16)).statementCount === 0, "the attack changed what is owed");
+    });
+
+    await scene("SEC-64: a job pays the people recorded when it became DONE: a manager assigned later gets nothing, one removed later keeps their share, a later role change changes nothing, and no manager then means none", async (tx) => {
+      const M3 = P(13);
+      await job(tx, 1, { paid: null });
+      await job(tx, 2, { paid: null, crew: [[S2, true]] });
+      await owner(tx);
+      await exec(tx, `DELETE FROM user_cities WHERE "cityId" = '${C}' AND "userId" IN ('${M1}', '${M2}')`);
+      await job(tx, 3, { paid: null, crew: [[S3, true]] });                      // no manager in the city at this DONE
+      await owner(tx);
+      await exec(tx, `INSERT INTO users (id, "companyId", email, name, "passwordHash", role, "updatedAt") VALUES ('${M3}', '${co.id}', 'late-manager@example.test', 'Late Manager', 'x', 'CITY_MANAGER', now())`);
+      await exec(tx, `INSERT INTO user_cities ("companyId", "userId", "cityId") VALUES ('${co.id}', '${M3}', '${C}'), ('${co.id}', '${M1}', '${C}')`);
+      await exec(tx, `UPDATE users SET active = false WHERE id = '${M2}'`);
+      await exec(tx, `UPDATE users SET role = 'SUBCONTRACTOR', "rateMinor" = 999999 WHERE id IN ('${S1}', '${S2}')`);
+      for (const n of [1, 2, 3]) await pay(tx, n);
+      await asAdmin(tx);
+      const run = await build(tx, JAN1);
+      const got = await lines(tx, run.payRunId);
+      const flat = got.map((l) => `${l.user.slice(-2)} ${l.kind} ${l.job!.slice(-4)} ${l.amount}`).sort();
+      const want = [[M1, 1, 1000], [M1, 2, 1000], [M2, 1, 1000], [M2, 2, 1000], [S1, 1, 8000], [S2, 2, 8000], [S3, 3, 8000]]
+        .map(([u, n, a]) => `${(u as string).slice(-2)} COMMISSION ${J(n as number).slice(-4)} ${a}`).sort();
+      assert(js(flat) === js(want), js(flat));
+    });
+
+    await scene("SEC-65: finish time and service are fixed on a finished job and not taken from the app; reopen and finish again keeps the FIRST finish time for the rule, so a newer rule never reaches old work", async (tx) => {
+      await job(tx, 1, { done: "2026-01-03T00:00:00Z", paid: null });
+      await owner(tx);
+      await exec(tx, `INSERT INTO commission_rules (id, "companyId", "serviceId", role, kind, "rateBps", "effectiveFrom") VALUES ('${P(600)}', '${co.id}', '${svc!.id}', 'STAFF', 'PERCENT', 5000, '2026-02-01T00:00:00Z')`);
+      const [other] = await q<{ id: string }>(tx, `SELECT id FROM services WHERE "companyId" = '${co.id}' AND id <> '${svc!.id}' ORDER BY id LIMIT 1`);
+      for (const [role, as_] of [["manager", asMgr], ["admin", asAdmin]] as const) {
+        await as_(tx);
+        await expectFail(tx, `${role} moves the finish time`, `UPDATE jobs SET "completedAt" = '2026-03-01T00:00:00Z' WHERE id = '${J(1)}'`, "cannot change");
+        await expectFail(tx, `${role} changes the service`, `UPDATE jobs SET "serviceId" = '${other!.id}' WHERE id = '${J(1)}'`, "cannot change");
+      }
+      await asMgr(tx);
+      await move(tx, 1, "IN_PROGRESS", `, "serviceId" = '${svc!.id}'`);
+      await move(tx, 1, "DONE", `, "completedAt" = '2030-01-01T00:00:00Z'`);
+      const [j] = await q<{ recent: boolean }>(tx, `SELECT abs(extract(epoch FROM "completedAt" - now())) < 120 AS recent FROM jobs WHERE id = '${J(1)}'`);
+      assert(j!.recent, "a supplied finish time was trusted");
+      await pay(tx, 1);
+      await asAdmin(tx);
+      const run = await build(tx, JAN1);
+      assert(js(await of(tx, run.payRunId, S1)) === js([["COMMISSION", 8000]]), `the newer rule applied: ${js(await of(tx, run.payRunId, S1))}`);
+    });
+
+    await scene("a reopen then a new DONE replaces the crew only while nothing is computed; once it is, the recorded people stay", async (tx) => {
+      await job(tx, 1, { paid: null });
+      await asMgr(tx);
+      await move(tx, 1, "IN_PROGRESS");
+      await exec(tx, `DELETE FROM job_assignments WHERE "jobId" = '${J(1)}'`);
+      await exec(tx, assignSql(1, S2));
+      await move(tx, 1, "DONE");
+      await pay(tx, 1);
+      await asAdmin(tx);
+      const run = await build(tx, JAN1);
+      assert(js(await of(tx, run.payRunId, S2)) === js([["COMMISSION", 8000]]) && (await of(tx, run.payRunId, S1)).length === 0, js(await lines(tx, run.payRunId)));
+      await job(tx, 2, { paid: null, crew: [[S3, true]] });
+      await job(tx, 3, { paid: null, crew: [[SUB, true, 7000]] });
+      await asAdmin(tx);
+      await approveAll(tx, (await build(tx, JAN1)).payRunId);                     // the subcontractor's amount for job 3 is approved
+      await asMgr(tx);
+      await move(tx, 3, "IN_PROGRESS");
+      await exec(tx, assignSql(3, S1));
+      await move(tx, 3, "DONE");
+      await pay(tx, 3);
+      await asAdmin(tx);
+      const next = await build(tx, JAN16);
+      assert((await of(tx, next.payRunId, S1)).length === 0, `someone added after approval was paid: ${js(await lines(tx, next.payRunId))}`);
+    });
+
+    await scene("SEC-66: the locked-amount refusal says nothing to a manager of another city, whatever amount is guessed", async (tx) => {
+      await job(tx, 1, { paid: null, crew: [[SUB, true, 9000]] });
+      await asAdmin(tx);
+      await approveAll(tx, (await build(tx, JAN1)).payRunId);
+      await who(tx, "CITY_MANAGER", { companyId: co.id, userId: mgrB, cityIds: [cityB.id] });
+      const said: string[] = [];
+      for (const guess of [9000, 9001]) {
+        await exec(tx, "SAVEPOINT guess");
+        const error = await exec(tx, `INSERT INTO job_assignments (id, "companyId", "cityId", "jobId", "userId", "payoutMinor") VALUES ('${P(700)}', '${co.id}', '${cityB.id}', '${J(1)}', '${SUB}', ${guess})`).then(() => "accepted", (e: Error) => e.message);
+        await exec(tx, "ROLLBACK TO SAVEPOINT guess");
+        said.push(error.replace(/\b900[01]\b/g, "n"));
+      }
+      assert(said[0] === said[1] && said[0] !== "accepted" && !said[0]!.includes("payout_locked"), js(said));
+    });
+
+    await scene("cut-over: a job finished before the pay migration is never paid, even after it is reopened and finished again", async (tx) => {
+      await job(tx, 1, { paid: null });
+      await owner(tx);
+      await exec(tx, `DELETE FROM job_pay_facts WHERE "jobId" = '${J(1)}'`);
+      await exec(tx, `INSERT INTO job_pay_cutover ("jobId", "companyId", "cityId") VALUES ('${J(1)}', '${co.id}', '${C}')`);
+      await asMgr(tx);
+      await move(tx, 1, "IN_PROGRESS");
+      await move(tx, 1, "DONE");
+      await pay(tx, 1);
+      await asAdmin(tx);
+      const run = await build(tx, JAN1);
+      await owner(tx);
+      assert(run.statementCount === 0 && (await q(tx, `SELECT 1 FROM job_pay_facts WHERE "jobId" = '${J(1)}'`)).length === 0, "a cut-over job was picked up");
+    });
+
+    await scene("period bounds are the city's own days: the last instant of the 15th is in the period, midnight after it is not", async (tx) => {
+      await job(tx, 1, { paid: "2026-01-15T15:59:59.999Z" });                     // 23:59:59.999 on the 15th in Manila
+      await job(tx, 2, { paid: "2026-01-15T16:00:00.000Z", crew: [[S2, true]] });  // 00:00 on the 16th
+      await asAdmin(tx);
+      const run = await build(tx, JAN1);
+      assert((await of(tx, run.payRunId, S1)).length === 1 && (await of(tx, run.payRunId, S2)).length === 0, js(await lines(tx, run.payRunId)));
+    });
+
+    await scene("SEC-68: the app cannot say a job started in the future, and an app completion records now as the first finish", async (tx) => {
+      await job(tx, 1, { paid: null });
+      await asMgr(tx);
+      await move(tx, 1, "IN_PROGRESS");
+      await expectFail(tx, "future start while running", `UPDATE jobs SET "startedAt" = now() + interval '400 days' WHERE id = '${J(1)}'`, "started in the future");
+      await job(tx, 2, { paid: null, crew: [[S2, true]] });
+      await owner(tx);
+      await exec(tx, `DELETE FROM job_pay_facts WHERE "jobId" = '${J(2)}'`);
+      await exec(tx, `ALTER TABLE jobs DISABLE TRIGGER jobs_state_machine`);
+      await exec(tx, `UPDATE jobs SET status = 'IN_PROGRESS', "completedAt" = NULL, "startedAt" = now() + interval '400 days' WHERE id = '${J(2)}'`);
+      await exec(tx, `ALTER TABLE jobs ENABLE TRIGGER jobs_state_machine`);
+      await asMgr(tx);
+      await move(tx, 2, "DONE");                                                   // a start stored before this rule still completes
+      await owner(tx);
+      const [f] = await q<{ ok: boolean }>(tx, `SELECT "firstDoneAt" <= now() + interval '1 second' AS ok FROM job_pay_facts WHERE "jobId" = '${J(2)}'`);
+      assert(f!.ok, "the first finish is in the future");
+    });
+
+    await scene("SEC-69: the app cannot delete a job that was ever finished, has pay facts or was cut over, so it cannot be re-created clean", async (tx) => {
+      await job(tx, 1, { paid: null });
+      await job(tx, 2, { paid: null });
+      await job(tx, 3, { paid: null });
+      await owner(tx);
+      await exec(tx, `DELETE FROM job_pay_facts WHERE "jobId" = '${J(2)}'`);
+      await exec(tx, `INSERT INTO job_pay_cutover ("jobId", "companyId", "cityId") VALUES ('${J(2)}', '${co.id}', '${C}')`);
+      for (const [role, as_] of [["manager", asMgr], ["admin", asAdmin]] as const) {
+        await as_(tx);
+        for (const n of [1, 2]) await expectFail(tx, `${role} deletes finished job ${n}`, `DELETE FROM jobs WHERE id = '${J(n)}'`, "cannot be deleted");
+      }
+      await asMgr(tx);
+      await move(tx, 3, "IN_PROGRESS");
+      await expectFail(tx, "delete a reopened job", `DELETE FROM jobs WHERE id = '${J(3)}'`, "cannot be deleted");
+    });
+
+    await scene("SEC-70: nobody writes their own payout directly, on insert or update", async (tx) => {
+      await job(tx, 1, { paid: null, crew: [[S1, true]] });
+      await asMgr(tx);
+      await move(tx, 1, "IN_PROGRESS");
+      await expectFail(tx, "own amount on insert", assignSql(1, M1, 500), "pay_statement_own");
+      await exec(tx, assignSql(1, M1));
+      await expectFail(tx, "own amount on update", `UPDATE job_assignments SET "payoutMinor" = 500 WHERE "jobId" = '${J(1)}' AND "userId" = '${M1}'`, "pay_statement_own");
+    });
+
+    await scene("SEC-71: the DONE and PAID times of the history come from the database clock for the app, whatever updatedAt says", async (tx) => {
+      await job(tx, 1, { paid: null });
+      await owner(tx);
+      await exec(tx, `INSERT INTO invoices (id, "companyId", "cityId", "customerId", "jobId", "subtotalMinor", "taxMinor", "totalMinor", "updatedAt") VALUES ('${INV(1)}', '${co.id}', '${C}', '${CUS}', '${J(1)}', 1000, 120, 1120, now())`);
+      await exec(tx, `INSERT INTO invoice_lines (id, "companyId", "cityId", "invoiceId", description, quantity, "unitPriceMinor", "lineTotalMinor") VALUES (gen_random_uuid(), '${co.id}', '${C}', '${INV(1)}', 'Clean', 1, 1000, 1000)`);
+      await exec(tx, `INSERT INTO payments (id, "companyId", "cityId", "invoiceId", status, method, "amountMinor", "paidAt", "updatedAt") VALUES ('${PAY(1)}', '${co.id}', '${C}', '${INV(1)}', 'SUCCEEDED', 'BANK_TRANSFER', 1120, now(), now())`);
+      await exec(tx, `UPDATE invoices SET status = 'PAID', "paidMinor" = 1120, "issuedAt" = now(), "dueAt" = now(), "paidAt" = now() WHERE id = '${INV(1)}'`);
+      await asMgr(tx);
+      await move(tx, 1, "PAID", `, "updatedAt" = '2020-01-01T00:00:00Z'`);
+      const [e] = await q<{ ok: boolean }>(tx, `SELECT "at" > now() - interval '1 minute' AS ok FROM job_status_events WHERE "jobId" = '${J(1)}' AND "toStatus" = 'PAID'`);
+      assert(e!.ok, "the PAID time was chosen by the writer");
+    });
+
+    await scene("SEC-72: setting a payout takes the person's booking lock before the row, as a status change does", async (tx) => {
+      await job(tx, 1, { paid: null, crew: [[SUB, true]] });
+      await asMgr(tx);
+      await q(tx, `SELECT app_job_payout_set('${J(1)}'::uuid, '${SUB}'::uuid, 100)::text`);
+      await owner(tx);
+      const [f] = await q<{ src: string }>(tx, `SELECT prosrc AS src FROM pg_proc WHERE proname = 'app_job_payout_set'`);
+      const lock = f!.src.indexOf("'job_assignments:'"), row = f!.src.indexOf("FOR UPDATE OF a");
+      assert(lock > 0 && lock < row, "no booking lock before the row lock");
+    });
+
+    await scene("SEC-73: a person in a job's pay facts cannot be hard-deleted, so the others' shares never change", async (tx) => {
+      await job(tx, 1, { paid: null, crew: [[S1, true], [S2]] });
+      await owner(tx);
+      await exec(tx, `DELETE FROM job_assignments WHERE "jobId" = '${J(1)}' AND "userId" = '${S2}'`);
+      await exec(tx, `DELETE FROM user_cities WHERE "userId" = '${S2}'`);
+      await expectFail(tx, "delete a recorded person", `DELETE FROM users WHERE id = '${S2}'`, "job_pay_people_userId_companyId_fkey");
+      // the owner's clean-up (replica mode) removes the facts with the job
+      await exec(tx, "SET LOCAL session_replication_role = replica");
+      await exec(tx, `DELETE FROM jobs WHERE id = '${J(1)}'`);
+      await exec(tx, "SET LOCAL session_replication_role = origin");
+      assert((await q(tx, `SELECT 1 FROM job_pay_people WHERE "jobId" = '${J(1)}' UNION ALL SELECT 1 FROM job_pay_facts WHERE "jobId" = '${J(1)}'`)).length === 0, "facts left behind");
+    });
+
+    await scene("CREW_CHANGED: someone added to a finished job after its pay was fixed is listed with the job until an approved run has shown it, and does not block approval", async (tx) => {
+      await job(tx, 1, { paid: null });
+      await job(tx, 2, { paid: null, crew: [[SUB, true, 7000]] });
+      await asAdmin(tx);
+      await approveAll(tx, (await build(tx, JAN1)).payRunId);
+      await asMgr(tx);
+      await move(tx, 2, "IN_PROGRESS");
+      await exec(tx, assignSql(2, S2));
+      await owner(tx);                                                             // finished again in the second half of January
+      await move(tx, 2, "DONE", `, "completedAt" = '2026-01-20T00:00:00Z'`);
+      await job(tx, 3, { done: "2026-01-20T02:00:00Z", paid: "2026-01-21T00:00:00Z", crew: [[S3, true]] });
+      const warnings = (run: string) => q<{ job: string; user: string }>(tx, `SELECT "jobId" job, "userId" AS user FROM pay_run_warnings WHERE "payRunId" = '${run}' AND kind = 'CREW_CHANGED'`);
+      await asAdmin(tx);
+      const run = await build(tx, JAN16);
+      assert(js(await warnings(run.payRunId)) === js([{ job: J(2), user: S2 }]), js(await warnings(run.payRunId)));
+      await approveAll(tx, run.payRunId);
+      assert((await warnings(run.payRunId)).length === 1, "the approved run lost the warning");
+      const next = await build(tx, FEB1);
+      assert((await warnings(next.payRunId)).length === 0, "listed again after an approved run showed it");
+    });
+
+    await check("payroll seed: history is approved and paid, the last ended period is a draft, and the story has a refund deduction, an adjustment, a carried balance and a missing amount; totals equal their lines and no job is paid above its share", async () => {
+      const [r] = await prisma.$queryRawUnsafe<Record<string, number>[]>(
+        `SELECT (SELECT count(*) FROM pay_statements WHERE status = 'PAID')::int paid, (SELECT count(*) FROM pay_statements WHERE status = 'APPROVED')::int approved,
+                (SELECT count(*) FROM pay_runs WHERE status = 'DRAFT' AND "periodStart" = '2026-05-16')::int drafts, (SELECT count(*) FROM pay_runs WHERE status = 'DRAFT' AND "periodStart" <> '2026-05-16')::int stray,
+                (SELECT count(*) FROM pay_lines WHERE kind = 'REFUND_DEDUCTION' AND "refundId" IS NOT NULL)::int refunds, (SELECT count(*) FROM pay_lines WHERE kind = 'ADJUSTMENT')::int adjustments,
+                (SELECT count(*) FROM pay_lines WHERE kind = 'BROUGHT_FORWARD')::int carried, (SELECT sum("missingAmountCount") FROM pay_statements)::int missing,
+                (SELECT count(*) FROM pay_statements s WHERE s."netMinor" <> coalesce((SELECT sum("amountMinor") FROM pay_lines l WHERE l."statementId" = s.id), 0))::int bad_totals,
+                (SELECT count(*) FROM commission_earnings e WHERE (SELECT sum(l."amountMinor") FROM pay_lines l WHERE l."jobId" = e."jobId" AND l."userId" = e."userId") NOT BETWEEN 0 AND e."shareMinor")::int overpaid,
+                (SELECT count(*) FROM (SELECT "jobId", role FROM commission_earnings GROUP BY 1, 2 HAVING sum("shareMinor") <> min("jobCommissionMinor") OR count(*) <> min("sharedBy")) x)::int bad_split,
+                (SELECT count(*) FROM commission_rules WHERE role = 'SUBCONTRACTOR')::int sub_rules,
+                (SELECT count(*) FROM jobs j WHERE j.status IN ('DONE', 'PAID') AND NOT EXISTS (SELECT 1 FROM job_pay_facts f WHERE f."jobId" = j.id))::int no_facts,
+                (SELECT count(*) FROM job_pay_cutover)::int cutover`);
+      assert(r!.paid! > 20 && r!.approved! >= 1 && r!.drafts === 4 && r!.stray === 0 && r!.refunds! >= 1 && r!.adjustments! >= 2 && r!.carried! >= 1 && r!.missing! >= 1, js(r));
+      assert(r!.bad_totals === 0 && r!.overpaid === 0 && r!.bad_split === 0 && r!.sub_rules === 0 && r!.no_facts === 0 && r!.cutover === 0, js(r));
+    });
+
+    await check("payroll access paths are answered from indexes (EXPLAIN, seq scan disabled): a person's statements, a statement's lines, a city's runs and earnings, approved lines of a job", async () => {
+      await rolledBack(async (tx) => {
+        await exec(tx, "SET LOCAL enable_seqscan = off");
+        const u = "00000000-0000-4000-8000-000000000001";
+        for (const sql of [
+          `SELECT * FROM pay_statements WHERE "companyId" = '${co.id}' AND "userId" = '${u}' AND "cityId" = '${u}' ORDER BY "approvedAt" DESC LIMIT 1`,
+          `SELECT * FROM pay_statements WHERE "companyId" = '${co.id}' AND "cityId" = '${u}' AND status = 'DRAFT'`,
+          `SELECT * FROM pay_lines WHERE "statementId" = '${u}'`,
+          `SELECT * FROM pay_lines WHERE "jobId" = '${u}' AND "userId" = '${u}'`,
+          `SELECT * FROM pay_runs WHERE "companyId" = '${co.id}' AND "cityId" = '${u}' ORDER BY "periodStart" DESC`,
+          `SELECT * FROM commission_earnings WHERE "companyId" = '${co.id}' AND "cityId" = '${u}'`,
+        ]) {
+          const plan = js(await q(tx, `EXPLAIN (FORMAT JSON) ${sql}`));
+          assert(ANY_INDEX.test(plan) && !plan.includes("Seq Scan"), `${sql}: ${plan.slice(0, 200)}`);
+        }
+      });
+    });
+  }
 
   console.log(`\n${passed} passed, ${failures.length} failed`);
   if (failures.length) {
