@@ -38,10 +38,16 @@ function RunRow({ run }: { run: PayRunSummary }) {
           <span className="truncate text-xs text-muted-foreground">
             {lk.city(run.cityId)}, {run.statementCount} {run.statementCount === 1 ? "person" : "people"}
           </span>
+          {/* On a phone the status sits under the period, so the dates stay on one line. */}
+          <span className="mt-1 sm:hidden">
+            <PayStatusLabel status={run.status} />
+          </span>
         </span>
         <span className="grid justify-items-end gap-1">
           <span className="text-base font-medium nums">{formatMoney(run.payoutMinor)}</span>
-          <PayStatusLabel status={run.status} />
+          <span className="max-sm:hidden">
+            <PayStatusLabel status={run.status} />
+          </span>
         </span>
         <ChevronRight aria-hidden className="size-4 text-muted-foreground" />
       </Link>
