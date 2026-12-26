@@ -60,7 +60,7 @@ export function toProblem(exception: unknown, instance?: string): { problem: Pro
   const db = mapDatabaseError(exception);
   if (db) {
     return {
-      problem: { type: "about:blank", title: db.title, status: db.status, detail: db.detail, code: db.code, instance },
+      problem: { type: "about:blank", title: db.title, status: db.status, detail: db.detail, code: db.code, ...db.extra, instance },
       logAsError: db.status >= 500 || db.logAsError === true,
     };
   }
