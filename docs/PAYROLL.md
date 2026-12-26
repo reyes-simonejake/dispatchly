@@ -1,6 +1,6 @@
 # Commission and pay runs design (Phase 4c)
 
-**Owner:** role-backend. **Status:** design, 2026-12-26. Nothing below is built yet, except the `commission_rules` table and the self-billing types in `packages/shared/src/invoice.ts`.
+**Owner:** role-backend. **Status:** design, 2026-12-26. The contract and the pure rules are in `packages/shared/src/payroll.ts`, with unit tests. The `commission_rules` table exists. Nothing else below is built yet.
 
 **Inputs:** SPEC 4.5, 4.10 and rules 5 and 6; demo step 8; `docs/PHASES.md` Phase 4.
 
@@ -19,10 +19,11 @@
 
 | Who | Amount | Earned when |
 |---|---|---|
-| **STAFF** on the job | Commission from the rule, split equally among the STAFF on that job | Invoice first becomes PAID |
-| **CITY_MANAGER** of the job's city | Commission from the manager rule, split equally if the city has several | Invoice first becomes PAID |
+| **STAFF** on the job | Commission from the rule, split equally among the STAFF on that job | The job first becomes PAID |
+| **CITY_MANAGER** of the job's city | Commission from the manager rule, split equally if the city has several | The job first becomes PAID |
 | **SUBCONTRACTOR** on the job | Their agreed amount: `job_assignments.payoutMinor`, else their standard per-job rate `users.rateMinor`. Never commission | Job is DONE |
 
+- **When:** a job becomes PAID when its invoice is paid in full, and stays PAID after a refund. The time comes from its status history.
 - **Base amount:** the invoice's `subtotalMinor - discountMinor`. VAT is never part of it.
 - **Missing amount:** a subcontractor with neither amount blocks approval of their statement (`payout_amount_missing`). It is never treated as zero.
 - **No crew or no matching rule:** no commission, and the draft lists the job as a warning.
@@ -61,6 +62,7 @@ new line = due now - everything already on APPROVED or PAID statements
 - Only **one DRAFT run per city** at a time. With the formula above, this prevents paying the same job twice.
 - A **statement** is one person's part of a run: `DRAFT → APPROVED → PAID`. The run is approved or paid when all its statements are.
 - A draft can be recalculated freely. Approving recalculates under a lock and refuses with `pay_run_changed` if the total differs from what the approver saw.
+- A draft may be built while its period is still running, but approved only after the period ends (`pay_period_invalid`).
 - After approval, lines are frozen. Corrections go on the next run.
 - A subcontractor's approved statement is their self-billing invoice, numbered on approval. It is not a tax document.
 
@@ -76,7 +78,8 @@ new line = due now - everything already on APPROVED or PAID statements
 | Build a run, add adjustments, approve, mark paid | Yes | Own cities, **never their own statement** | No |
 | Set a subcontractor's agreed amount | Yes | Own cities, until it is on an approved statement | No |
 
-- Enforced in the API **and** in RLS. Approval, payment and line writes go through database functions, as payments do.
+- Enforced in the API **and** in RLS.
+- **The database does the sums.** Building, adjusting, approving and paying happen only in database functions, which calculate every amount from stored rows and never accept one from the API (except an adjustment). `payroll.ts` holds the same rules for demo mode, and tests check that the two agree to the centavo.
 - STAFF and SUBCONTRACTOR see job reference, service, date and their own amount. They do **not** see the rate or base, because either reveals the customer's price.
 - Every build, adjustment, approval, payment and rule change writes an audit row.
 
