@@ -27,6 +27,8 @@ tests/phase3.spec.ts   Phase 3 on the mock: public quote, board DONE gate, clash
 tests/a11y.spec.ts     axe on Dashboard, Inquiries, Invoices, Payments, Check the books, Quotes and Today, light and dark
 tests/payments.spec.ts Phase 4b payment screens: demo step 7, pay link, demo customer pays, record, payments list, refunds, disputes,
                        books, open items, roles, keyboard, axe, 360px (real-API twin: real/payments.spec.ts)
+tests/pay.spec.ts      Phase 4c pay screens: build, approve (also a changed total), own pay, adjustments, mark paid, rules, partner amount,
+                       My pay without rates or prices, city scope, axe, 360px (real-API twin: real/pay.spec.ts)
 tests/invoices.spec.ts Phase 4a invoice screens: tiles, tabs, search, paging, overdue first, create from a finished job (quoted, no quote,
                        existing), send (0 to 90 days), void, the customer's printed copy, 360px, managers only and city scope
 fixtures/invoices-mock.ts  mock helpers: API calls as a persona, finished jobs for the three create paths, a voided invoice
