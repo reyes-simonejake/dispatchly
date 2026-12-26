@@ -30,9 +30,12 @@
 
 ## 3. Choosing the rule
 
-1. Keep the rules in force at the job's **`completedAt`** (`effectiveFrom <= completedAt < effectiveTo`). The payment date never selects a rule.
+1. Keep the rules in force when the job was **first DONE** (`effectiveFrom <= first done < effectiveTo`). Neither a reopen nor the payment date selects a newer rule.
 2. Take the most specific: service and role, then service only, then role only, then neither.
-3. Snapshot the rule id, base amount and people when the commission is first earned. Later rule or crew changes do not touch it.
+3. **Freeze who and what when the job becomes DONE** (SEC-64, SEC-65): the service, the crew with their roles and standard rates, and the city's managers at that moment. A manager who joins later is not paid for older jobs, and a later role or rate change does nothing. If the job is reopened, the people are taken again at the next DONE, unless pay was already approved.
+4. Snapshot the rule id, base amount and shares when the commission is first earned.
+
+**Start date:** jobs already DONE or PAID when this ships are never paid automatically. They were settled outside the app.
 
 **Changing a rule** means ending the old one and adding a new one. `effectiveFrom` cannot be in the past, two rules for the same service and role cannot overlap, and a rule that has been used cannot be edited or deleted. This is what makes "affects only jobs after its effective date" true, even for a job that is completed but not yet paid.
 
@@ -123,4 +126,4 @@ One PR each, all based on `main`:
 | P6 | City managers earn commission on their city's jobs, as the seeded rules already assume. |
 | P7 | City managers approve their crew's pay; an ADMIN approves the managers'. |
 | P8 | Subcontractors are paid for a done job even if the customer has not paid. |
-| P9 | Crew see their amount per job, not the percentage or the job's price. |
+| P9 | Crew see their amount per job, not the percentage or the job's price. STAFF can already read price lists and their own quotes, so a cleaner who also handles quotes could work the rate out (SEC-67). |

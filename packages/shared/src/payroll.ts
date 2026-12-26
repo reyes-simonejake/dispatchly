@@ -9,7 +9,7 @@ import { CurrencyCode, MAX_MONEY_MINOR, Money, NonNegativeMoney } from "./money.
  *
  * THE RULES (SPEC §4.10, §6 rules 5 and 6):
  * 1. Commission is computed from the job, never typed in. The base is the invoice's subtotal minus discount, without VAT.
- * 2. The rule is chosen by the job's `completedAt`, never by the payment date, and is snapshotted when the commission is first earned.
+ * 2. The rule is chosen by when the job was FIRST done, never by a reopen or the payment date, and is snapshotted when the commission is first earned.
  * 3. One job pays one commission per role, split equally. The shares always add up to it, to the centavo.
  * 4. What goes on a statement is always "due now minus already approved" (`payLineDelta`), so running it twice adds nothing.
  * 5. Subcontractors earn their agreed amount, never commission. Crew never see a rate, a base or a customer price.
@@ -141,7 +141,7 @@ export interface CommissionRuleKey {
 }
 
 /**
- * Owner: backend. Pure. The rule for a job: in force at `completedAt` (from inclusive, to exclusive), most specific first: service and
+ * Owner: backend. Pure. The rule for a job: in force at `completedAt` (pass the time the job was FIRST done; from inclusive, to exclusive), most specific first: service and
  * role, service only, role only, neither. Null = no commission. Overlaps are refused on write; if one existed, the latest start wins.
  */
 export function chooseCommissionRule<R extends CommissionRuleKey>(
