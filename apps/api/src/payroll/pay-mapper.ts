@@ -40,8 +40,9 @@ export interface PayPerson {
 const nameOf = (p: PayPerson | undefined) => p?.name ?? "Former team member";
 
 /**
- * Pure. The same answer as `pay_statement_gate` in the database: never your own, and a manager's pay is only for an ADMIN (P7), whether they
- * were a manager when it was earned or are one now.
+ * Pure. The same rule as `pay_statement_gate` in the database: never your own, and a manager's pay is only for an ADMIN (P7), whether they
+ * were a manager when it was earned or are one now. One gap: someone who is now a manager in another city only is hidden from this manager by
+ * RLS, so this says true; the database still refuses.
  */
 export function canActOnStatement(principal: Pick<Principal, "userId" | "role">, statement: { userId: string; role: string }, person: PayPerson | undefined): boolean {
   if (statement.userId === principal.userId) return false;

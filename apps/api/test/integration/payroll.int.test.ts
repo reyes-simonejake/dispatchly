@@ -315,3 +315,16 @@ it("a person who has left the city keeps a readable statement: RLS hides their u
   expect(s.userName).toBe("Former team member");
   expect(PayStatementDetail.parse((await get("mgrB", `/pay-statements/${s.id}`).expect(200)).body).lines).toHaveLength(1);
 });
+
+it("one key at the same moment on two cities' statements: one is added, the other is told the key was reused (SEC-81)", async () => {
+  const ids = await Promise.all(([[F.cityA, F.staffA2], [F.cityB, F.staffA3]] as const).map(async ([cityId, userId]) => {
+    const s = await owner.payStatement.findFirst({ where: { cityId, userId, status: "DRAFT" } });
+    return s!.id;
+  }));
+  for (let round = 0; round < 4; round++) {
+    const key = randomUUID();
+    const both = await Promise.all(ids.map((s) => post("admin", `/pay-statements/${s}/adjustments`, { amountMinor: 100, reason: "Same key twice" }, key)));
+    expect(both.map((r) => r.status).sort()).toEqual([201, 422]);
+    expect(both.find((r) => r.status === 422)!.body.code).toBe("idempotency_key_reused");
+  }
+});

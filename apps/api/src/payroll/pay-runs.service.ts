@@ -21,7 +21,7 @@ import { extractSqlState } from "../common/db-errors.js";
 import { describeForLog, ProblemException } from "../common/problem-details.js";
 import { DbContextService, type Tx } from "../db/db-context.service.js";
 import { type Caller, CallerTxService } from "../payments/caller-tx.service.js";
-import { requestHash } from "../payments/request-hash.js";
+import { idempotencyKeyReused, requestHash } from "../payments/request-hash.js";
 import { canActOnStatement, type PayPerson, STATEMENT_INCLUDE, toRunSummary, toStatementDetail, toStatementSummary, toWarning } from "./pay-mapper.js";
 
 export const PAY_ADJUSTMENT_ROUTE = "/pay-statements/{id}/adjustments";
@@ -102,7 +102,10 @@ export class PayRunsService {
     const tx = this.db.tx;
     await this.assertCanAct(tx, id, principal);
     const hash = requestHash("POST", PAY_ADJUSTMENT_ROUTE, id, input);
-    await tx.$queryRaw`SELECT app_pay_adjustment_add(${id}::uuid, ${input.amountMinor}::integer, ${input.reason}, ${idempotencyKey}, ${hash}) AS r`;
+    await tx.$queryRaw`SELECT app_pay_adjustment_add(${id}::uuid, ${input.amountMinor}::integer, ${input.reason}, ${idempotencyKey}, ${hash}) AS r`.catch((err: unknown) => {
+      // The same key at the same moment on another city's statement (no shared lock): same answer as any other reuse (SEC-81).
+      throw extractSqlState(err) === "23505" ? idempotencyKeyReused() : err;
+    });
     return this.getStatement(id, principal);
   }
 
