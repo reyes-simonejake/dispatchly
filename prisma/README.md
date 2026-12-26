@@ -224,3 +224,12 @@ Every link between tenant tables is `FOREIGN KEY (x, "companyId") REFERENCES par
 A new tenant table must follow the same pattern (`verify.ts` fails on a foreign key between two `companyId` tables that omits `companyId`).
 Nullable links use `ON DELETE SET NULL ("x")` (PostgreSQL 15+) so the NOT NULL `companyId` survives; Prisma's diff treats it as `SetNull`.
 In `schema.prisma` the relations carry `fields: [x, companyId]`; the SetNull warnings from `prisma validate` are expected.
+
+## Commission and pay runs (Phase 4c, migration `20261226000100_payroll_pay_runs`)
+
+Design: `docs/PAYROLL.md`. Tables `commission_earnings`, `pay_runs`, `pay_statements`, `pay_lines`, `pay_run_warnings`,
+`pay_adjustment_keys`. The app role can only read them; the `app_pay_*`, `app_job_payout_set` and `app_my_pay_statements`
+functions are the only writers and compute every amount. Approved statements and their lines are frozen for every role.
+The function signatures and error codes are in `handoffs/2026-12-26-db-to-backend-phase4c-payroll.md`.
+The seed builds its pay history through the same functions (`seed-payroll.ts`).
+
