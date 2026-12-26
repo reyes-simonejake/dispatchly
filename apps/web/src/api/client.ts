@@ -124,6 +124,16 @@ const MESSAGES: Record<string, string> = {
   job_checklist_incomplete: "Tick every required step on the checklist before finishing.",
   job_checklist_missing: "This job has no checklist yet. Ask your manager to check it.",
   job_closed: "This job is finished or cancelled, so it can’t change.",
+  commission_rule_backdated: "A rule can’t start or stop in the past. Choose today or a later date.",
+  commission_rule_overlap: "There is already a rule for the same cleaning and role in that time. End that one first, or start later.",
+  commission_rule_locked: "This rule has already been used on pay, so only its end date can be set.",
+  pay_run_draft_exists: "This city already has a draft pay run. Approve that one first.",
+  pay_period_invalid: "That pay period isn’t ready. It can be approved only after it has ended.",
+  pay_run_changed: "The total changed while you were looking. Check it again, then approve.",
+  pay_statement_invalid_transition: "This pay statement has already moved on. Here is how it stands now.",
+  pay_statement_own: "Nobody can change or approve their own pay. Ask someone else to do it.",
+  payout_amount_missing: "A job has no agreed amount yet. Set it, then approve.",
+  payout_locked: "This amount is on approved pay, so it can’t change. Add an adjustment on their next statement instead.",
   photo_type_not_allowed: "Use a JPEG, PNG, WebP or HEIC photo.",
   photo_too_large: "That photo is too big. Photos can be up to 10 MB.",
   photo_limit_reached: "This job already has 40 photos, the most it can hold.",
@@ -132,7 +142,7 @@ const MESSAGES: Record<string, string> = {
 };
 
 async function toError(response: Response): Promise<ApiError> {
-  let body: { title?: unknown; detail?: unknown; code?: unknown; errors?: unknown; conflicts?: unknown; overrideAllowed?: unknown } = {};
+  let body: { title?: unknown; detail?: unknown; code?: unknown; errors?: unknown; conflicts?: unknown; overrideAllowed?: unknown; payRunId?: unknown } = {};
   try {
     body = (await response.json()) as typeof body;
   } catch {
@@ -154,7 +164,8 @@ async function toError(response: Response): Promise<ApiError> {
   const message = (nul && "Some text has an unusual hidden character that can’t be saved. Remove it, or retype that text, and try again.") || waited || (code && MESSAGES[code]) || (response.status < 500 && response.status !== 404 && said) || (__USE_MOCKS__ && said) || fallback;
   const fields = Array.isArray(body.errors) ? (body.errors as ApiError["fields"]) : [];
   const extra = Array.isArray(body.conflicts) ? { conflicts: body.conflicts, overrideAllowed: body.overrideAllowed === true } : {};
-  return new ApiError(response.status, message, code, fields, retry > 0 ? retry : undefined, extra);
+  const payRun = typeof body.payRunId === "string" ? { payRunId: body.payRunId } : {};
+  return new ApiError(response.status, message, code, fields, retry > 0 ? retry : undefined, { ...extra, ...payRun });
 }
 
 async function send<T>(path: string, init: RequestInit, accessToken: string | null): Promise<T> {

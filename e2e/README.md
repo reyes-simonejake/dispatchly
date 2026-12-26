@@ -27,6 +27,8 @@ tests/phase3.spec.ts   Phase 3 on the mock: public quote, board DONE gate, clash
 tests/a11y.spec.ts     axe on Dashboard, Inquiries, Invoices, Payments, Check the books, Quotes and Today, light and dark
 tests/payments.spec.ts Phase 4b payment screens: demo step 7, pay link, demo customer pays, record, payments list, refunds, disputes,
                        books, open items, roles, keyboard, axe, 360px (real-API twin: real/payments.spec.ts)
+tests/pay.spec.ts      Phase 4c pay screens: build, approve (also a changed total), own pay, adjustments, mark paid, rules, partner amount,
+                       My pay without rates or prices, city scope, axe, 360px (real-API twin: real/pay.spec.ts)
 tests/invoices.spec.ts Phase 4a invoice screens: tiles, tabs, search, paging, overdue first, create from a finished job (quoted, no quote,
                        existing), send (0 to 90 days), void, the customer's printed copy, 360px, managers only and city scope
 fixtures/invoices-mock.ts  mock helpers: API calls as a persona, finished jobs for the three create paths, a voided invoice
@@ -56,6 +58,7 @@ pnpm --filter @dispatchly/e2e e2e:real
 - Visitors, phone numbers and campaigns are random per run, and each browser context gets its own `X-Forwarded-For` (the API runs with
   `TRUST_PROXY=1`), so reruns on the same database do not hit the sign-in or public-form limits. Seed users share the documented demo password.
 - The specs run in order on one worker (the story is one flow). Expected-defect specs use `test.fail` and say which handoff they belong to. None open in the real project either (D1 and D2 were fixed in PR #56).
+- `pay.spec.ts` (Phase 4c): pay runs, statements, partner amounts, rules and My pay, with every figure compared to the API. It skips itself when the API has no `/pay-runs` route. It approves the seeded May drafts of Santa Aurelia, so it needs a freshly seeded database.
 - `phase3.spec.ts` is the Phase 3 story over HTTP on the real API (quote, accept, book, reschedule, double booking 409 and audited override, DONE gate, photos, who must not see pricing); one screen test skips until PR #62 is merged. It uses far-future working days, so reruns on one database do not clash.
 - `customers-sheet.spec.ts` holds the customers list request at a gate while the Add customer sheet is opened and typed in, then releases it: the sheet must stay open with its text (defect fixed in PR #87, no expected-failure marker left).
 - `quotes.spec.ts` also covers the discount reason and the quote address (PR #85): the 422 and 400 codes, the same 422 for every foreign address, the cleaner's 403s and no access notes, PATCH on a draft, `quote_frozen`, and the booking defaulting to the quote's address (`address_required`). Its mock-mode screen cases come with the frontend PR.

@@ -8,12 +8,14 @@ import {
   LayoutDashboard,
   type LucideIcon,
   ReceiptText,
+  HandCoins,
   HardHat,
+  Wallet,
   Settings,
   Sun,
 } from "lucide-react";
 
-export type RouteId = "dashboard" | "today" | "leads" | "quotes" | "calendar" | "jobs" | "customers" | "invoices" | "staff" | "settings";
+export type RouteId = "dashboard" | "today" | "leads" | "quotes" | "calendar" | "jobs" | "customers" | "invoices" | "pay" | "mypay" | "staff" | "settings";
 
 export interface NavItem {
   id: RouteId;
@@ -21,6 +23,8 @@ export interface NavItem {
   icon: LucideIcon;
   /** Label per role; a role missing here has no access to the route. */
   labels: Partial<Record<Role, string>>;
+  /** Roles that may open it but reach it from another screen, so it takes no place in the menu. */
+  notInMenu?: Role[];
   /** Rail placement: utility items (settings) sit in the bottom group. */
   group?: "main" | "utility";
   /** One line on what the screen is for; shown in the palette and page header. */
@@ -40,12 +44,14 @@ export const NAV: readonly NavItem[] = [
   { id: "jobs", path: "/jobs", icon: ClipboardList, labels: { ADMIN: "Jobs", CITY_MANAGER: "Jobs", STAFF: "My jobs", SUBCONTRACTOR: "My jobs" }, description: "Every cleaning job: booked, happening now, finished or paid." },
   { id: "customers", path: "/customers", icon: BookUser, labels: { ADMIN: "Customers", CITY_MANAGER: "Customers" }, description: "Everyone who has booked with you, and what they’ve spent." },
   { id: "invoices", path: "/invoices", icon: ReceiptText, labels: { ADMIN: "Invoices", CITY_MANAGER: "Invoices" }, description: "Bills you’ve made, who has paid and who is late." },
+  { id: "pay", path: "/pay", icon: HandCoins, labels: { ADMIN: "Pay", CITY_MANAGER: "Pay" }, description: "Commission and partner payouts, twice a month." },
+  { id: "mypay", path: "/my-pay", icon: Wallet, labels: { CITY_MANAGER: "My pay", STAFF: "My pay", SUBCONTRACTOR: "My pay" }, notInMenu: ["CITY_MANAGER"], description: "What you’ve earned and when it was paid." },
   { id: "staff", path: "/staff", icon: HardHat, labels: { ADMIN: "Team", CITY_MANAGER: "Team" }, description: "Your cleaners and partner teams, and the cleanings each one does." },
   { id: "settings", path: "/settings", icon: Settings, group: "utility", labels: { ADMIN: "Settings" }, description: "Your business details, cities and reply-time goal." },
 ];
 
 /** With a real API only these screens have endpoints so far; the demo mock has all of them. */
-export const isConnected = (id: RouteId) => __USE_MOCKS__ || id === "leads" || id === "quotes" || id === "customers" || id === "calendar" || id === "jobs" || id === "today" || id === "invoices";
+export const isConnected = (id: RouteId) => __USE_MOCKS__ || id === "leads" || id === "quotes" || id === "customers" || id === "calendar" || id === "jobs" || id === "today" || id === "invoices" || id === "pay" || id === "mypay";
 /** The real API also lets a cleaner read their own inquiries and their customers. */
 const REAL_ONLY: Partial<Record<RouteId, Partial<Record<Role, string>>>> = { leads: { STAFF: "My inquiries" }, customers: { STAFF: "Customers" }, quotes: { STAFF: "Quotes" } };
 const labelsOf = (item: NavItem) => (__USE_MOCKS__ ? item.labels : { ...item.labels, ...REAL_ONLY[item.id] });
@@ -54,7 +60,7 @@ export const canAccess = (role: Role, id: RouteId) => {
   const item = NAV.find((i) => i.id === id);
   return Boolean(item && labelsOf(item)[role]);
 };
-export const navFor = (role: Role) => NAV.filter((item) => isConnected(item.id) && labelsOf(item)[role]);
+export const navFor = (role: Role) => NAV.filter((item) => isConnected(item.id) && labelsOf(item)[role] && !item.notInMenu?.includes(role));
 export const navItem = (id: RouteId) => NAV.find((item) => item.id === id) as NavItem;
 export const labelFor = (item: NavItem, role: Role) => labelsOf(item)[role] ?? item.labels.ADMIN ?? item.id;
 
