@@ -35,7 +35,7 @@
 -- ───── 1. enums ─────
 CREATE TYPE "PayStatus" AS ENUM ('DRAFT', 'APPROVED', 'PAID');
 CREATE TYPE "PayLineKind" AS ENUM ('COMMISSION', 'REFUND_DEDUCTION', 'SUBCONTRACTOR_PAYOUT', 'CORRECTION', 'ADJUSTMENT', 'BROUGHT_FORWARD');
-CREATE TYPE "PayRunWarningKind" AS ENUM ('NO_CREW', 'NO_RULE', 'PAYOUT_AMOUNT_MISSING');
+CREATE TYPE "PayRunWarningKind" AS ENUM ('NO_CREW', 'NO_RULE', 'PAYOUT_AMOUNT_MISSING', 'CREW_CHANGED');
 
 -- ───── 2. commission_rules ─────
 ALTER TABLE "commission_rules" ADD COLUMN "usedAt" TIMESTAMPTZ(3);
@@ -281,7 +281,7 @@ CREATE TABLE "pay_run_warnings" (
   "jobId"     UUID NOT NULL,
   "userId"    UUID,
   CONSTRAINT "pay_run_warnings_pkey" PRIMARY KEY ("id"),
-  CONSTRAINT pay_run_warnings_user CHECK (("kind" = 'PAYOUT_AMOUNT_MISSING') = ("userId" IS NOT NULL)),
+  CONSTRAINT pay_run_warnings_user CHECK (("kind" IN ('PAYOUT_AMOUNT_MISSING', 'CREW_CHANGED')) = ("userId" IS NOT NULL)),
   CONSTRAINT "pay_run_warnings_companyId_fkey" FOREIGN KEY ("companyId") REFERENCES "companies"("id") ON DELETE RESTRICT ON UPDATE CASCADE,
   CONSTRAINT "pay_run_warnings_cityId_companyId_fkey" FOREIGN KEY ("cityId", "companyId") REFERENCES "cities"("id", "companyId") ON DELETE RESTRICT ON UPDATE CASCADE,
   CONSTRAINT "pay_run_warnings_payRunId_companyId_cityId_fkey" FOREIGN KEY ("payRunId", "companyId", "cityId") REFERENCES "pay_runs"("id", "companyId", "cityId") ON DELETE CASCADE ON UPDATE CASCADE,
@@ -289,6 +289,7 @@ CREATE TABLE "pay_run_warnings" (
   CONSTRAINT "pay_run_warnings_userId_companyId_fkey" FOREIGN KEY ("userId", "companyId") REFERENCES "users"("id", "companyId") ON DELETE CASCADE ON UPDATE CASCADE
 );
 CREATE INDEX "pay_run_warnings_payRunId_idx" ON "pay_run_warnings"("payRunId");
+CREATE INDEX "pay_run_warnings_jobId_userId_idx" ON "pay_run_warnings"("jobId", "userId");
 
 -- A used Idempotency-Key stays used even when its adjustment is removed again.
 CREATE TABLE "pay_adjustment_keys" (
@@ -380,8 +381,8 @@ CREATE TABLE "job_pay_people" (
   "onCrew"    BOOLEAN NOT NULL DEFAULT true,
   CONSTRAINT "job_pay_people_pkey" PRIMARY KEY ("jobId", "userId"),
   CONSTRAINT "job_pay_people_jobId_companyId_cityId_fkey" FOREIGN KEY ("jobId", "companyId", "cityId") REFERENCES "job_pay_facts"("jobId", "companyId", "cityId") ON DELETE CASCADE ON UPDATE CASCADE,
-  -- cascade: a user can only be hard-deleted once nothing restricts it (assignments, pay records), and these facts must not be a new block
-  CONSTRAINT "job_pay_people_userId_companyId_fkey" FOREIGN KEY ("userId", "companyId") REFERENCES "users"("id", "companyId") ON DELETE CASCADE ON UPDATE CASCADE
+  -- restrict (SEC-73): deleting a person must never change how the others' shares are split
+  CONSTRAINT "job_pay_people_userId_companyId_fkey" FOREIGN KEY ("userId", "companyId") REFERENCES "users"("id", "companyId") ON DELETE RESTRICT ON UPDATE CASCADE
 );
 
 -- Runs inside the completion itself, so it only inserts and never checks anything that could refuse it.
@@ -390,7 +391,8 @@ DECLARE first_time boolean;
 BEGIN
   IF EXISTS (SELECT 1 FROM "job_pay_cutover" c WHERE c."jobId" = NEW."id") THEN RETURN NULL; END IF;
   INSERT INTO "job_pay_facts" ("jobId", "companyId", "cityId", "serviceId", "firstDoneAt")
-  VALUES (NEW."id", NEW."companyId", NEW."cityId", NEW."serviceId", coalesce(NEW."completedAt", now()))
+  -- never later than now (SEC-68): an app completion records now, the seed keeps its past times
+  VALUES (NEW."id", NEW."companyId", NEW."cityId", NEW."serviceId", least(coalesce(NEW."completedAt", now()), now()))
   ON CONFLICT ("jobId") DO NOTHING;
   first_time := FOUND;
   IF NOT first_time THEN
@@ -425,11 +427,61 @@ SELECT j."id", j."companyId", j."cityId" FROM "jobs" j
  WHERE j."status" IN ('DONE', 'PAID') OR j."completedAt" IS NOT NULL
     OR EXISTS (SELECT 1 FROM "job_status_events" e WHERE e."jobId" = j."id" AND e."toStatus" IN ('DONE', 'PAID'));
 
+-- Is the SESSION the application's? Works inside SECURITY DEFINER functions too, where current_user is the owner.
+CREATE FUNCTION pay_is_app_session() RETURNS boolean LANGUAGE sql STABLE SET search_path = public, pg_temp AS $$
+  SELECT coalesce(current_setting('role', true), '') IN ('dispatchly_app', 'dispatchly_api') OR session_user IN ('dispatchly_app', 'dispatchly_api') $$;
+
+-- SEC-69: a job that was ever finished is part of the pay history: the app cannot delete it (and so cannot re-create it clean).
+CREATE FUNCTION jobs_pay_delete_guard() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+BEGIN
+  IF public.pay_is_app_session()
+     AND (OLD."status" IN ('DONE', 'PAID')
+          OR EXISTS (SELECT 1 FROM "job_pay_facts" f WHERE f."jobId" = OLD."id")
+          OR EXISTS (SELECT 1 FROM "job_pay_cutover" c WHERE c."jobId" = OLD."id")
+          OR EXISTS (SELECT 1 FROM "job_status_events" e WHERE e."jobId" = OLD."id" AND e."toStatus" IN ('DONE', 'PAID'))) THEN
+    RAISE EXCEPTION 'job % was finished: it cannot be deleted', OLD."id" USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  RETURN OLD;
+END $$;
+CREATE TRIGGER jobs_pay_delete_guard BEFORE DELETE ON "jobs" FOR EACH ROW EXECUTE FUNCTION jobs_pay_delete_guard();
+
+-- The owner's clean-up deletes legal records with session_replication_role = replica, where foreign keys do not cascade. ALWAYS, so the
+-- pay facts of a deleted job go with it and the RESTRICT on users stays strict. The app never gets here (the guard above).
+CREATE FUNCTION jobs_pay_facts_remove() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+BEGIN
+  DELETE FROM "job_pay_people" WHERE "jobId" = OLD."id";
+  DELETE FROM "job_pay_facts" WHERE "jobId" = OLD."id";
+  DELETE FROM "job_pay_cutover" WHERE "jobId" = OLD."id";
+  RETURN NULL;
+END $$;
+CREATE TRIGGER jobs_pay_facts_remove AFTER DELETE ON "jobs" FOR EACH ROW EXECUTE FUNCTION jobs_pay_facts_remove();
+ALTER TABLE "jobs" ENABLE ALWAYS TRIGGER jobs_pay_facts_remove;
+
+-- SEC-71: for the app, the DONE and PAID times of the history are the database's clock, never a column the writer chose (they decide
+-- which pay period a job falls in). Otherwise unchanged from 20261214000300.
+CREATE OR REPLACE FUNCTION job_status_events_write() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+BEGIN
+  IF TG_OP = 'UPDATE' AND NEW."status" IS NOT DISTINCT FROM OLD."status" THEN RETURN NULL; END IF;
+  INSERT INTO "job_status_events" ("id", "companyId", "cityId", "jobId", "fromStatus", "toStatus", "actorId", "at")
+  VALUES (gen_random_uuid(), NEW."companyId", NEW."cityId", NEW."id",
+          CASE WHEN TG_OP = 'UPDATE' THEN OLD."status" END, NEW."status", app_user_id(),
+          CASE WHEN TG_OP = 'INSERT' THEN NEW."createdAt"
+               WHEN NEW."status" IN ('DONE', 'PAID') AND public.pay_is_app_session() THEN now()
+               ELSE coalesce(CASE NEW."status" WHEN 'IN_PROGRESS' THEN NEW."startedAt" WHEN 'DONE' THEN NEW."completedAt"
+                                               WHEN 'CANCELLED' THEN NEW."cancelledAt" END, NEW."updatedAt") END);
+  RETURN NULL;
+END $$;
+
 -- For the app role the finish time is the database's own, and it and the service are fixed once the job is finished.
 -- The name sorts before jobs_state_machine, so on-site minutes are computed from the same time.
 CREATE FUNCTION jobs_pay_guard() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 BEGIN
   IF current_user NOT IN ('dispatchly_app', 'dispatchly_api') THEN RETURN NEW; END IF;
+  -- SEC-68: a start in the future would push the finish time into a later rule's window (1 ms for the column's rounding)
+  IF NEW."startedAt" > now() + interval '1 millisecond' AND (TG_OP = 'INSERT' OR NEW."startedAt" IS DISTINCT FROM OLD."startedAt") THEN
+    RAISE EXCEPTION 'a job cannot have started in the future' USING ERRCODE = 'check_violation';
+  END IF;
+  IF TG_OP = 'INSERT' THEN RETURN NEW; END IF;
   IF OLD."status" IN ('DONE', 'PAID') THEN
     IF NEW."serviceId" IS DISTINCT FROM OLD."serviceId"
        OR (NEW."completedAt" IS DISTINCT FROM OLD."completedAt" AND NOT (OLD."status" = 'DONE' AND NEW."status" = 'IN_PROGRESS')) THEN
@@ -440,7 +492,7 @@ BEGIN
   END IF;
   RETURN NEW;
 END $$;
-CREATE TRIGGER jobs_pay_guard BEFORE UPDATE ON "jobs" FOR EACH ROW EXECUTE FUNCTION jobs_pay_guard();
+CREATE TRIGGER jobs_pay_guard BEFORE INSERT OR UPDATE ON "jobs" FOR EACH ROW EXECUTE FUNCTION jobs_pay_guard();
 
 -- SEC-63: for the app role an assignment never moves to another person or job, and the crew of a finished job does not change.
 CREATE FUNCTION job_assignments_crew_guard() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
@@ -474,6 +526,7 @@ BEGIN
   IF public.app_role() IS NOT NULL AND NOT coalesce(public.app_is_manager() AND public.app_city_ok(NEW."cityId") AND NEW."companyId" = public.app_company_id(), false) THEN
     RETURN NEW;
   END IF;
+  IF NEW."userId" = public.app_user_id() THEN RAISE EXCEPTION 'pay_statement_own: nobody sets their own amount' USING ERRCODE = 'PC008'; END IF;  -- SEC-70
   PERFORM pg_advisory_xact_lock(hashtextextended('pay:' || NEW."cityId"::text, 0));
   -- what was approved: the net paid for this job, or, if that was taken back, the first amount approved
   SELECT coalesce(nullif(sum(l."amountMinor"), 0), (array_agg(l."amountMinor" ORDER BY s."approvedAt") FILTER (WHERE l."kind" = 'SUBCONTRACTOR_PAYOUT'))[1])
@@ -754,6 +807,18 @@ BEGIN
     SELECT 'NO_RULE', p.job_id, NULL FROM period_jobs p
      WHERE public.pay_job_has_crew(p.job_id) AND EXISTS (SELECT 1 FROM public.pay_job_earners(p.job_id) x
                     WHERE NOT EXISTS (SELECT 1 FROM "commission_earnings" e WHERE e."jobId" = p.job_id AND e."role" = x.role))
+    UNION ALL
+    -- on the job now but not in its recorded crew (added after a reopen): not paid automatically. Listed from the period of the last
+    -- finish on, until an approved run has shown it.
+    SELECT 'CREW_CHANGED', f."jobId", a."userId"
+      FROM "job_pay_facts" f
+      JOIN "jobs" j ON j."id" = f."jobId" AND j."status" IN ('DONE', 'PAID') AND j."deletedAt" IS NULL
+      JOIN "job_assignments" a ON a."jobId" = f."jobId"
+     WHERE f."companyId" = run."companyId" AND f."cityId" = run."cityId"
+       AND NOT EXISTS (SELECT 1 FROM "job_pay_people" x WHERE x."jobId" = f."jobId" AND x."userId" = a."userId" AND x."onCrew")
+       AND (SELECT max(s."at") FROM "job_status_events" s WHERE s."jobId" = f."jobId" AND s."toStatus" = 'DONE') < v_before
+       AND NOT EXISTS (SELECT 1 FROM "pay_run_warnings" o JOIN "pay_runs" r ON r."id" = o."payRunId" AND r."status" <> 'DRAFT' AND r."id" <> run."id"
+                        WHERE o."jobId" = f."jobId" AND o."userId" = a."userId" AND o."kind" = 'CREW_CHANGED')
   )
   SELECT md5('pay_warning:' || run."id"::text || ':' || w.kind::text || ':' || w.job_id::text || ':' || coalesce(w.user_id::text, ''))::uuid,
          run."companyId", run."cityId", run."id", w.kind, w.job_id, w.user_id
@@ -954,6 +1019,8 @@ BEGIN
   SELECT j."cityId" INTO cid FROM "jobs" j WHERE j."id" = p_job AND j."companyId" = public.app_company_id() AND j."deletedAt" IS NULL;
   PERFORM public.pay_gate(cid);
   IF p_user = public.app_user_id() THEN RAISE EXCEPTION 'pay_statement_own: nobody sets their own amount' USING ERRCODE = 'PC008'; END IF;
+  -- SEC-72: the person's booking lock BEFORE the row lock, the order a status change takes them in (jobs_sync_assignments)
+  PERFORM pg_advisory_xact_lock(hashtextextended('job_assignments:' || p_user::text, 0));
   SELECT a."id" INTO aid FROM "job_assignments" a JOIN "users" u ON u."id" = a."userId"
    WHERE a."jobId" = p_job AND a."userId" = p_user AND a."companyId" = public.app_company_id()
      AND coalesce((SELECT x."role" FROM "job_pay_people" x WHERE x."jobId" = p_job AND x."userId" = p_user), u."role") = 'SUBCONTRACTOR'
@@ -1002,7 +1069,7 @@ END $f$;
 REVOKE ALL ON FUNCTION pay_tiers_valid(jsonb), commission_rules_guard(), commission_rules_audit(), commission_earnings_guard(), pay_statements_guard(),
   pay_lines_guard(), job_assignments_payout_guard(), pay_commission_minor("CommissionKind", integer, integer, jsonb, integer),
   pay_due_minor(integer, integer, integer), pay_share_minor(integer, integer, integer), pay_choose_rule(uuid, uuid, "Role", timestamptz), pay_earned_jobs(uuid, uuid, timestamptz),
-  pay_job_earners(uuid), pay_job_has_crew(uuid), jobs_pay_facts_capture(), jobs_pay_guard(), job_assignments_crew_guard(), pay_snapshot_earnings(uuid, uuid, timestamptz), pay_pending_lines(uuid, uuid, timestamptz),
+  pay_job_earners(uuid), pay_job_has_crew(uuid), jobs_pay_facts_capture(), jobs_pay_guard(), job_assignments_crew_guard(), jobs_pay_delete_guard(), jobs_pay_facts_remove(), pay_is_app_session(), pay_snapshot_earnings(uuid, uuid, timestamptz), pay_pending_lines(uuid, uuid, timestamptz),
   pay_carry_sync(uuid), pay_totals_sync(uuid), pay_run_status_sync(uuid), pay_run_calculate(uuid), pay_gate(uuid), pay_statement_gate(uuid),
   pay_audit(uuid, "AuditAction", text, uuid, jsonb, text) FROM PUBLIC;
 -- the rules guard runs as the writer (the app role, ADMIN), so that role needs the one helper it calls
@@ -1018,10 +1085,24 @@ GRANT EXECUTE ON FUNCTION app_pay_run_build(uuid, date), app_pay_adjustment_add(
 DROP FUNCTION app_my_pay_statements(uuid, integer, integer), app_job_payout_set(uuid, uuid, integer), app_pay_statement_mark_paid(uuid),
   app_pay_statement_approve(uuid, integer), app_pay_adjustment_remove(uuid), app_pay_adjustment_add(uuid, integer, text, text, text), app_pay_run_build(uuid, date);
 DROP TRIGGER job_assignments_crew_guard ON "job_assignments"; DROP TRIGGER jobs_pay_guard ON "jobs"; DROP TRIGGER jobs_pay_facts_capture ON "jobs";
+DROP TRIGGER jobs_pay_delete_guard ON "jobs"; DROP TRIGGER jobs_pay_facts_remove ON "jobs";
+-- the history writer as 20261214000300 made it
+CREATE OR REPLACE FUNCTION job_status_events_write() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+BEGIN
+  IF TG_OP = 'UPDATE' AND NEW."status" IS NOT DISTINCT FROM OLD."status" THEN RETURN NULL; END IF;
+  INSERT INTO "job_status_events" ("id", "companyId", "cityId", "jobId", "fromStatus", "toStatus", "actorId", "at")
+  VALUES (gen_random_uuid(), NEW."companyId", NEW."cityId", NEW."id",
+          CASE WHEN TG_OP = 'UPDATE' THEN OLD."status" END, NEW."status", app_user_id(),
+          CASE WHEN TG_OP = 'INSERT' THEN NEW."createdAt"
+               ELSE coalesce(CASE NEW."status" WHEN 'IN_PROGRESS' THEN NEW."startedAt" WHEN 'DONE' THEN NEW."completedAt"
+                                               WHEN 'CANCELLED' THEN NEW."cancelledAt" END, NEW."updatedAt") END);
+  RETURN NULL;
+END $$;
+
 DROP TRIGGER job_assignments_payout_guard ON "job_assignments"; DROP TRIGGER commission_rules_audit ON "commission_rules"; DROP TRIGGER commission_rules_guard ON "commission_rules";
 DROP FUNCTION pay_statement_gate(uuid);  -- it returns a pay_statements row
 DROP TABLE "job_pay_people", "job_pay_facts", "job_pay_cutover";
-DROP FUNCTION jobs_pay_facts_capture(), jobs_pay_guard(), job_assignments_crew_guard();
+DROP FUNCTION jobs_pay_facts_capture(), jobs_pay_guard(), job_assignments_crew_guard(), jobs_pay_delete_guard(), jobs_pay_facts_remove(), pay_is_app_session();
 DROP TABLE "pay_adjustment_keys", "pay_run_warnings", "pay_lines", "pay_statements", "pay_runs", "commission_earnings";
 DROP FUNCTION pay_audit(uuid, "AuditAction", text, uuid, jsonb, text), pay_gate(uuid), pay_run_calculate(uuid), pay_run_status_sync(uuid),
   pay_totals_sync(uuid), pay_carry_sync(uuid), pay_pending_lines(uuid, uuid, timestamptz), pay_snapshot_earnings(uuid, uuid, timestamptz), pay_job_earners(uuid),
