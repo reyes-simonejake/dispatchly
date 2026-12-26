@@ -13,7 +13,8 @@ export type Uuid = z.infer<typeof Uuid>;
  * string, so this is the schema-level half of the same rule.
  */
 export const noNul = [(v: string) => !v.includes("\u0000"), { message: "Text cannot contain a NUL character." }] as const;
-export const safeText = () => z.string().refine(noNul[0], noNul[1]);
+/** Also refuses half of an emoji (an unpaired surrogate): it is not valid UTF-8, so Postgres would answer 500 (SEC-80). */
+export const safeText = () => z.string().refine(noNul[0], noNul[1]).refine((v) => !/\p{Surrogate}/u.test(v), "Text contains a broken character.");
 
 /**
  * Owner: backend. A UTC timestamp as an ISO 8601 string with a `Z` suffix, e.g. "2026-12-07T09:30:00.000Z".

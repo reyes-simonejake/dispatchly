@@ -191,3 +191,8 @@ describe("schemas", () => {
     expect(ApprovePayStatementInput.safeParse({}).success).toBe(false);
   });
 });
+
+it("an adjustment reason may hold an emoji but not half of one, which Postgres cannot store (SEC-80)", () => {
+  const parse = (reason: string) => PayAdjustmentInput.safeParse({ amountMinor: 100, reason }).success;
+  expect([parse("Great work \u{1F44F}"), parse("Great work \ud83d"), parse("\udc4f Great work")]).toEqual([true, false, false]);
+});
