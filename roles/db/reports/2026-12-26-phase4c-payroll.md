@@ -12,6 +12,16 @@ Database half built and checked. Nothing merged. Merge the contract branch first
 - SEC-66: the payout lock looks only at the company and city of the row being written.
 - The non-PHP currency check in `verify.ts` now picks a DRAFT invoice in a fixed order.
 - SEC-67 is left to the owner.
+- SEC-68: the app role cannot set `startedAt` in the future; the first finish time is never later than now.
+- SEC-69: the app role cannot delete a job that was ever finished, has pay facts or was cut over. An insert as DONE or PAID was already
+  refused for everyone by the state machine.
+- SEC-70: nobody writes their own payout, directly or through the function.
+- SEC-71: DONE and PAID history times written by the app are `now()`. `job_status_events_write` is replaced; DOWN restores it.
+- SEC-72: `app_job_payout_set` takes the person's booking lock before the row lock. The other new functions lock no assignment rows.
+- SEC-73: pay facts to users is `ON DELETE RESTRICT`. The owner's replica-mode clean-up removes facts with their job through an
+  `ENABLE ALWAYS` trigger; no application file changed.
+- New warning `CREW_CHANGED` for someone on a finished job but not in its recorded crew.
+- Each person keeps the role and standard rate first recorded for a job.
 
 ## Skills and MCPs
 Skills `supabase-postgres-best-practices`, `owasp-security`, `prisma-orm-setup`, `prisma-postgres-setup` were loaded in the follow-up.
@@ -37,7 +47,7 @@ No MCP. Neon was not used; everything ran on a throwaway local Postgres 16.
 | `pay_statements_companyId_userId_cityId_approvedAt_idx`, `pay_statements_companyId_cityId_status_idx`, `pay_statements_payRunId_userId_key`, `pay_statements_companyId_number_key` | own pay and carried balance; city inbox; uniqueness |
 | `pay_lines_statementId_idx`, `pay_lines_jobId_userId_idx`, `pay_lines_companyId_cityId_idx` (partial), `pay_lines_one_per_job`, `pay_lines_broughtFromStatementId_key` | lines of a statement; what a job already paid; no double line or double carry |
 | `commission_earnings_jobId_userId_key`, `commission_earnings_companyId_cityId_earnedAt_idx`, `commission_earnings_ruleId_idx` | one snapshot per person; build scan; rule lookups |
-| `pay_run_warnings_payRunId_idx` | warnings of a run |
+| `pay_run_warnings_payRunId_idx`, `pay_run_warnings_jobId_userId_idx` | warnings of a run; whether an approved run showed one |
 | `job_pay_facts_companyId_cityId_firstDoneAt_idx` | a city's finished jobs up to the end of a period |
 
 Plus unique `(id, ...)` keys as foreign key targets. EXPLAIN checks in verify (seq scan disabled) show index plans; no timing claim on large data.
@@ -48,8 +58,9 @@ Plus unique `(id, ...)` keys as foreign key targets. EXPLAIN checks in verify (s
   each of the 4 cities gives 0 statements, and reseeding works.
 - Seed twice: identical (6059 rows), excluding `job_status_events` and one audit row whose random ids already come from triggers on `main`.
 - DOWN block: the schema dump afterwards equals the one before the migration.
-- `verify.ts` on two separate fresh seeds: 249 passed, 0 failed. `race-check.ts`: all scenes pass.
-- The new attack cases were run against the previous version of the migration: they fail there.
+- `verify.ts` on two separate fresh seeds: 256 passed, 0 failed. `race-check.ts`: all scenes pass.
+- The attack cases of each review round were run against the version of the migration they were written for: they fail there
+  (scenes 5e and 5f deadlock on it).
 - Parity with `packages/shared/src/payroll.ts`: commission 6000, split 3000, due 6000, tiers 3000, rule overlap 840, rule choice 2400
   cases and period bounds for 9857 dates (648 periods), 0 differ. Fixed vectors are in `verify.ts`, so CI needs no import.
 - API integration suite on this schema: 27 files, 441 tests passed, 1 expected fail, 1 todo.
@@ -79,8 +90,8 @@ None to `packages/shared`. Readings chosen where the design was silent (`docs/PA
 
 ## Risks
 - Cut-over: crew not yet paid for work finished before the migration must be paid outside the app, or by an adjustment on a later statement.
-- Once commission is computed or a line approved, someone added to a reopened job is never paid for it automatically and no warning
-  says so; a manager adds an adjustment.
+- Once commission is computed or a line approved, someone added to a reopened job is never paid for it automatically. The run warns
+  (`CREW_CHANGED`); a manager adds an adjustment. The warning appears in runs whose period reaches the job's last finish.
 - An assignment added at the very moment the job is finished may be missed by the capture, so that person is not paid automatically.
 - A refund does not take the city lock. One that lands during an approval is deducted on the next run.
 - A soft-deleted job gets no new or changed subcontractor line.

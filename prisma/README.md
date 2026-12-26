@@ -239,6 +239,11 @@ managers. Pay is computed from these, never from live roles, memberships, finish
 write them, cannot change the finish time or service of a finished job, cannot change its crew, and can never move an
 assignment to another person, job or city.
 
+Each person keeps the role and standard rate first recorded for that job, also across reopens. For the app role a job cannot be
+marked as started in the future, a job that was ever finished cannot be deleted, and the DONE and PAID times in the status
+history are the database clock. A person named in pay facts cannot be hard-deleted; only the owner's clean-up
+(`session_replication_role = replica`) removes facts, together with their job.
+
 **Cut-over.** Jobs already DONE or PAID when the migration runs are listed in `job_pay_cutover`. They get no facts and are
 never paid by this system, also not after a reopen: they were settled outside the app. A database seeded before this migration
 therefore has no pay to show until it is reseeded.

@@ -49,6 +49,12 @@ The custom `PC...` codes need mapping in `apps/api/src/common/db-errors.ts`; unm
    the database time; `completedAt` and `serviceId` cannot change on a DONE or PAID job; crew cannot be added, removed or re-led on a
    DONE or PAID job; an assignment's `jobId`, `userId`, `companyId` and `cityId` never change. Each refusal is 42501. The current API
    already does none of these (`job_closed` comes first), so 42501 can only surface if a job is finished between the check and the write.
+   Also refused for the app role: a `startedAt` later than now (23514), deleting a job that was ever finished (42501), and anyone
+   writing their own `payoutMinor` (PC008). DONE and PAID history rows take the database clock.
+   Each person keeps the role and standard rate first recorded for a job, also after a reopen.
+   **New warning kind `CREW_CHANGED`** (last value of `PayRunWarningKind`, with `jobId` and `userId`): that person is on a finished job
+   but not in its recorded crew, so they are not paid automatically. It does not block approval, and is listed until an approved run
+   has shown it.
 7. Jobs finished before the migration are never paid (no pay facts), and do not appear in warnings. The screens should not promise otherwise.
 8. A build can remove an empty draft of another period, and removes statements that no longer have any line: a statement id from an old draft may be gone (PC006 or 42501).
 
