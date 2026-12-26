@@ -39,6 +39,8 @@
  *   5b: two sessions approve the same statement at once: one succeeds, the other waits and is refused (PC007); one number, one set of lines.
  *   5c: a customer refund commits while an approval is open: the approval stands, and the next run deducts exactly the matching share.
  *   5d: a refund commits first: approving with the total seen before it is refused (PC006) and nothing is approved.
+ *   5e/5f (SEC-72): a payout is set while the same person's job is being completed (5e) or paid (5f). The status change holds the
+ *   person's booking lock first, as jobs_sync_assignments does, then touches the assignment row: neither side may deadlock.
  *   After each, no job has more on approved statements than its share. Rows stay (approved pay is a legal record): reseed afterwards.
  *
  * Scene 1 detail. Without a lock, session 2 cannot see B (uncommitted) and the exclusion constraint skips B (it has an override): A and B both commit and
@@ -312,6 +314,7 @@ async function main() {
       if (!ok4e) process.exitCode = 1;
     } finally { await cleanup4(); }
     await payrollRaces(co!.id);
+    await payoutLockRaces(co!.id);
   } finally {
     await cleanup();
     await prisma.$disconnect();
@@ -396,6 +399,52 @@ async function payrollRaces(companyId: string) {
       FROM pay_lines l WHERE l."jobId" = $1::uuid AND l."userId" = $2::uuid AND l.kind = 'REFUND_DEDUCTION'`, two.jobId, two.userId)) as { n: number; t: number; want: number }[];
   console.log(`5c refund during approval: approve ${d[0]}, refund ${d[1]}; next build ${nextBuild}, deductions ${ded!.n} of ${ded!.t} (want ${ded!.want})`);
   report(d[0] === "committed" && d[1] === "committed" && nextBuild === "committed" && ded!.n === 1 && ded!.t === ded!.want && (await overpaid()) === 0, "the refund is deducted once on the next run", "refund during approval");
+}
+
+async function payoutLockRaces(companyId: string) {
+  const [admin] = (await sql(prisma, `SELECT id FROM users WHERE role = 'ADMIN' AND "companyId" = $1::uuid ORDER BY id LIMIT 1`, companyId)) as { id: string }[];
+  const cities = ((await sql(prisma, `SELECT id FROM cities WHERE "companyId" = $1::uuid`, companyId)) as { id: string }[]).map((c) => c.id);
+  const signIn = async (tx: Tx) => {
+    await sql(tx, `SET LOCAL ROLE dispatchly_app`);
+    await sql(tx, `SELECT set_config('app.company_id', $1, true), set_config('app.user_id', $2, true), set_config('app.role', 'ADMIN', true), set_config('app.city_ids', $3, true)`, companyId, admin!.id, cities.join(","));
+  };
+  const done = (p: Promise<unknown>) => p.then(() => "committed", (e: Error) => /40P01|deadlock/.test(e.message) ? "deadlock" : `error: ${e.message.replace(/\s+/g, " ").slice(-200)}`);
+  /** A finished (DONE) job of a subcontractor whose amount is not on an approved statement. */
+  const [a] = (await sql(prisma, `SELECT a."jobId", a."userId", j."companyId" FROM job_assignments a JOIN users u ON u.id = a."userId" AND u.role = 'SUBCONTRACTOR' JOIN jobs j ON j.id = a."jobId"
+      JOIN invoices i ON i."jobId" = j.id AND i.status IN ('DRAFT', 'SENT')
+      WHERE j.status = 'DONE' AND j."deletedAt" IS NULL AND NOT EXISTS (SELECT 1 FROM pay_lines l JOIN pay_statements s ON s.id = l."statementId" AND s.status <> 'DRAFT' WHERE l."jobId" = j.id AND l."userId" = u.id)
+      ORDER BY a."jobId", a."userId" LIMIT 1`)) as { jobId: string; userId: string }[];
+  if (!a) throw new Error("payout race: the seed needs an unapproved finished subcontractor job");
+  const lockPerson = `SELECT pg_advisory_xact_lock(hashtextextended('job_assignments:' || $1::text, 0))::text`;
+  const run = async (name: string, statusChange: (tx: Tx) => Promise<void>) => {
+    const change = prisma.$transaction(async (tx) => {
+      await signIn(tx);
+      await sql(tx, lockPerson, a.userId);
+      await sleep(600);
+      await statusChange(tx);
+    }, { timeout: 20_000 });
+    await sleep(200);
+    const set = prisma.$transaction(async (tx) => { await signIn(tx); await sql(tx, `SELECT app_job_payout_set('${a.jobId}'::uuid, '${a.userId}'::uuid, 12345)::text`); }, { timeout: 20_000 });
+    const got = await Promise.all([done(change), done(set)]);
+    const ok = got.every((x) => x === "committed");
+    console.log(`${name}: ${got.join(", ")}`);
+    console.log(ok ? `OK: ${name} does not deadlock` : `FAIL: ${name}`);
+    if (!ok) process.exitCode = 1;
+  };
+  // 5e: a manager reopens and completes the job again (the completion)
+  await run("5e payout set vs completion", async (tx) => {
+    await sql(tx, `UPDATE jobs SET status = 'IN_PROGRESS' WHERE id = '${a.jobId}'`);
+    await sql(tx, `UPDATE jobs SET status = 'DONE' WHERE id = '${a.jobId}'`);
+  });
+  // 5f: the job's payment arrives and moves it to PAID
+  await run("5f payout set vs payment", async (tx) => {
+    const [i] = (await sql(tx, `SELECT id, "cityId", "totalMinor", "paidMinor", status::text FROM invoices WHERE "jobId" = '${a.jobId}' AND status <> 'VOID'`)) as { id: string; cityId: string; totalMinor: number; paidMinor: number; status: string }[];
+    if (!i) throw new Error("payout race: that job has no invoice");
+    if (i.status === "DRAFT") await sql(tx, `UPDATE invoices SET status = 'SENT', "issuedAt" = now(), "dueAt" = now() WHERE id = '${i.id}'`);
+    await sql(tx, `INSERT INTO payments (id, "companyId", "cityId", "invoiceId", status, method, "amountMinor", "paidAt", "createdById", "updatedAt") VALUES (gen_random_uuid(), '${companyId}', '${i.cityId}', '${i.id}', 'SUCCEEDED', 'BANK_TRANSFER', ${i.totalMinor - i.paidMinor}, now(), '${admin!.id}', now())`);
+    await sql(tx, `UPDATE invoices SET status = 'PAID', "paidMinor" = "totalMinor", "paidAt" = now() WHERE id = '${i.id}'`);
+    await sql(tx, `UPDATE jobs SET status = 'PAID', "updatedAt" = now() WHERE id = '${a.jobId}'`);
+  });
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });

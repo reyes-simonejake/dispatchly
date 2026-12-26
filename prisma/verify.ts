@@ -5536,6 +5536,106 @@ async function main() {
       assert((await of(tx, run.payRunId, S1)).length === 1 && (await of(tx, run.payRunId, S2)).length === 0, js(await lines(tx, run.payRunId)));
     });
 
+    await scene("SEC-68: the app cannot say a job started in the future, and an app completion records now as the first finish", async (tx) => {
+      await job(tx, 1, { paid: null });
+      await asMgr(tx);
+      await move(tx, 1, "IN_PROGRESS");
+      await expectFail(tx, "future start while running", `UPDATE jobs SET "startedAt" = now() + interval '400 days' WHERE id = '${J(1)}'`, "started in the future");
+      await job(tx, 2, { paid: null, crew: [[S2, true]] });
+      await owner(tx);
+      await exec(tx, `DELETE FROM job_pay_facts WHERE "jobId" = '${J(2)}'`);
+      await exec(tx, `ALTER TABLE jobs DISABLE TRIGGER jobs_state_machine`);
+      await exec(tx, `UPDATE jobs SET status = 'IN_PROGRESS', "completedAt" = NULL, "startedAt" = now() + interval '400 days' WHERE id = '${J(2)}'`);
+      await exec(tx, `ALTER TABLE jobs ENABLE TRIGGER jobs_state_machine`);
+      await asMgr(tx);
+      await move(tx, 2, "DONE");                                                   // a start stored before this rule still completes
+      await owner(tx);
+      const [f] = await q<{ ok: boolean }>(tx, `SELECT "firstDoneAt" <= now() + interval '1 second' AS ok FROM job_pay_facts WHERE "jobId" = '${J(2)}'`);
+      assert(f!.ok, "the first finish is in the future");
+    });
+
+    await scene("SEC-69: the app cannot delete a job that was ever finished, has pay facts or was cut over, so it cannot be re-created clean", async (tx) => {
+      await job(tx, 1, { paid: null });
+      await job(tx, 2, { paid: null });
+      await job(tx, 3, { paid: null });
+      await owner(tx);
+      await exec(tx, `DELETE FROM job_pay_facts WHERE "jobId" = '${J(2)}'`);
+      await exec(tx, `INSERT INTO job_pay_cutover ("jobId", "companyId", "cityId") VALUES ('${J(2)}', '${co.id}', '${C}')`);
+      for (const [role, as_] of [["manager", asMgr], ["admin", asAdmin]] as const) {
+        await as_(tx);
+        for (const n of [1, 2]) await expectFail(tx, `${role} deletes finished job ${n}`, `DELETE FROM jobs WHERE id = '${J(n)}'`, "cannot be deleted");
+      }
+      await asMgr(tx);
+      await move(tx, 3, "IN_PROGRESS");
+      await expectFail(tx, "delete a reopened job", `DELETE FROM jobs WHERE id = '${J(3)}'`, "cannot be deleted");
+    });
+
+    await scene("SEC-70: nobody writes their own payout directly, on insert or update", async (tx) => {
+      await job(tx, 1, { paid: null, crew: [[S1, true]] });
+      await asMgr(tx);
+      await move(tx, 1, "IN_PROGRESS");
+      await expectFail(tx, "own amount on insert", assignSql(1, M1, 500), "pay_statement_own");
+      await exec(tx, assignSql(1, M1));
+      await expectFail(tx, "own amount on update", `UPDATE job_assignments SET "payoutMinor" = 500 WHERE "jobId" = '${J(1)}' AND "userId" = '${M1}'`, "pay_statement_own");
+    });
+
+    await scene("SEC-71: the DONE and PAID times of the history come from the database clock for the app, whatever updatedAt says", async (tx) => {
+      await job(tx, 1, { paid: null });
+      await owner(tx);
+      await exec(tx, `INSERT INTO invoices (id, "companyId", "cityId", "customerId", "jobId", "subtotalMinor", "taxMinor", "totalMinor", "updatedAt") VALUES ('${INV(1)}', '${co.id}', '${C}', '${CUS}', '${J(1)}', 1000, 120, 1120, now())`);
+      await exec(tx, `INSERT INTO invoice_lines (id, "companyId", "cityId", "invoiceId", description, quantity, "unitPriceMinor", "lineTotalMinor") VALUES (gen_random_uuid(), '${co.id}', '${C}', '${INV(1)}', 'Clean', 1, 1000, 1000)`);
+      await exec(tx, `INSERT INTO payments (id, "companyId", "cityId", "invoiceId", status, method, "amountMinor", "paidAt", "updatedAt") VALUES ('${PAY(1)}', '${co.id}', '${C}', '${INV(1)}', 'SUCCEEDED', 'BANK_TRANSFER', 1120, now(), now())`);
+      await exec(tx, `UPDATE invoices SET status = 'PAID', "paidMinor" = 1120, "issuedAt" = now(), "dueAt" = now(), "paidAt" = now() WHERE id = '${INV(1)}'`);
+      await asMgr(tx);
+      await move(tx, 1, "PAID", `, "updatedAt" = '2020-01-01T00:00:00Z'`);
+      const [e] = await q<{ ok: boolean }>(tx, `SELECT "at" > now() - interval '1 minute' AS ok FROM job_status_events WHERE "jobId" = '${J(1)}' AND "toStatus" = 'PAID'`);
+      assert(e!.ok, "the PAID time was chosen by the writer");
+    });
+
+    await scene("SEC-72: setting a payout takes the person's booking lock before the row, as a status change does", async (tx) => {
+      await job(tx, 1, { paid: null, crew: [[SUB, true]] });
+      await asMgr(tx);
+      await q(tx, `SELECT app_job_payout_set('${J(1)}'::uuid, '${SUB}'::uuid, 100)::text`);
+      await owner(tx);
+      const [f] = await q<{ src: string }>(tx, `SELECT prosrc AS src FROM pg_proc WHERE proname = 'app_job_payout_set'`);
+      const lock = f!.src.indexOf("'job_assignments:'"), row = f!.src.indexOf("FOR UPDATE OF a");
+      assert(lock > 0 && lock < row, "no booking lock before the row lock");
+    });
+
+    await scene("SEC-73: a person in a job's pay facts cannot be hard-deleted, so the others' shares never change", async (tx) => {
+      await job(tx, 1, { paid: null, crew: [[S1, true], [S2]] });
+      await owner(tx);
+      await exec(tx, `DELETE FROM job_assignments WHERE "jobId" = '${J(1)}' AND "userId" = '${S2}'`);
+      await exec(tx, `DELETE FROM user_cities WHERE "userId" = '${S2}'`);
+      await expectFail(tx, "delete a recorded person", `DELETE FROM users WHERE id = '${S2}'`, "job_pay_people_userId_companyId_fkey");
+      // the owner's clean-up (replica mode) removes the facts with the job
+      await exec(tx, "SET LOCAL session_replication_role = replica");
+      await exec(tx, `DELETE FROM jobs WHERE id = '${J(1)}'`);
+      await exec(tx, "SET LOCAL session_replication_role = origin");
+      assert((await q(tx, `SELECT 1 FROM job_pay_people WHERE "jobId" = '${J(1)}' UNION ALL SELECT 1 FROM job_pay_facts WHERE "jobId" = '${J(1)}'`)).length === 0, "facts left behind");
+    });
+
+    await scene("CREW_CHANGED: someone added to a finished job after its pay was fixed is listed with the job until an approved run has shown it, and does not block approval", async (tx) => {
+      await job(tx, 1, { paid: null });
+      await job(tx, 2, { paid: null, crew: [[SUB, true, 7000]] });
+      await asAdmin(tx);
+      await approveAll(tx, (await build(tx, JAN1)).payRunId);
+      await asMgr(tx);
+      await move(tx, 2, "IN_PROGRESS");
+      await exec(tx, assignSql(2, S2));
+      await owner(tx);                                                             // finished again in the second half of January
+      await move(tx, 2, "DONE", `, "completedAt" = '2026-01-20T00:00:00Z'`);
+      await job(tx, 3, { done: "2026-01-20T02:00:00Z", paid: "2026-01-21T00:00:00Z", crew: [[S3, true]] });
+      const warnings = (run: string) => q<{ job: string; user: string }>(tx, `SELECT "jobId" job, "userId" AS user FROM pay_run_warnings WHERE "payRunId" = '${run}' AND kind = 'CREW_CHANGED'`);
+      await asAdmin(tx);
+      const run = await build(tx, JAN16);
+      assert(js(await warnings(run.payRunId)) === js([{ job: J(2), user: S2 }]), js(await warnings(run.payRunId)));
+      await approveAll(tx, run.payRunId);
+      assert((await warnings(run.payRunId)).length === 1, "the approved run lost the warning");
+      const next = await build(tx, FEB1);
+      assert((await warnings(next.payRunId)).length === 0, "listed again after an approved run showed it");
+    });
+
     await check("payroll seed: history is approved and paid, the last ended period is a draft, and the story has a refund deduction, an adjustment, a carried balance and a missing amount; totals equal their lines and no job is paid above its share", async () => {
       const [r] = await prisma.$queryRawUnsafe<Record<string, number>[]>(
         `SELECT (SELECT count(*) FROM pay_statements WHERE status = 'PAID')::int paid, (SELECT count(*) FROM pay_statements WHERE status = 'APPROVED')::int approved,
