@@ -506,6 +506,7 @@ model User {
   payLinesMade          PayLine[]
   payRunWarnings        PayRunWarning[]
   payAdjustmentKeys     PayAdjustmentKey[]
+  jobPayPeople          JobPayPerson[]
 
   @@unique([companyId, email])
   @@unique([id, companyId])
@@ -928,6 +929,8 @@ model Job {
   commissionEarnings CommissionEarning[]
   payLines           PayLine[]
   payRunWarnings     PayRunWarning[]
+  payFacts           JobPayFacts?
+  payCutover         JobPayCutover?
 
   @@unique([id, companyId])
   @@unique([companyId, reference])
@@ -1756,4 +1759,52 @@ model PayAdjustmentKey {
 
   @@id([companyId, createdById, key])
   @@map("pay_adjustment_keys")
+}
+
+// Pay facts (20261226000100): what a job pays on, recorded by a trigger when it becomes DONE. The app role has no access at all.
+
+/// A job finished before the pay migration: never gets facts, never paid by this system.
+model JobPayCutover {
+  jobId     String @id @db.Uuid
+  companyId String @db.Uuid
+  cityId    String @db.Uuid
+
+  job Job @relation(fields: [jobId, companyId, cityId], references: [id, companyId, cityId], onDelete: Cascade)
+
+  @@unique([jobId, companyId, cityId])
+  @@map("job_pay_cutover")
+}
+
+model JobPayFacts {
+  jobId       String   @id @db.Uuid
+  companyId   String   @db.Uuid
+  cityId      String   @db.Uuid
+  serviceId   String   @db.Uuid
+  /// The first time the job was ever DONE, kept across reopens: it chooses the commission rule.
+  firstDoneAt DateTime @db.Timestamptz(3)
+  capturedAt  DateTime @default(now()) @db.Timestamptz(3)
+
+  job    Job            @relation(fields: [jobId, companyId, cityId], references: [id, companyId, cityId], onDelete: Cascade)
+  people JobPayPerson[]
+
+  @@unique([jobId, companyId, cityId])
+  @@index([companyId, cityId, firstDoneAt])
+  @@map("job_pay_facts")
+}
+
+model JobPayPerson {
+  jobId     String  @db.Uuid
+  companyId String  @db.Uuid
+  cityId    String  @db.Uuid
+  userId    String  @db.Uuid
+  role      Role
+  isLead    Boolean @default(false)
+  rateMinor Int?
+  onCrew    Boolean @default(true)
+
+  facts JobPayFacts @relation(fields: [jobId, companyId, cityId], references: [jobId, companyId, cityId], onDelete: Cascade)
+  user  User        @relation(fields: [userId, companyId], references: [id, companyId], onDelete: Cascade)
+
+  @@id([jobId, userId])
+  @@map("job_pay_people")
 }

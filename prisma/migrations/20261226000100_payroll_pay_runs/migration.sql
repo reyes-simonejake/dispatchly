@@ -1,8 +1,13 @@
 -- Phase 4c: commission and pay runs (handoff backend -> db 2026-12-26; design docs/PAYROLL.md; reference calculator
 -- packages/shared/src/payroll.ts, which the SQL below must agree with to the centavo).
 --
--- EXPAND ONLY. No existing table loses a column or a row, and no existing payment, invoice or job behaviour changes. Two triggers are
--- added to existing tables: commission_rules (no endpoint writes rules yet) and job_assignments (payoutMinor only).
+-- EXPAND ONLY. No existing table loses a column or a row, and no payment or invoice behaviour changes. Triggers added to existing tables:
+-- commission_rules (no endpoint writes rules yet), job_assignments (payout lock; crew frozen on a finished job) and jobs (pay facts
+-- captured on DONE; finish time and service frozen afterwards). None of these refuses anything the API does today.
+--
+-- PAY FACTS (SEC-64, SEC-65): what a job pays on is recorded when it becomes DONE, never read from live rows later: the FIRST time it was
+-- ever DONE (chooses the rule), its service, the crew with role, lead flag and standard rate, and the city's active managers.
+-- CUT-OVER: jobs already finished when this runs get no facts and are never paid by this system.
 --
 -- WHAT THIS DOES
 --   enums    PayStatus, PayLineKind, PayRunWarningKind.
@@ -341,6 +346,123 @@ BEGIN
 END $$;
 CREATE TRIGGER pay_lines_guard BEFORE INSERT OR UPDATE OR DELETE ON "pay_lines" FOR EACH ROW EXECUTE FUNCTION pay_lines_guard();
 
+-- ───── 4b. pay facts, frozen when a job becomes DONE; only the functions below and the capture trigger touch these tables ─────
+-- jobs finished before this migration: they were settled outside the app and never get facts
+CREATE TABLE "job_pay_cutover" (
+  "jobId"     UUID NOT NULL,
+  "companyId" UUID NOT NULL,
+  "cityId"    UUID NOT NULL,
+  CONSTRAINT "job_pay_cutover_pkey" PRIMARY KEY ("jobId"),
+  CONSTRAINT "job_pay_cutover_jobId_companyId_cityId_fkey" FOREIGN KEY ("jobId", "companyId", "cityId") REFERENCES "jobs"("id", "companyId", "cityId") ON DELETE CASCADE ON UPDATE CASCADE
+);
+CREATE UNIQUE INDEX "job_pay_cutover_jobId_companyId_cityId_key" ON "job_pay_cutover"("jobId", "companyId", "cityId");
+CREATE TABLE "job_pay_facts" (
+  "jobId"       UUID NOT NULL,
+  "companyId"   UUID NOT NULL,
+  "cityId"      UUID NOT NULL,
+  "serviceId"   UUID NOT NULL,
+  "firstDoneAt" TIMESTAMPTZ(3) NOT NULL,
+  "capturedAt"  TIMESTAMPTZ(3) NOT NULL DEFAULT now(),
+  CONSTRAINT "job_pay_facts_pkey" PRIMARY KEY ("jobId"),
+  CONSTRAINT "job_pay_facts_jobId_companyId_cityId_fkey" FOREIGN KEY ("jobId", "companyId", "cityId") REFERENCES "jobs"("id", "companyId", "cityId") ON DELETE CASCADE ON UPDATE CASCADE
+);
+CREATE UNIQUE INDEX "job_pay_facts_jobId_companyId_cityId_key" ON "job_pay_facts"("jobId", "companyId", "cityId");
+CREATE INDEX "job_pay_facts_companyId_cityId_firstDoneAt_idx" ON "job_pay_facts"("companyId", "cityId", "firstDoneAt");
+-- "onCrew" false = was on the job at an earlier DONE but not at the last one; the row stays so their role and rate stay as first seen
+CREATE TABLE "job_pay_people" (
+  "jobId"     UUID NOT NULL,
+  "companyId" UUID NOT NULL,
+  "cityId"    UUID NOT NULL,
+  "userId"    UUID NOT NULL,
+  "role"      "Role" NOT NULL,
+  "isLead"    BOOLEAN NOT NULL DEFAULT false,
+  "rateMinor" INTEGER,
+  "onCrew"    BOOLEAN NOT NULL DEFAULT true,
+  CONSTRAINT "job_pay_people_pkey" PRIMARY KEY ("jobId", "userId"),
+  CONSTRAINT "job_pay_people_jobId_companyId_cityId_fkey" FOREIGN KEY ("jobId", "companyId", "cityId") REFERENCES "job_pay_facts"("jobId", "companyId", "cityId") ON DELETE CASCADE ON UPDATE CASCADE,
+  -- cascade: a user can only be hard-deleted once nothing restricts it (assignments, pay records), and these facts must not be a new block
+  CONSTRAINT "job_pay_people_userId_companyId_fkey" FOREIGN KEY ("userId", "companyId") REFERENCES "users"("id", "companyId") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+-- Runs inside the completion itself, so it only inserts and never checks anything that could refuse it.
+CREATE FUNCTION jobs_pay_facts_capture() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+DECLARE first_time boolean;
+BEGIN
+  IF EXISTS (SELECT 1 FROM "job_pay_cutover" c WHERE c."jobId" = NEW."id") THEN RETURN NULL; END IF;
+  INSERT INTO "job_pay_facts" ("jobId", "companyId", "cityId", "serviceId", "firstDoneAt")
+  VALUES (NEW."id", NEW."companyId", NEW."cityId", NEW."serviceId", coalesce(NEW."completedAt", now()))
+  ON CONFLICT ("jobId") DO NOTHING;
+  first_time := FOUND;
+  IF NOT first_time THEN
+    -- done again after a reopen: the crew may be replaced only while nothing has been computed from it or approved
+    IF EXISTS (SELECT 1 FROM "commission_earnings" e WHERE e."jobId" = NEW."id")
+       OR EXISTS (SELECT 1 FROM "pay_lines" l JOIN "pay_statements" s ON s."id" = l."statementId" WHERE l."jobId" = NEW."id" AND s."status" <> 'DRAFT') THEN
+      RETURN NULL;
+    END IF;
+    UPDATE "job_pay_facts" SET "capturedAt" = now() WHERE "jobId" = NEW."id";
+    UPDATE "job_pay_people" SET "onCrew" = false, "isLead" = false WHERE "jobId" = NEW."id" AND "role" <> 'CITY_MANAGER';
+  END IF;
+  INSERT INTO "job_pay_people" ("jobId", "companyId", "cityId", "userId", "role", "isLead", "rateMinor")
+  SELECT NEW."id", NEW."companyId", NEW."cityId", u."id", u."role", a."isLead", CASE WHEN u."role" = 'SUBCONTRACTOR' THEN u."rateMinor" END
+    FROM "job_assignments" a JOIN "users" u ON u."id" = a."userId" AND u."companyId" = a."companyId"
+   WHERE a."jobId" = NEW."id" AND u."role" IN ('STAFF', 'SUBCONTRACTOR')
+  ON CONFLICT ("jobId", "userId") DO UPDATE SET "onCrew" = true, "isLead" = EXCLUDED."isLead";
+  -- the managers are those of the first DONE; "none" (no row) is never filled in later
+  IF first_time THEN
+    INSERT INTO "job_pay_people" ("jobId", "companyId", "cityId", "userId", "role")
+    SELECT NEW."id", NEW."companyId", NEW."cityId", u."id", u."role"
+      FROM "user_cities" c JOIN "users" u ON u."id" = c."userId" AND u."companyId" = c."companyId"
+     WHERE c."companyId" = NEW."companyId" AND c."cityId" = NEW."cityId" AND u."role" = 'CITY_MANAGER' AND u."active" AND u."deletedAt" IS NULL
+    ON CONFLICT ("jobId", "userId") DO NOTHING;
+  END IF;
+  RETURN NULL;
+END $$;
+CREATE TRIGGER jobs_pay_facts_capture AFTER UPDATE OF "status" ON "jobs" FOR EACH ROW
+  WHEN (NEW."status" = 'DONE' AND OLD."status" IS DISTINCT FROM 'DONE') EXECUTE FUNCTION jobs_pay_facts_capture();
+
+INSERT INTO "job_pay_cutover" ("jobId", "companyId", "cityId")
+SELECT j."id", j."companyId", j."cityId" FROM "jobs" j
+ WHERE j."status" IN ('DONE', 'PAID') OR j."completedAt" IS NOT NULL
+    OR EXISTS (SELECT 1 FROM "job_status_events" e WHERE e."jobId" = j."id" AND e."toStatus" IN ('DONE', 'PAID'));
+
+-- For the app role the finish time is the database's own, and it and the service are fixed once the job is finished.
+-- The name sorts before jobs_state_machine, so on-site minutes are computed from the same time.
+CREATE FUNCTION jobs_pay_guard() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+BEGIN
+  IF current_user NOT IN ('dispatchly_app', 'dispatchly_api') THEN RETURN NEW; END IF;
+  IF OLD."status" IN ('DONE', 'PAID') THEN
+    IF NEW."serviceId" IS DISTINCT FROM OLD."serviceId"
+       OR (NEW."completedAt" IS DISTINCT FROM OLD."completedAt" AND NOT (OLD."status" = 'DONE' AND NEW."status" = 'IN_PROGRESS')) THEN
+      RAISE EXCEPTION 'job % is finished: its finish time and service cannot change', OLD."id" USING ERRCODE = 'insufficient_privilege';
+    END IF;
+  ELSIF NEW."status" = 'DONE' THEN
+    NEW."completedAt" := greatest(now(), NEW."startedAt");
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER jobs_pay_guard BEFORE UPDATE ON "jobs" FOR EACH ROW EXECUTE FUNCTION jobs_pay_guard();
+
+-- SEC-63: for the app role an assignment never moves to another person or job, and the crew of a finished job does not change.
+CREATE FUNCTION job_assignments_crew_guard() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+DECLARE jid uuid;
+BEGIN
+  IF current_user IN ('dispatchly_app', 'dispatchly_api') THEN
+    IF TG_OP = 'UPDATE' AND (NEW."jobId", NEW."userId", NEW."companyId", NEW."cityId")
+                             IS DISTINCT FROM (OLD."jobId", OLD."userId", OLD."companyId", OLD."cityId") THEN
+      RAISE EXCEPTION 'an assignment cannot move to another person, job or city: remove it and add a new one' USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    IF TG_OP = 'DELETE' THEN jid := OLD."jobId"; ELSE jid := NEW."jobId"; END IF;
+    IF (TG_OP <> 'UPDATE' OR NEW."isLead" IS DISTINCT FROM OLD."isLead")
+       AND EXISTS (SELECT 1 FROM "jobs" j WHERE j."id" = jid AND j."status" IN ('DONE', 'PAID')) THEN
+      RAISE EXCEPTION 'job % is finished: its crew cannot change', jid USING ERRCODE = 'insufficient_privilege';
+    END IF;
+  END IF;
+  IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER job_assignments_crew_guard BEFORE INSERT OR UPDATE OR DELETE ON "job_assignments"
+  FOR EACH ROW EXECUTE FUNCTION job_assignments_crew_guard();
+
 -- A subcontractor's amount cannot change once it is on an approved statement. Every change by a signed-in user is audited here, so the
 -- function and a direct write leave the same trail.
 CREATE FUNCTION job_assignments_payout_guard() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
@@ -357,7 +479,9 @@ BEGIN
   SELECT coalesce(nullif(sum(l."amountMinor"), 0), (array_agg(l."amountMinor" ORDER BY s."approvedAt") FILTER (WHERE l."kind" = 'SUBCONTRACTOR_PAYOUT'))[1])
     INTO agreed
     FROM "pay_lines" l JOIN "pay_statements" s ON s."id" = l."statementId"
-   WHERE l."jobId" = NEW."jobId" AND l."userId" = NEW."userId" AND l."kind" IN ('SUBCONTRACTOR_PAYOUT', 'CORRECTION') AND s."status" <> 'DRAFT';
+   WHERE l."jobId" = NEW."jobId" AND l."userId" = NEW."userId" AND l."kind" IN ('SUBCONTRACTOR_PAYOUT', 'CORRECTION') AND s."status" <> 'DRAFT'
+     -- only this company's and city's lines, so the refusal says nothing about anybody else's pay (SEC-66)
+     AND l."companyId" = NEW."companyId" AND l."cityId" = NEW."cityId";
   IF agreed IS NOT NULL AND (TG_OP = 'UPDATE' OR NEW."payoutMinor" <> agreed) THEN
     RAISE EXCEPTION 'payout_locked: the amount is on an approved statement; add an adjustment instead' USING ERRCODE = 'PC010';
   END IF;
@@ -379,6 +503,10 @@ ALTER TABLE "pay_statements" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "pay_lines" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "pay_run_warnings" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "pay_adjustment_keys" ENABLE ROW LEVEL SECURITY;  -- no policy and no grant: only the functions
+ALTER TABLE "job_pay_cutover" ENABLE ROW LEVEL SECURITY;      -- the same for the three pay-facts tables
+ALTER TABLE "job_pay_facts" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "job_pay_people" ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON "job_pay_cutover", "job_pay_facts", "job_pay_people" FROM PUBLIC, dispatchly_app;
 REVOKE ALL ON "commission_earnings", "pay_runs", "pay_statements", "pay_lines", "pay_run_warnings", "pay_adjustment_keys" FROM PUBLIC, dispatchly_app;
 GRANT SELECT ON "commission_earnings", "pay_runs", "pay_statements", "pay_lines", "pay_run_warnings" TO dispatchly_app;
 
@@ -427,30 +555,26 @@ LANGUAGE sql STABLE SET search_path = public, pg_temp AS $$
    ORDER BY (CASE WHEN r."serviceId" IS NULL THEN 0 ELSE 2 END) + (CASE WHEN r."role" IS NULL THEN 0 ELSE 1 END) DESC, r."effectiveFrom" DESC, r."id"
    LIMIT 1 $$;
 
--- Jobs that earn commission: PAID (with the time it first became so), a live invoice, and paid in full at least once (gross of refunds).
+-- Jobs that earn commission: PAID (with the time it first became so), pay facts, a live invoice, and paid in full at least once.
 CREATE FUNCTION pay_earned_jobs(p_company uuid, p_city uuid, p_before timestamptz)
-RETURNS TABLE (job_id uuid, service_id uuid, completed_at timestamptz, earned_at timestamptz, base_minor integer)
+RETURNS TABLE (job_id uuid, service_id uuid, done_at timestamptz, earned_at timestamptz, base_minor integer)
 LANGUAGE sql STABLE ROWS 100 SET search_path = public, pg_temp AS $$
-  SELECT j."id", j."serviceId", j."completedAt", e.at, i."subtotalMinor" - i."discountMinor"
+  SELECT j."id", f."serviceId", f."firstDoneAt", e.at, i."subtotalMinor" - i."discountMinor"
     FROM "jobs" j
+    JOIN "job_pay_facts" f ON f."jobId" = j."id"
     CROSS JOIN LATERAL (SELECT min(s."at") AS at FROM "job_status_events" s WHERE s."jobId" = j."id" AND s."toStatus" = 'PAID') e
     JOIN "invoices" i ON i."jobId" = j."id" AND i."companyId" = j."companyId" AND i."status" NOT IN ('DRAFT', 'VOID')
-   WHERE j."companyId" = p_company AND j."cityId" = p_city AND j."status" = 'PAID' AND j."deletedAt" IS NULL
-     AND j."completedAt" IS NOT NULL AND e.at < p_before
+   WHERE j."companyId" = p_company AND j."cityId" = p_city AND j."status" = 'PAID' AND j."deletedAt" IS NULL AND e.at < p_before
      AND (SELECT coalesce(sum(p."amountMinor"), 0) FROM "payments" p WHERE p."invoiceId" = i."id" AND p."status" IN ('SUCCEEDED', 'REFUNDED')) >= i."totalMinor" $$;
 
--- Who can earn on a job: the STAFF on it, and the managers of its city.
-CREATE FUNCTION pay_job_earners(p_company uuid, p_city uuid, p_job uuid) RETURNS TABLE (user_id uuid, role "Role", is_lead boolean)
+-- Who can earn commission on a job, from its pay facts: the STAFF on it at DONE, and the city's managers at its first DONE.
+CREATE FUNCTION pay_job_earners(p_job uuid) RETURNS TABLE (user_id uuid, role "Role", is_lead boolean)
 LANGUAGE sql STABLE ROWS 5 SET search_path = public, pg_temp AS $$
-  SELECT u."id", u."role", a."isLead" FROM "job_assignments" a JOIN "users" u ON u."id" = a."userId" AND u."companyId" = a."companyId"
-   WHERE a."jobId" = p_job AND a."companyId" = p_company AND u."role" = 'STAFF'
-  UNION ALL
-  SELECT u."id", u."role", false FROM "user_cities" c JOIN "users" u ON u."id" = c."userId" AND u."companyId" = c."companyId"
-   WHERE c."companyId" = p_company AND c."cityId" = p_city AND u."role" = 'CITY_MANAGER' AND u."active" AND u."deletedAt" IS NULL $$;
+  SELECT x."userId", x."role", x."isLead" FROM "job_pay_people" x WHERE x."jobId" = p_job AND x."onCrew" AND x."role" IN ('STAFF', 'CITY_MANAGER') $$;
 
 -- "No crew: no commission", for the managers too: somebody (a cleaner or a subcontractor) has to have been on the job.
 CREATE FUNCTION pay_job_has_crew(p_job uuid) RETURNS boolean LANGUAGE sql STABLE SET search_path = public, pg_temp AS $$
-  SELECT EXISTS (SELECT 1 FROM "job_assignments" a JOIN "users" u ON u."id" = a."userId" WHERE a."jobId" = p_job AND u."role" IN ('STAFF', 'SUBCONTRACTOR')) $$;
+  SELECT EXISTS (SELECT 1 FROM "job_pay_people" x WHERE x."jobId" = p_job AND x."onCrew" AND x."role" IN ('STAFF', 'SUBCONTRACTOR')) $$;
 
 -- The snapshot: once per job and role, when a calculation first sees the job as earned. One statement, so the crew it splits between is
 -- one consistent read.
@@ -458,9 +582,9 @@ CREATE FUNCTION pay_snapshot_earnings(p_company uuid, p_city uuid, p_before time
 LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 BEGIN
   WITH people AS (
-    SELECT j.job_id, j.service_id, j.completed_at, j.earned_at, j.base_minor, p.user_id, p.role, p.is_lead
+    SELECT j.job_id, j.service_id, j.done_at, j.earned_at, j.base_minor, p.user_id, p.role, p.is_lead
       FROM public.pay_earned_jobs(p_company, p_city, p_before) j
-      CROSS JOIN LATERAL public.pay_job_earners(p_company, p_city, j.job_id) p
+      CROSS JOIN LATERAL public.pay_job_earners(j.job_id) p
      WHERE public.pay_job_has_crew(j.job_id)
        AND NOT EXISTS (SELECT 1 FROM "commission_earnings" e WHERE e."jobId" = j.job_id AND e."role" = p.role)
        AND NOT EXISTS (SELECT 1 FROM "commission_earnings" e WHERE e."jobId" = j.job_id AND e."userId" = p.user_id)
@@ -471,7 +595,7 @@ BEGIN
       FROM people p WINDOW w AS (PARTITION BY p.job_id, p.role)
   ), priced AS (
     SELECT k.*, r."id" AS rule_id, public.pay_commission_minor(r."kind", r."rateBps", r."flatMinor", r."tiers", k.base_minor) AS commission
-      FROM ranked k JOIN "commission_rules" r ON r."id" = public.pay_choose_rule(p_company, k.service_id, k.role, k.completed_at)
+      FROM ranked k JOIN "commission_rules" r ON r."id" = public.pay_choose_rule(p_company, k.service_id, k.role, k.done_at)
   ), made AS (
     INSERT INTO "commission_earnings" ("id", "companyId", "cityId", "jobId", "userId", "ruleId", "role", "baseMinor", "jobCommissionMinor", "shareMinor", "sharedBy", "earnedAt")
     SELECT md5('commission:' || job_id::text || ':' || user_id::text)::uuid, p_company, p_city, job_id, user_id, rule_id, role, base_minor, commission,
@@ -496,28 +620,30 @@ LANGUAGE sql STABLE SET search_path = public, pg_temp AS $$
      WHERE l."companyId" = p_company AND l."cityId" = p_city AND l."jobId" IS NOT NULL AND s."status" <> 'DRAFT'
      GROUP BY 1, 2, 3
   ), commission AS (
-    SELECT e."userId" AS user_id, e."jobId" AS job_id, e."id" AS earning_id, i."id" AS invoice_id, d.last_at, j."completedAt" AS completed_at,
+    SELECT e."userId" AS user_id, e."jobId" AS job_id, e."id" AS earning_id, i."id" AS invoice_id, d.last_at, f."firstDoneAt" AS completed_at,
            (CASE WHEN i."id" IS NULL THEN 0 ELSE public.pay_due_minor(e."shareMinor", i."totalMinor", i."paidMinor") END - coalesce(d.total, 0))::integer AS delta
       FROM "commission_earnings" e
-      JOIN "jobs" j ON j."id" = e."jobId"
+      JOIN "job_pay_facts" f ON f."jobId" = e."jobId"
       LEFT JOIN "invoices" i ON i."jobId" = e."jobId" AND i."companyId" = e."companyId" AND i."status" NOT IN ('DRAFT', 'VOID')
       LEFT JOIN done d ON d.job_id = e."jobId" AND d.user_id = e."userId" AND d.is_commission
      WHERE e."companyId" = p_company AND e."cityId" = p_city AND (d.job_id IS NOT NULL OR e."earnedAt" < p_before)
   ), sub_pairs AS (
-    SELECT a."jobId" AS job_id, a."userId" AS user_id
-      FROM "jobs" j
-      JOIN "job_assignments" a ON a."jobId" = j."id" AND a."companyId" = j."companyId"
-      JOIN "users" u ON u."id" = a."userId" AND u."role" = 'SUBCONTRACTOR'
-     WHERE j."companyId" = p_company AND j."cityId" = p_city AND j."status" IN ('DONE', 'PAID') AND j."completedAt" < p_before
+    SELECT x."jobId" AS job_id, x."userId" AS user_id
+      FROM "job_pay_facts" f
+      JOIN "jobs" j ON j."id" = f."jobId"
+      JOIN "job_pay_people" x ON x."jobId" = f."jobId" AND x."role" = 'SUBCONTRACTOR' AND x."onCrew"
+     WHERE f."companyId" = p_company AND f."cityId" = p_city AND f."firstDoneAt" < p_before AND j."status" IN ('DONE', 'PAID')
     UNION
     SELECT d.job_id, d.user_id FROM done d WHERE NOT d.is_commission
   ), sub AS (
-    SELECT x.user_id, x.job_id, j."completedAt" AS completed_at, coalesce(d.total, 0) AS already,
-           a."id" IS NOT NULL AND j."status" IN ('DONE', 'PAID') AS owed,
-           coalesce(a."payoutMinor"::bigint, nullif(d.total, 0), d.first_payout, u."rateMinor") AS agreed
+    SELECT x.user_id, x.job_id, f."firstDoneAt" AS completed_at, coalesce(d.total, 0) AS already,
+           a."id" IS NOT NULL AND coalesce(q."onCrew", false) AND j."status" IN ('DONE', 'PAID') AS owed,
+           -- an agreed amount wins; else what was approved before; else the standard rate as it was at DONE
+           coalesce(a."payoutMinor"::bigint, nullif(d.total, 0), d.first_payout, q."rateMinor") AS agreed
       FROM sub_pairs x
       JOIN "jobs" j ON j."id" = x.job_id AND j."deletedAt" IS NULL
-      JOIN "users" u ON u."id" = x.user_id
+      JOIN "job_pay_facts" f ON f."jobId" = x.job_id
+      LEFT JOIN "job_pay_people" q ON q."jobId" = x.job_id AND q."userId" = x.user_id AND q."role" = 'SUBCONTRACTOR'
       LEFT JOIN "job_assignments" a ON a."jobId" = x.job_id AND a."userId" = x.user_id
       LEFT JOIN done d ON d.job_id = x.job_id AND d.user_id = x.user_id AND NOT d.is_commission
      WHERE NOT EXISTS (SELECT 1 FROM "commission_earnings" e WHERE e."jobId" = x.job_id AND e."userId" = x.user_id)
@@ -626,7 +752,7 @@ BEGIN
      WHERE NOT public.pay_job_has_crew(p.job_id)
     UNION ALL
     SELECT 'NO_RULE', p.job_id, NULL FROM period_jobs p
-     WHERE public.pay_job_has_crew(p.job_id) AND EXISTS (SELECT 1 FROM public.pay_job_earners(run."companyId", run."cityId", p.job_id) x
+     WHERE public.pay_job_has_crew(p.job_id) AND EXISTS (SELECT 1 FROM public.pay_job_earners(p.job_id) x
                     WHERE NOT EXISTS (SELECT 1 FROM "commission_earnings" e WHERE e."jobId" = p.job_id AND e."role" = x.role))
   )
   SELECT md5('pay_warning:' || run."id"::text || ':' || w.kind::text || ':' || w.job_id::text || ':' || coalesce(w.user_id::text, ''))::uuid,
@@ -829,7 +955,8 @@ BEGIN
   PERFORM public.pay_gate(cid);
   IF p_user = public.app_user_id() THEN RAISE EXCEPTION 'pay_statement_own: nobody sets their own amount' USING ERRCODE = 'PC008'; END IF;
   SELECT a."id" INTO aid FROM "job_assignments" a JOIN "users" u ON u."id" = a."userId"
-   WHERE a."jobId" = p_job AND a."userId" = p_user AND a."companyId" = public.app_company_id() AND u."role" = 'SUBCONTRACTOR'
+   WHERE a."jobId" = p_job AND a."userId" = p_user AND a."companyId" = public.app_company_id()
+     AND coalesce((SELECT x."role" FROM "job_pay_people" x WHERE x."jobId" = p_job AND x."userId" = p_user), u."role") = 'SUBCONTRACTOR'
    FOR UPDATE OF a;
   IF NOT FOUND THEN RAISE EXCEPTION 'not allowed' USING ERRCODE = 'insufficient_privilege'; END IF;
   IF p_amount < 0 THEN RAISE EXCEPTION 'invalid payout amount' USING ERRCODE = 'invalid_parameter_value'; END IF;
@@ -875,7 +1002,7 @@ END $f$;
 REVOKE ALL ON FUNCTION pay_tiers_valid(jsonb), commission_rules_guard(), commission_rules_audit(), commission_earnings_guard(), pay_statements_guard(),
   pay_lines_guard(), job_assignments_payout_guard(), pay_commission_minor("CommissionKind", integer, integer, jsonb, integer),
   pay_due_minor(integer, integer, integer), pay_share_minor(integer, integer, integer), pay_choose_rule(uuid, uuid, "Role", timestamptz), pay_earned_jobs(uuid, uuid, timestamptz),
-  pay_job_earners(uuid, uuid, uuid), pay_job_has_crew(uuid), pay_snapshot_earnings(uuid, uuid, timestamptz), pay_pending_lines(uuid, uuid, timestamptz),
+  pay_job_earners(uuid), pay_job_has_crew(uuid), jobs_pay_facts_capture(), jobs_pay_guard(), job_assignments_crew_guard(), pay_snapshot_earnings(uuid, uuid, timestamptz), pay_pending_lines(uuid, uuid, timestamptz),
   pay_carry_sync(uuid), pay_totals_sync(uuid), pay_run_status_sync(uuid), pay_run_calculate(uuid), pay_gate(uuid), pay_statement_gate(uuid),
   pay_audit(uuid, "AuditAction", text, uuid, jsonb, text) FROM PUBLIC;
 -- the rules guard runs as the writer (the app role, ADMIN), so that role needs the one helper it calls
@@ -890,11 +1017,14 @@ GRANT EXECUTE ON FUNCTION app_pay_run_build(uuid, date), app_pay_adjustment_add(
 /* DOWN (manual): pay history is lost (export first).
 DROP FUNCTION app_my_pay_statements(uuid, integer, integer), app_job_payout_set(uuid, uuid, integer), app_pay_statement_mark_paid(uuid),
   app_pay_statement_approve(uuid, integer), app_pay_adjustment_remove(uuid), app_pay_adjustment_add(uuid, integer, text, text, text), app_pay_run_build(uuid, date);
+DROP TRIGGER job_assignments_crew_guard ON "job_assignments"; DROP TRIGGER jobs_pay_guard ON "jobs"; DROP TRIGGER jobs_pay_facts_capture ON "jobs";
 DROP TRIGGER job_assignments_payout_guard ON "job_assignments"; DROP TRIGGER commission_rules_audit ON "commission_rules"; DROP TRIGGER commission_rules_guard ON "commission_rules";
 DROP FUNCTION pay_statement_gate(uuid);  -- it returns a pay_statements row
+DROP TABLE "job_pay_people", "job_pay_facts", "job_pay_cutover";
+DROP FUNCTION jobs_pay_facts_capture(), jobs_pay_guard(), job_assignments_crew_guard();
 DROP TABLE "pay_adjustment_keys", "pay_run_warnings", "pay_lines", "pay_statements", "pay_runs", "commission_earnings";
 DROP FUNCTION pay_audit(uuid, "AuditAction", text, uuid, jsonb, text), pay_gate(uuid), pay_run_calculate(uuid), pay_run_status_sync(uuid),
-  pay_totals_sync(uuid), pay_carry_sync(uuid), pay_pending_lines(uuid, uuid, timestamptz), pay_snapshot_earnings(uuid, uuid, timestamptz), pay_job_earners(uuid, uuid, uuid),
+  pay_totals_sync(uuid), pay_carry_sync(uuid), pay_pending_lines(uuid, uuid, timestamptz), pay_snapshot_earnings(uuid, uuid, timestamptz), pay_job_earners(uuid),
   pay_earned_jobs(uuid, uuid, timestamptz), pay_job_has_crew(uuid), pay_choose_rule(uuid, uuid, "Role", timestamptz), pay_due_minor(integer, integer, integer),
   pay_commission_minor("CommissionKind", integer, integer, jsonb, integer), pay_share_minor(integer, integer, integer), job_assignments_payout_guard(), pay_lines_guard(), pay_statements_guard(),
   commission_earnings_guard(), commission_rules_audit(), commission_rules_guard(), pay_tiers_valid(jsonb);
