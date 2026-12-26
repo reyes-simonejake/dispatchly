@@ -32,7 +32,7 @@
 
 1. Keep the rules in force when the job was **first DONE** (`effectiveFrom <= first done < effectiveTo`). Neither a reopen nor the payment date selects a newer rule.
 2. Take the most specific: service and role, then service only, then role only, then neither.
-3. **Freeze who and what when the job becomes DONE** (SEC-64, SEC-65): the service, the crew with their roles and standard rates, and the city's managers at that moment. A manager who joins later is not paid for older jobs, and a later role or rate change does nothing. If the job is reopened, the people are taken again at the next DONE, unless pay was already approved.
+3. **Freeze who and what when the job becomes DONE** (SEC-64, SEC-65): the service, the crew with their roles and standard rates, and the city's managers at that moment. A manager who joins later is not paid for older jobs, and a later role or rate change does nothing. If the job is reopened, managers stay as first recorded, and each person already on it keeps their first recorded role and rate. Crew changes are picked up at the next DONE, unless pay was already approved. In that case the run warns `CREW_CHANGED`, and a manager can add an adjustment.
 4. Snapshot the rule id, base amount and shares when the commission is first earned.
 
 **Start date:** jobs already DONE or PAID when this ships are never paid automatically. They were settled outside the app.

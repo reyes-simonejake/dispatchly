@@ -271,12 +271,15 @@ export const PayStatementDetail = PayStatementSummary.extend({
 });
 export type PayStatementDetail = z.infer<typeof PayStatementDetail>;
 
-/** Owner: backend. Something in the period that pays nobody, or cannot be approved yet, and why. */
+/**
+ * Owner: backend. Something a manager should check. Only PAYOUT_AMOUNT_MISSING blocks approval. CREW_CHANGED = the crew changed after the
+ * job was first finished, so this person is not paid for it automatically: add an adjustment if they should be.
+ */
 export const PayRunWarning = z.object({
-  kind: z.enum(["NO_CREW", "NO_RULE", "PAYOUT_AMOUNT_MISSING"]),
+  kind: z.enum(["NO_CREW", "NO_RULE", "PAYOUT_AMOUNT_MISSING", "CREW_CHANGED"]),
   jobId: Uuid,
   jobReference: z.string(),
-  /** The subcontractor, for PAYOUT_AMOUNT_MISSING. */
+  /** The person, for PAYOUT_AMOUNT_MISSING and CREW_CHANGED. */
   userId: Uuid.nullable(),
 });
 export type PayRunWarning = z.infer<typeof PayRunWarning>;
