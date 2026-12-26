@@ -58,6 +58,14 @@ export async function cleanup(owner: PrismaClient): Promise<void> {
   // Phase 3: job-side tables (some append-only) go first, with triggers off; then bookings, quotes and the price list.
   await owner.$transaction([
     owner.$executeRaw`SET LOCAL session_replication_role = replica`,
+    // Phase 4c: pay history (frozen once approved) before the jobs and invoices it points at. The jobs' pay facts go with the jobs.
+    owner.$executeRaw`DELETE FROM "pay_adjustment_keys" WHERE "companyId" IN (${F.company}::uuid, ${F.otherCompany}::uuid)`,
+    owner.$executeRaw`DELETE FROM "pay_run_warnings" WHERE "companyId" IN (${F.company}::uuid, ${F.otherCompany}::uuid)`,
+    owner.$executeRaw`DELETE FROM "pay_lines" WHERE "companyId" IN (${F.company}::uuid, ${F.otherCompany}::uuid)`,
+    owner.$executeRaw`DELETE FROM "pay_statements" WHERE "companyId" IN (${F.company}::uuid, ${F.otherCompany}::uuid)`,
+    owner.$executeRaw`DELETE FROM "pay_runs" WHERE "companyId" IN (${F.company}::uuid, ${F.otherCompany}::uuid)`,
+    owner.$executeRaw`DELETE FROM "commission_earnings" WHERE "companyId" IN (${F.company}::uuid, ${F.otherCompany}::uuid)`,
+    owner.$executeRaw`DELETE FROM "commission_rules" WHERE "companyId" IN (${F.company}::uuid, ${F.otherCompany}::uuid)`,
     // Phase 4a: invoices, lines, payments and refunds are legal records (no DELETE for the app; a trigger refuses the owner). Fixture rows only.
     owner.$executeRaw`DELETE FROM "payment_anomalies" WHERE "companyId" IN (${F.company}::uuid, ${F.otherCompany}::uuid)`,
     // Phase 4b: events of these companies, plus the tests' own events that matched nothing (they have no company).

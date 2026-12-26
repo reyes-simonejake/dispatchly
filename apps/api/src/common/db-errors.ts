@@ -5,6 +5,8 @@
  * ("Failing row contains (...)") and Prisma messages contain query arguments, i.e. personal data.
  */
 
+import type { Phase4cProblemCode } from "@dispatchly/shared";
+
 export interface MappedDbError {
   status: number;
   title: string;
@@ -13,6 +15,8 @@ export interface MappedDbError {
   code: string;
   /** Log it as an error even below 500: the API sent values the database refused, i.e. an API bug the caller cannot fix. */
   logAsError?: boolean;
+  /** Extra members of the problem body, e.g. `payRunId`. Ids only, never message text. */
+  extra?: Record<string, string>;
 }
 
 interface ErrorLike {
@@ -64,6 +68,7 @@ const TRIGGER_RULES: Array<{ pattern: RegExp; code: string; detail: string; stat
     detail: "This payment or refund cannot change like that any more.",
   },
   { pattern: /are legal records and cannot be deleted/i, code: "legal_record_kept", detail: "Invoices, payments and refunds are kept as legal records and are never deleted. Void the invoice instead." },
+  { pattern: /invalid commission tiers/i, code: "invalid_request", detail: "Tiers must start at 0, follow on from each other, and leave the last one open.", status: 422 },
   { pattern: /phone number is not valid/i, code: "invalid_phone", detail: "Enter a valid phone number.", status: 422 },
   { pattern: /email is not valid/i, code: "invalid_email", detail: "Enter a valid email address.", status: 422 },
   { pattern: /name must be/i, code: "invalid_name", detail: "Enter a name between 1 and 120 characters.", status: 422 },
@@ -101,6 +106,7 @@ const TRIGGER_RULES: Array<{ pattern: RegExp; code: string; detail: string; stat
 /** Declarative CHECKs that get a plain-language code and detail instead of the bare constraint name. */
 const CHECK_RULES: Record<string, { code: string; detail: string }> = {
   quotes_discount_reason_shape: { code: "discount_reason_invalid", detail: "Say why the discount was given, in 3 to 500 characters." },
+  commission_rules_dates: { code: "invalid_range", detail: "A rule must end after it starts." },
   quotes_discount_reason_required: { code: "discount_reason_required", detail: "Say why the discount was given." },
 };
 
@@ -136,6 +142,21 @@ function isLiveInvoicePerJob(e: ErrorLike): boolean {
   const onJob = Array.isArray(target) ? target.length === 1 && target[0] === "jobId" : target === "jobId";
   return e.meta?.modelName === "Invoice" && onJob;
 }
+
+/** Phase 4c (20261226000100): the pay functions and triggers raise their own SQLSTATE per problem code. */
+const PAY_RULES: Record<string, { status: 403 | 409 | 422; code: Phase4cProblemCode; detail: string }> = {
+  PC001: { status: 422, code: "commission_rule_backdated", detail: "A rule cannot start or end in the past: finished work keeps its rate." },
+  PC002: { status: 409, code: "commission_rule_overlap", detail: "Another rule for the same service and role applies in that time. End it first." },
+  PC003: { status: 409, code: "commission_rule_locked", detail: "This rule has ended or is already in use, so it cannot change like that." },
+  PC004: { status: 409, code: "pay_run_draft_exists", detail: "This city already has a draft pay run for another period. Approve it first." },
+  PC005: { status: 422, code: "pay_period_invalid", detail: "That pay period has not started, or has not ended yet. A draft can be built early but only approved after the period ends." },
+  PC006: { status: 409, code: "pay_run_changed", detail: "The amounts changed since you opened this. Reload and check them again." },
+  PC007: { status: 409, code: "pay_statement_invalid_transition", detail: "That is not possible at this stage: the pay may already be approved or paid. Reload and check." },
+  PC008: { status: 403, code: "pay_statement_own", detail: "You cannot change, approve or pay your own pay. Ask another manager or an admin." },
+  PC009: { status: 409, code: "payout_amount_missing", detail: "A subcontractor's job has no agreed amount yet. Set it first." },
+  PC010: { status: 409, code: "payout_locked", detail: "This amount is already on an approved statement. Add an adjustment instead." },
+};
+const TITLES = { 403: "Forbidden", 409: "Conflict", 422: "Unprocessable Content" } as const;
 
 const KEY_REUSED: MappedDbError = {
   status: 422,
@@ -220,6 +241,12 @@ export function mapDatabaseError(err: unknown): MappedDbError | null {
   if (!state) return null;
   const message = messageOf(e);
 
+  const pay = PAY_RULES[state];
+  if (pay) {
+    const payRunId = state === "PC004" ? /pay_run_draft_exists: ([0-9a-f-]{36})/.exec(message)?.[1] : undefined;
+    return { ...pay, title: TITLES[pay.status], ...(payRunId ? { extra: { payRunId } } : {}) };
+  }
+
   switch (state) {
     case "23514": {
       const constraint = checkConstraintName(message);
@@ -279,6 +306,9 @@ export function mapDatabaseError(err: unknown): MappedDbError | null {
       }
       if (/nothing to override/i.test(message)) {
         return { status: 409, title: "Conflict", detail: "There is no conflict to override any more. Try the booking again.", code: "nothing_to_override" };
+      }
+      if (/invalid (?:adjustment|payout amount|statement total)/i.test(message)) {
+        return { status: 422, title: "Unprocessable Content", detail: "That amount or reason cannot be used. Check it and try again.", code: "invalid_request" };
       }
       const code = /unknown city or service/i.test(message)
         ? "unknown_city_or_service"
