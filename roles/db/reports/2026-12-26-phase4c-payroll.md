@@ -5,8 +5,17 @@
 ## Status
 Database half built and checked. Nothing merged. Merge the contract branch first or together: the docs this refers to live there.
 
+## Security review follow-up (SEC-63 to SEC-66)
+- SEC-63: the app role can no longer change `jobId`, `userId`, `companyId` or `cityId` on an assignment. No function relied on it.
+- SEC-64 and SEC-65: pay facts are recorded when a job becomes DONE and are the only source for people, roles, rates, service and the
+  rule date. Finished jobs have a fixed finish time, service and crew for the app role. Jobs finished before the migration are never paid.
+- SEC-66: the payout lock looks only at the company and city of the row being written.
+- The non-PHP currency check in `verify.ts` now picks a DRAFT invoice in a fixed order.
+- SEC-67 is left to the owner.
+
 ## Skills and MCPs
-None. Neon was not used; everything ran on a throwaway local Postgres 16.
+Skills `supabase-postgres-best-practices`, `owasp-security`, `prisma-orm-setup`, `prisma-postgres-setup` were loaded in the follow-up.
+No MCP. Neon was not used; everything ran on a throwaway local Postgres 16.
 
 ## Files changed
 - `prisma/migrations/20261226000100_payroll_pay_runs/migration.sql` (expand only, manual DOWN block inside)
@@ -17,7 +26,8 @@ None. Neon was not used; everything ran on a throwaway local Postgres 16.
 - Enums `PayStatus`, `PayLineKind`, `PayRunWarningKind`.
 - `commission_rules.usedAt`, guard and audit triggers.
 - Tables `commission_earnings`, `pay_runs`, `pay_statements`, `pay_lines`, `pay_run_warnings`, `pay_adjustment_keys`; composite tenant and city foreign keys; RLS with SELECT only for the app role.
-- Trigger on `job_assignments.payoutMinor`.
+- Tables `job_pay_facts`, `job_pay_people`, `job_pay_cutover` (no app access) and the capture trigger on `jobs`.
+- Guards on `jobs` (finish time, service) and `job_assignments` (crew, identity), and the payout lock on `job_assignments.payoutMinor`.
 - Seven functions for the API (signatures and errors in the backend handoff).
 
 ## Indexes added
@@ -28,25 +38,33 @@ None. Neon was not used; everything ran on a throwaway local Postgres 16.
 | `pay_lines_statementId_idx`, `pay_lines_jobId_userId_idx`, `pay_lines_companyId_cityId_idx` (partial), `pay_lines_one_per_job`, `pay_lines_broughtFromStatementId_key` | lines of a statement; what a job already paid; no double line or double carry |
 | `commission_earnings_jobId_userId_key`, `commission_earnings_companyId_cityId_earnedAt_idx`, `commission_earnings_ruleId_idx` | one snapshot per person; build scan; rule lookups |
 | `pay_run_warnings_payRunId_idx` | warnings of a run |
+| `job_pay_facts_companyId_cityId_firstDoneAt_idx` | a city's finished jobs up to the end of a period |
 
 Plus unique `(id, ...)` keys as foreign key targets. EXPLAIN checks in verify (seq scan disabled) show index plans; no timing claim on large data.
 
 ## Verified
 - Fresh database: all migrations and the seed.
-- Database migrated and seeded from `main`: the new migration applies, existing rows are kept (the old SUBCONTRACTOR rule too), a build works on that data, and reseeding works.
-- Seed twice: identical (5661 rows), excluding `job_status_events` and one audit row whose random ids already come from triggers on `main`.
+- Database migrated and seeded from `main`: the new migration applies, rows are kept, all 121 finished jobs are cut over, a build in
+  each of the 4 cities gives 0 statements, and reseeding works.
+- Seed twice: identical (6059 rows), excluding `job_status_events` and one audit row whose random ids already come from triggers on `main`.
 - DOWN block: the schema dump afterwards equals the one before the migration.
-- `verify.ts`: 242 passed, 0 failed. `race-check.ts`: all scenes pass.
-- Parity with `packages/shared/src/payroll.ts`: commission 6000, split 3000, due 6000, tiers 3000, rule overlap 840, rule choice 2400 cases, 0 differ. Fixed vectors from it are in `verify.ts`, so CI needs no import. Period bounds were not compared case by case.
+- `verify.ts` on two separate fresh seeds: 249 passed, 0 failed. `race-check.ts`: all scenes pass.
+- The new attack cases were run against the previous version of the migration: they fail there.
+- Parity with `packages/shared/src/payroll.ts`: commission 6000, split 3000, due 6000, tiers 3000, rule overlap 840, rule choice 2400
+  cases and period bounds for 9857 dates (648 periods), 0 differ. Fixed vectors are in `verify.ts`, so CI needs no import.
 - API integration suite on this schema: 27 files, 441 tests passed, 1 expected fail, 1 todo.
-- `pnpm typecheck`, `pnpm lint` (0 errors, existing warnings), `prisma validate`. `prisma migrate diff` shows only the drift already on `main` (`webhook_events`, `payment_anomalies`).
-- Not run: E2E (no API or screens yet), Neon.
+- `pnpm typecheck`, `pnpm lint` (0 errors, existing warnings), `prisma validate`. `prisma migrate diff` shows only the drift already on
+  `main` (`webhook_events`, `payment_anomalies`).
+- Not run: E2E locally (CI runs it), Neon.
 
 ## Contract changes
 None to `packages/shared`. Readings chosen where the design was silent (`docs/PAYROLL.md` not edited):
-1. The snapshot is taken at the first build that sees the job as earned, not the instant it turns PAID. No trigger was added to the payment path, so a crew or manager change in between is included.
+1. What a job pays on is frozen when it becomes DONE (people, roles, rates, service, first finish time). The money snapshot is still made
+   at the first build that sees the job as paid, from those facts. No trigger was added to the payment path.
 2. "Earned" also needs received payments to have reached the invoice total once.
-3. Manager commission goes to the city's active managers at snapshot time, and only for a job that had a cleaner or subcontractor on it.
+3. Manager commission goes to the city's active managers at the job's first DONE, and only for a job that had a cleaner or subcontractor
+   on it. A reopen never re-reads them, and "no manager" stays none. Crew are replaced by a new DONE only while nothing is computed or
+   approved, and each person keeps the role and rate first recorded for that job.
 4. A CITY_MANAGER cannot act on any manager's statement (P7); an ADMIN does.
 5. A rule already in force is frozen except its end, even if unused.
 6. The role CHECK on rules is `NOT VALID`, so a database holding the old SUBCONTRACTOR rule still migrates. Nothing matches that rule.
@@ -60,7 +78,9 @@ None to `packages/shared`. Readings chosen where the design was silent (`docs/PA
 - security: `handoffs/2026-12-26-db-to-security-phase4c-payroll.md`.
 
 ## Risks
-- The first build on an existing database picks up every past PAID job not yet on a statement. If some were already paid outside the system, they need negative adjustments.
-- Rule choice follows `completedAt`, so whoever can edit that date can change which rule applies to a job not yet snapshotted.
+- Cut-over: crew not yet paid for work finished before the migration must be paid outside the app, or by an adjustment on a later statement.
+- Once commission is computed or a line approved, someone added to a reopened job is never paid for it automatically and no warning
+  says so; a manager adds an adjustment.
+- An assignment added at the very moment the job is finished may be missed by the capture, so that person is not paid automatically.
 - A refund does not take the city lock. One that lands during an approval is deducted on the next run.
 - A soft-deleted job gets no new or changed subcontractor line.

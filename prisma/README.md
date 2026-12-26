@@ -233,3 +233,13 @@ functions are the only writers and compute every amount. Approved statements and
 The function signatures and error codes are in `handoffs/2026-12-26-db-to-backend-phase4c-payroll.md`.
 The seed builds its pay history through the same functions (`seed-payroll.ts`).
 
+**Pay facts.** When a job becomes DONE a trigger records what it pays on (`job_pay_facts`, `job_pay_people`): the first time it
+was ever DONE (which chooses the rule), its service, the crew with role, lead flag and standard rate, and the city's active
+managers. Pay is computed from these, never from live roles, memberships, finish time or service. The app role cannot read or
+write them, cannot change the finish time or service of a finished job, cannot change its crew, and can never move an
+assignment to another person, job or city.
+
+**Cut-over.** Jobs already DONE or PAID when the migration runs are listed in `job_pay_cutover`. They get no facts and are
+never paid by this system, also not after a reopen: they were settled outside the app. A database seeded before this migration
+therefore has no pay to show until it is reseeded.
+

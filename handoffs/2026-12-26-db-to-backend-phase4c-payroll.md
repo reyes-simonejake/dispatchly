@@ -45,7 +45,12 @@ The custom `PC...` codes need mapping in `apps/api/src/common/db-errors.ts`; unm
 3. **Audit:** the functions and triggers already audit build, adjustment, approval, payment, rule and payout changes.
 4. `job_assignments.payoutMinor` is refused (PC010) for every writer once it is on an approved statement, including removing and re-adding the person with another amount.
 5. Reads of runs, statements, lines and warnings are plain SELECTs under RLS. STAFF and SUBCONTRACTOR see only their own approved rows there, but those rows carry more than `MyPayStatement`, so do not serve them.
-6. A build can remove an empty draft of another period, and removes statements that no longer have any line: a statement id from an old draft may be gone (PC006 or 42501).
+6. **Pay facts are frozen when a job becomes DONE.** For the app role: a supplied `completedAt` on the move to DONE is replaced by
+   the database time; `completedAt` and `serviceId` cannot change on a DONE or PAID job; crew cannot be added, removed or re-led on a
+   DONE or PAID job; an assignment's `jobId`, `userId`, `companyId` and `cityId` never change. Each refusal is 42501. The current API
+   already does none of these (`job_closed` comes first), so 42501 can only surface if a job is finished between the check and the write.
+7. Jobs finished before the migration are never paid (no pay facts), and do not appear in warnings. The screens should not promise otherwise.
+8. A build can remove an empty draft of another period, and removes statements that no longer have any line: a statement id from an old draft may be gone (PC006 or 42501).
 
 **Acceptance:** every `Phase4cProblemCode` is reachable through the API, and no API path sends an amount other than an adjustment or a subcontractor's agreed amount.
 **Link:** `roles/db/reports/2026-12-26-phase4c-payroll.md`
