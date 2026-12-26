@@ -16,7 +16,7 @@ import {
   Timer,
   UserCheck,
 } from "lucide-react";
-import type { InvoiceStatus } from "@dispatchly/shared";
+import type { InvoiceStatus, PayStatus } from "@dispatchly/shared";
 import { formatDuration } from "@/lib/format";
 import { useNow } from "@/lib/use-now";
 import { cn } from "@/lib/utils";
@@ -116,3 +116,10 @@ export function SlaStatus({ dueAt, urgent = true }: { dueAt: string; urgent?: bo
   if (minutes <= 5) return <Status tone="atRisk" icon={Timer} label={`Reply in ${formatDuration(minutes)}`} />;
   return <Status tone="normal" icon={Timer} label={`Reply in ${formatDuration(minutes)}`} />;
 }
+
+export const PAY_STATUS: Record<PayStatus, Spec> = {
+  DRAFT: { label: "Needs approval", tone: "atRisk", icon: FilePen },
+  APPROVED: { label: "To be paid", tone: "normal", icon: Clock },
+  PAID: { label: "Paid", tone: "done", icon: BadgeCheck },
+};
+export const PayStatusLabel = ({ status }: { status: PayStatus }) => <Status {...PAY_STATUS[status]} />;
