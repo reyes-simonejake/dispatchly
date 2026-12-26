@@ -3,6 +3,9 @@
  * is the database's own. Per city: earlier half months are approved and paid, the last ended one (16 to 31 May) is a draft to approve.
  * The first city carries the story: an adjustment that leaves a balance to bring forward, a refund deduction, and a subcontractor job
  * with no agreed amount. No PRNG: the bulk data above is untouched.
+ *
+ * Pay facts: every finished job here was moved to DONE by the seed with its crew, roles, rates and city managers already in place, so the
+ * database recorded them then. Those are the facts true at that time; nothing is back-filled.
  */
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { createHash } from "node:crypto";
@@ -95,6 +98,9 @@ export async function seedPayroll(prisma: PrismaClient, companyId: string, admin
      WHERE j."status" IN ('DONE', 'PAID') AND (j."completedAt" AT TIME ZONE 'Asia/Manila')::date BETWEEN ${draft.periodStart}::date AND ${draft.periodEnd}::date
      ORDER BY (j."cityId" = ${story}::uuid) DESC, j."completedAt" DESC, a."id" LIMIT 1`;
   if (!sub) throw new Error("seed: payroll story needs a subcontractor job in the draft period");
+  // (the rate is also removed from that job's pay facts: it was finished while they had none)
+  await prisma.$executeRaw`UPDATE "job_pay_people" p SET "rateMinor" = NULL FROM "job_assignments" a
+    WHERE a."id" = ${sub.assignmentId}::uuid AND p."jobId" = a."jobId" AND p."userId" = a."userId"`;
   await prisma.jobAssignment.update({ where: { id: sub.assignmentId }, data: { payoutMinor: null } });
   await prisma.user.update({ where: { id: sub.userId }, data: { rateMinor: null } });
 
@@ -107,6 +113,7 @@ export async function seedPayroll(prisma: PrismaClient, companyId: string, admin
 
 /** The functions stamp the real clock: pin every time (and the audit ids) so a second seed gives the same rows. Owner only. */
 async function pinTimes(prisma: PrismaClient, anchor: number): Promise<void> {
+  await prisma.$executeRawUnsafe(`UPDATE "job_pay_facts" SET "capturedAt" = "firstDoneAt"`);
   const tables = ["pay_runs", "pay_statements", "pay_lines", "commission_earnings", "commission_rules", "audit_logs"];
   const statementTime = (col: string, days: number) =>
     `(SELECT (r."periodEnd" + ${days})::timestamp AT TIME ZONE 'UTC' + interval '2 hours' FROM "pay_runs" r WHERE r."id" = s."payRunId")`.concat(col);
