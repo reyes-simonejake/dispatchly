@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { IsoDate, IsoDateTime, MAX_PAGE, safeText, Uuid } from "./common.js";
+import { IsoDateTime, MAX_PAGE, safeText, Uuid } from "./common.js";
 import {
   InvoiceStatus,
   PaymentKind,
@@ -7,7 +7,6 @@ import {
   PaymentStatus,
   RefundKind,
   RefundStatus,
-  SelfBillingStatus,
 } from "./enums.js";
 import { computeTotals, CurrencyCode, lineTotalMinor, MAX_MONEY_MINOR, NonNegativeMoney, VAT_RATE_BPS, type Totals } from "./money.js";
 import { Invoice, type QuoteLine } from "./entities.js";
@@ -36,7 +35,7 @@ import { DiscountReason, QuoteLineInput } from "./quotes.js";
  *    (name becomes "Erased customer", contact details and addresses cleared) but keeps every invoice with its number, dates, lines,
  *    amounts, city and payments.
  * 7. Who sees what: ADMIN all cities, CITY_MANAGER own cities. STAFF sees no invoice or payment. SUBCONTRACTOR never sees a customer
- *    invoice, payment or any internal price; they see only their own self-billing invoices (Phase 4c, `SelfBillingInvoice`).
+ *    invoice, payment or any internal price; they see only their own pay statements (payroll.ts, `MyPayStatement`).
  */
 
 /** Owner: backend. Most lines on one invoice (a quote has at most 30; room for a job priced without a quote). */
@@ -363,39 +362,3 @@ export const CreateRefundInput = z.strictObject({
   reason: safeText().pipe(z.string().trim().min(3, "Say why in at least 3 characters.").max(500, "Keep the reason under 500 characters.")),
 });
 export type CreateRefundInput = z.infer<typeof CreateRefundInput>;
-
-// ───────────────────────────── Phase 4c (types only) ─────────────────────────────
-
-/**
- * Owner: backend. Phase 4c, types only (no table yet). One job on a self-billing invoice: what the SUBCONTRACTOR earned for it.
- * Strict: there is no field for the customer price, the invoice total or any other crew, and serialising an object that carries one FAILS.
- */
-export const SelfBillingLine = z.strictObject({
-  jobId: Uuid,
-  jobReference: z.string(),
-  completedAt: IsoDateTime,
-  description: z.string().max(200),
-  payoutMinor: NonNegativeMoney,
-});
-export type SelfBillingLine = z.infer<typeof SelfBillingLine>;
-
-/**
- * Owner: backend. Phase 4c, types only. The invoice the company issues on behalf of a subcontractor for one pay run. The ONLY invoice a
- * SUBCONTRACTOR can read, and only their own (`payeeId` = the user). Strict for the same reason as `CrewJob`.
- */
-export const SelfBillingInvoice = z.strictObject({
-  id: Uuid,
-  number: z.string(),
-  payeeId: Uuid,
-  payRunId: Uuid,
-  cityId: Uuid,
-  status: SelfBillingStatus,
-  currency: CurrencyCode,
-  periodStart: IsoDate,
-  periodEnd: IsoDate,
-  lines: z.array(SelfBillingLine).max(500),
-  totalPayoutMinor: NonNegativeMoney,
-  issuedAt: IsoDateTime.nullable(),
-  paidAt: IsoDateTime.nullable(),
-});
-export type SelfBillingInvoice = z.infer<typeof SelfBillingInvoice>;

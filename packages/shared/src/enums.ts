@@ -72,12 +72,13 @@ export type RefundKind = z.infer<typeof RefundKind>;
 export const RefundStatus = z.enum(["PENDING", "SUCCEEDED", "FAILED"]);
 export type RefundStatus = z.infer<typeof RefundStatus>;
 
-/**
- * Owner: backend. PROPOSED for Phase 4c, NOT in the database yet (types only). State of a self-billing invoice: the statement the company
- * issues ON BEHALF of a subcontractor for the jobs they did in a pay run. DRAFT = pay run not approved; ISSUED = approved; PAID = paid out.
- */
-export const SelfBillingStatus = z.enum(["DRAFT", "ISSUED", "PAID"]);
-export type SelfBillingStatus = z.infer<typeof SelfBillingStatus>;
+/** Owner: backend. DB enum "PayStatus" (Phase 4c). State of one person's pay statement; a run's state is derived from its statements. */
+export const PayStatus = z.enum(["DRAFT", "APPROVED", "PAID"]);
+export type PayStatus = z.infer<typeof PayStatus>;
+
+/** Owner: backend. DB enum "PayLineKind" (Phase 4c). ADJUSTMENT is typed by a person; every other kind is computed. */
+export const PayLineKind = z.enum(["COMMISSION", "REFUND_DEDUCTION", "SUBCONTRACTOR_PAYOUT", "CORRECTION", "ADJUSTMENT", "BROUGHT_FORWARD"]);
+export type PayLineKind = z.infer<typeof PayLineKind>;
 
 /** Owner: backend. DB enum "PayType" (how a staff member or subcontractor is paid). */
 export const PayType = z.enum(["HOURLY", "SALARY", "PER_JOB"]);
