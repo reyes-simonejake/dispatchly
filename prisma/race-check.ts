@@ -34,6 +34,13 @@
  * Rows are committed and removed with the owner-only opt-in afterwards (the invoice counter advances; payment_anomalies and webhook_events
  * rows made here stay, they are append-only records: reseed the throwaway database afterwards).
  *
+ * Scene 5 (commission and pay runs, 20261226000100), on the seeded draft run of one city, signed in as the ADMIN:
+ *   5a: two sessions build the same run at once: the second waits on the city lock; no line is doubled and every total stays.
+ *   5b: two sessions approve the same statement at once: one succeeds, the other waits and is refused (PC007); one number, one set of lines.
+ *   5c: a customer refund commits while an approval is open: the approval stands, and the next run deducts exactly the matching share.
+ *   5d: a refund commits first: approving with the total seen before it is refused (PC006) and nothing is approved.
+ *   After each, no job has more on approved statements than its share. Rows stay (approved pay is a legal record): reseed afterwards.
+ *
  * Scene 1 detail. Without a lock, session 2 cannot see B (uncommitted) and the exclusion constraint skips B (it has an override): A and B both commit and
  * overlap with no reason on A. With the lock, session 2 waits, then sees B and fails with SQLSTATE 23P01.
  */
@@ -304,9 +311,91 @@ async function main() {
       console.log(ok4e ? "OK: re-opening an expired link and its late completion never deadlock and never credit twice" : "FAIL: expired re-open vs late completion");
       if (!ok4e) process.exitCode = 1;
     } finally { await cleanup4(); }
+    await payrollRaces(co!.id);
   } finally {
     await cleanup();
     await prisma.$disconnect();
   }
 }
+async function payrollRaces(companyId: string) {
+  const [admin] = (await sql(prisma, `SELECT id FROM users WHERE role = 'ADMIN' AND "companyId" = $1::uuid ORDER BY id LIMIT 1`, companyId)) as { id: string }[];
+  const cities = ((await sql(prisma, `SELECT id FROM cities WHERE "companyId" = $1::uuid`, companyId)) as { id: string }[]).map((c) => c.id);
+  const [run] = (await sql(prisma, `SELECT r.id, r."cityId" FROM pay_runs r JOIN cities c ON c.id = r."cityId" WHERE r.status = 'DRAFT' AND c.slug = 'port-marisol'`)) as { id: string; cityId: string }[];
+  const signIn = async (tx: Tx) => {
+    await sql(tx, `SET LOCAL ROLE dispatchly_app`);
+    await sql(tx, `SELECT set_config('app.company_id', $1, true), set_config('app.user_id', $2, true), set_config('app.role', 'ADMIN', true), set_config('app.city_ids', $3, true)`, companyId, admin!.id, cities.join(","));
+  };
+  /** One session: run the statement as the admin, then keep the transaction open for `holdMs`. */
+  const session = (query: string, holdMs = 0) => prisma.$transaction(async (tx) => {
+    await signIn(tx);
+    await sql(tx, query);
+    if (holdMs) await sleep(holdMs);
+  }, { timeout: 20_000 }).then(() => "committed", (e: Error) => /PC00\d/.exec(e.message)?.[0] ?? `error: ${e.message.slice(0, 160)}`);
+  const pair = async (first: string, second: () => Promise<string>, holdMs = 800) => {
+    const a = session(first, holdMs);
+    await sleep(200);
+    return Promise.all([a, second()]);
+  };
+  const buildSql = (start: string) => `SELECT app_pay_run_build('${run!.cityId}'::uuid, '${start}'::date)::text`;
+  const shape = async () => JSON.stringify(await sql(prisma, `SELECT s."userId", s."netMinor", count(l.id)::int n, sum(l."amountMinor")::int t FROM pay_statements s JOIN pay_lines l ON l."statementId" = s.id WHERE s."payRunId" = $1::uuid GROUP BY s.id ORDER BY 1`, run!.id));
+  const overpaid = async () => Number(((await sql(prisma, `SELECT count(*) n FROM commission_earnings e WHERE (SELECT sum(l."amountMinor") FROM pay_lines l JOIN pay_statements s ON s.id = l."statementId" AND s.status <> 'DRAFT' WHERE l."jobId" = e."jobId" AND l."userId" = e."userId") NOT BETWEEN 0 AND e."shareMinor"`))[0] as { n: bigint }).n);
+  const report = (ok: boolean, good: string, bad: string) => { console.log(ok ? `OK: ${good}` : `FAIL: ${bad}`); if (!ok) process.exitCode = 1; };
+
+  const before = await shape();
+  const b = await pair(buildSql("2026-05-16"), () => session(buildSql("2026-05-16")));
+  const after = await shape();
+  console.log(`5a build vs build: ${b.join(", ")}`);
+  report(b.every((x) => x === "committed") && after === before, "two builds at once leave one line per job", "a concurrent build changed the run");
+
+  /** Draft statements with a commission line whose invoice still has its single payment untouched. */
+  const targets = (await sql(prisma, `SELECT DISTINCT ON (s.id) s.id, s."netMinor" net, s."userId", l."jobId", i.id "invoiceId", p.id "paymentId", p."amountMinor" amount
+      FROM pay_statements s JOIN pay_lines l ON l."statementId" = s.id AND l.kind = 'COMMISSION'
+      JOIN invoices i ON i."jobId" = l."jobId" AND i.status = 'PAID' JOIN payments p ON p."invoiceId" = i.id AND p.status = 'SUCCEEDED' AND p."refundedMinor" = 0 AND p."amountMinor" = i."totalMinor"
+     WHERE s."payRunId" = $1::uuid ORDER BY s.id, l."jobId"`, run!.id)) as { id: string; net: number; userId: string; jobId: string; invoiceId: string; paymentId: string; amount: number }[];
+  const own = targets.filter((t, i) => targets.findIndex((x) => x.invoiceId === t.invoiceId) === i);  // crew mates share an invoice
+  if (own.length < 3) throw new Error("payroll race: the seed needs three draft statements with their own paid job");
+  const [one, two, three] = own as [typeof targets[number], typeof targets[number], typeof targets[number]];
+  const approveSql = (t: { id: string; net: number }) => `SELECT app_pay_statement_approve('${t.id}'::uuid, ${t.net})::text`;
+
+  const c = await pair(approveSql(one), () => session(approveSql(one)));
+  const [num] = (await sql(prisma, `SELECT count(*)::int n FROM audit_logs WHERE entity = 'pay_statement' AND "entityId" = $1`, one.id)) as { n: number }[];
+  console.log(`5b approve vs approve: ${c.join(", ")}; approvals recorded ${num!.n}`);
+  report(c[0] === "committed" && c[1] === "PC007" && num!.n === 1 && (await overpaid()) === 0, "the second approval waits and is refused", "approve vs approve");
+
+  const refundHalf = (t: typeof one) => prisma.$transaction(async (tx) => {
+    await sql(tx, `INSERT INTO refunds (id, "companyId", "cityId", "paymentId", status, "amountMinor", reason, "succeededAt") SELECT gen_random_uuid(), "companyId", "cityId", id, 'SUCCEEDED', ${Math.floor(t.amount / 2)}, 'race check', now() FROM payments WHERE id = $1::uuid`, t.paymentId);
+    await sql(tx, `UPDATE payments SET "refundedMinor" = ${Math.floor(t.amount / 2)} WHERE id = $1::uuid`, t.paymentId);
+    await sql(tx, `SELECT pay_recompute_invoice($1::uuid, $2::uuid)::text`, t.invoiceId, companyId);
+  }, { timeout: 20_000 }).then(() => "committed", (e: Error) => `error: ${e.message.slice(0, 160)}`);
+
+  const d = await pair(approveSql(two), () => refundHalf(two), 800);
+  // approve whatever is left of the run, then the next period must take the refunded share back, once
+  for (const s of (await sql(prisma, `SELECT id, "netMinor" net FROM pay_statements WHERE "payRunId" = $1::uuid AND status = 'DRAFT' AND id <> $2::uuid AND "missingAmountCount" = 0`, run!.id, three.id)) as { id: string; net: number }[]) {
+    await session(buildSql("2026-05-16"));
+    const [now] = (await sql(prisma, `SELECT "netMinor" net FROM pay_statements WHERE id = $1::uuid`, s.id)) as { net: number }[];
+    if (now) await session(approveSql({ id: s.id, net: now.net }));
+  }
+  const e5 = await (async () => {
+    const seen = three.net;
+    const r = await refundHalf(three);
+    const a = await session(approveSql({ id: three.id, net: seen }));
+    const [s] = (await sql(prisma, `SELECT status::text s FROM pay_statements WHERE id = $1::uuid`, three.id)) as { s: string }[];
+    return { r, a, status: s!.s };
+  })();
+  console.log(`5d refund then approve: refund ${e5.r}, approve ${e5.a}, statement ${e5.status}`);
+  report(e5.r === "committed" && e5.a === "PC006" && e5.status === "DRAFT", "a stale total is refused", "approve after a refund");
+  const [fresh] = (await sql(prisma, `SELECT id FROM pay_statements WHERE id = $1::uuid`, three.id)) as { id: string }[];
+  if (fresh) {
+    await session(buildSql("2026-05-16"));
+    const [now] = (await sql(prisma, `SELECT "netMinor" net FROM pay_statements WHERE id = $1::uuid`, three.id)) as { net: number }[];
+    await session(approveSql({ id: three.id, net: now!.net }));
+  }
+  const nextBuild = await session(buildSql("2026-06-01"));
+  const [ded] = (await sql(prisma, `SELECT count(*)::int n, coalesce(sum(l."amountMinor"), 0)::int t,
+        (SELECT pay_due_minor(e."shareMinor", i."totalMinor", i."paidMinor") - e."shareMinor" FROM commission_earnings e JOIN invoices i ON i."jobId" = e."jobId" AND i.status <> 'VOID' WHERE e."jobId" = $1::uuid AND e."userId" = $2::uuid) want
+      FROM pay_lines l WHERE l."jobId" = $1::uuid AND l."userId" = $2::uuid AND l.kind = 'REFUND_DEDUCTION'`, two.jobId, two.userId)) as { n: number; t: number; want: number }[];
+  console.log(`5c refund during approval: approve ${d[0]}, refund ${d[1]}; next build ${nextBuild}, deductions ${ded!.n} of ${ded!.t} (want ${ded!.want})`);
+  report(d[0] === "committed" && d[1] === "committed" && nextBuild === "committed" && ded!.n === 1 && ded!.t === ded!.want && (await overpaid()) === 0, "the refund is deducted once on the next run", "refund during approval");
+}
+
 main().catch((e) => { console.error(e); process.exit(1); });
