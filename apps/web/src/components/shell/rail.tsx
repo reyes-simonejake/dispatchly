@@ -8,11 +8,16 @@ import { useSession } from "@/lib/session";
 import { useTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
+/* On a short window the islands pack tighter, so the screens never run into the utilities. */
+const SHORT_ISLAND = "[@media(max-height:820px)]:p-1.5";
+const SHORT_LIST = "[@media(max-height:820px)]:gap-0.5";
+const SHORT_BUTTON = "[@media(max-height:820px)]:size-9";
+
 /** A white pill island holding a vertical group of 40px round buttons, 8px apart. */
 function RailGroup({ label, children, className, tour }: { label: string; children: React.ReactNode; className?: string; tour?: string }) {
   return (
-    <nav aria-label={label} data-tour={tour} className={cn("rounded-full glass p-2", className)}>
-      <ul className="flex flex-col items-center gap-2">{children}</ul>
+    <nav aria-label={label} data-tour={tour} className={cn("rounded-full glass p-2", SHORT_ISLAND, className)}>
+      <ul className={cn("flex flex-col items-center gap-2", SHORT_LIST)}>{children}</ul>
     </nav>
   );
 }
@@ -21,7 +26,8 @@ function RailLink({ item }: { item: NavItem }) {
   const { persona } = useSession();
   const { pathname } = useLocation();
   const label = labelFor(item, persona.role);
-  const active = pathname === item.path || pathname.startsWith(`${item.path}/`);
+  // A manager reaches their own pay from the Pay screens, so that item stays lit there.
+  const active = pathname === item.path || pathname.startsWith(`${item.path}/`) || (item.id === "pay" && pathname === "/my-pay");
   return (
     <li>
       <Tooltip>
@@ -32,7 +38,7 @@ function RailLink({ item }: { item: NavItem }) {
             aria-current={active ? "page" : undefined}
             className={iconButtonClass(
               "md",
-              active ? "bg-ink text-ink-foreground" : "text-muted-foreground hover:bg-secondary hover:text-foreground",
+              cn(SHORT_BUTTON, active ? "bg-ink text-ink-foreground" : "text-muted-foreground hover:bg-secondary hover:text-foreground"),
             )}
           >
             <item.icon aria-hidden />
@@ -54,8 +60,8 @@ function ThemeGroup() {
     { value: "dark", label: "Dark theme", icon: Moon },
   ] as const;
   return (
-    <div role="group" aria-label="Theme" className="rounded-full glass p-2">
-      <ul className="flex flex-col items-center gap-2">
+    <div role="group" aria-label="Theme" className={cn("rounded-full glass p-2", SHORT_ISLAND)}>
+      <ul className={cn("flex flex-col items-center gap-2", SHORT_LIST)}>
         {options.map(({ value, label, icon: Icon }) => {
           const on = resolved === value;
           return (
@@ -72,7 +78,7 @@ function ThemeGroup() {
                     }}
                     className={iconButtonClass(
                       "md",
-                      on ? "bg-background text-foreground ring-1 ring-border ring-inset" : "text-muted-foreground hover:bg-secondary hover:text-foreground",
+                      cn(SHORT_BUTTON, on ? "bg-background text-foreground ring-1 ring-border ring-inset" : "text-muted-foreground hover:bg-secondary hover:text-foreground"),
                     )}
                   >
                     <Icon aria-hidden />
@@ -102,7 +108,7 @@ export function Rail({ onOpenPalette, onShortcuts, onTour }: { onOpenPalette: ()
   const utility = items.filter((i) => i.group === "utility");
   return (
     <aside className="sticky top-6 hidden h-[calc(100svh-7.5rem)] min-h-[30rem] w-14 shrink-0 flex-col items-center justify-between md:flex">
-      <div className="flex flex-col items-center gap-3">
+      <div className="flex flex-col items-center gap-3 [@media(max-height:820px)]:gap-2">
         <ThemeGroup />
         <RailGroup label="Main" tour="nav">
           {main.map((item) => (
@@ -121,7 +127,7 @@ export function Rail({ onOpenPalette, onShortcuts, onTour }: { onOpenPalette: ()
                 <DropdownMenuTrigger
                   aria-label="Help"
                   data-tour="help"
-                  className={iconButtonClass("md", "text-muted-foreground hover:bg-secondary hover:text-foreground data-[state=open]:bg-secondary")}
+                  className={iconButtonClass("md", cn(SHORT_BUTTON, "text-muted-foreground hover:bg-secondary hover:text-foreground data-[state=open]:bg-secondary"))}
                 >
                   <CircleHelp aria-hidden />
                 </DropdownMenuTrigger>
