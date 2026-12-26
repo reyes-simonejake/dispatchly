@@ -1,6 +1,6 @@
 # Commission and pay runs design (Phase 4c)
 
-**Owner:** role-backend. **Status:** design, 2026-12-26. The contract and the pure rules are in `packages/shared/src/payroll.ts`, with unit tests. The `commission_rules` table exists. Nothing else below is built yet.
+**Owner:** role-backend. **Status:** design, 2026-12-26. The contract and the pure rules are in `packages/shared/src/payroll.ts`, with unit tests. The database is in migration `20261226000100_payroll_pay_runs` and the API in `apps/api/src/payroll`.
 
 **Inputs:** SPEC 4.5, 4.10 and rules 5 and 6; demo step 8; `docs/PHASES.md` Phase 4.
 
@@ -97,7 +97,14 @@ new line = due now - everything already on APPROVED or PAID statements
 | `POST /pay-statements/:id/adjustments`, `DELETE .../adjustments/:lineId` | Draft only |
 | `POST /pay-statements/:id/approve`, `POST /pay-statements/:id/mark-paid` | Move a statement forward |
 | `GET /me/pay-statements` | A person's own approved statements |
-| `PUT /jobs/:id/assignments/:userId/payout` | Set a subcontractor's agreed amount (no endpoint sets this today) |
+| `PUT /jobs/:id/assignments/:userId/payout` | Set or clear a subcontractor's agreed amount |
+| `GET /jobs/:id/payouts` | The subcontractors on a job, their agreed amount, and whether it is locked |
+
+- `POST /pay-runs` answers 201 for a new draft and 200 for a recalculated one. Every change to a statement answers with the whole statement.
+- `/commission-rules`, `/me/pay-statements` and `/jobs/:id/payouts` return plain arrays; `/pay-runs` returns `{ items, total }`.
+- Adding an adjustment needs an `Idempotency-Key`.
+- When approval is refused with `pay_run_changed`, the draft has already been recalculated: reload it.
+- `canAct` is false on the caller's own statement, and for a CITY_MANAGER on any manager's (P7). Acting anyway is a 403.
 
 ## 8. Order of work
 
