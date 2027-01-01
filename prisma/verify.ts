@@ -2075,6 +2075,102 @@ async function main() {
     });
   });
 
+  await check("schedule checks follow the caller's cities: detail for own cities, otherwise only 'not available'; the booking rule is unchanged", async () => {
+    await rolledBack(async (tx) => {
+      const [out] = await q<{ id: string }>(tx, `SELECT u.id FROM users u JOIN user_cities uc ON uc."userId" = u.id WHERE u.role = 'STAFF' AND uc."cityId" = $1::uuid AND NOT EXISTS (SELECT 1 FROM user_cities x WHERE x."userId" = u.id AND x."cityId" = $2::uuid) ORDER BY u.id LIMIT 1`, oc.id, sa.id);
+      const pOut = out!.id;
+      await exec(tx, `INSERT INTO user_cities ("companyId", "userId", "cityId") VALUES ($1::uuid, $2::uuid, $3::uuid) ON CONFLICT DO NOTHING`, co.id, pA, oc.id);
+      await exec(tx, `UPDATE users SET "workingHours" = NULL WHERE id = ANY($1::uuid[])`, [pA, pOut]);
+      const ocJob = async (n: number, h: number, mins: number) => {
+        await exec(tx, `INSERT INTO jobs (id, "companyId", "cityId", "serviceId", "customerId", "addressId", "scheduledStart", "scheduledEnd", "updatedAt")
+          SELECT $1::uuid, a."companyId", a."cityId", $2::uuid, a."customerId", a.id, $3::timestamptz, $3::timestamptz + make_interval(mins => $4::int), now() FROM addresses a WHERE a."cityId" = $5::uuid ORDER BY a.id LIMIT 1`, F(n), svcId, iso(h), mins, oc.id);
+        return F(n);
+      };
+      const assignSql = (job: string, user: string, city = sa.id) => `INSERT INTO job_assignments (id, "companyId", "cityId", "jobId", "userId") VALUES (gen_random_uuid(), '${co.id}', '${city}', '${job}', '${user}')`;
+      const checkSql = (user: string, a: number, b: number, exclude = "NULL") => `SELECT kind, "refId" r, "startsAt" s, "endsAt" e FROM app_schedule_check('${user}', '${sa.id}', '${iso(a)}', '${iso(b)}', ${exclude})`;
+      const ask = (user: string, a: number, b: number, exclude = "NULL") => q<{ kind: string; r: string | null; s: Date; e: Date }>(tx, checkSql(user, a, b, exclude));
+      const refusal = async (sql: string) => {
+        await exec(tx, "SAVEPOINT m");
+        const text = await q(tx, sql).then(() => "succeeded", (e) => String((e as Error).message));
+        await exec(tx, "ROLLBACK TO SAVEPOINT m");
+        return text;
+      };
+      const mine = await newJob(tx, 1, 20, 60);
+      const there = await ocJob(2, 1, 120);
+      const thereOut = await ocJob(3, 1, 120);
+      await exec(tx, assignSql(there, pA, oc.id));
+      await exec(tx, assignSql(thereOut, pOut, oc.id));
+      await exec(tx, assignSql(mine, pA));
+      const wanted = await newJob(tx, 4, 2, 30);
+      const later = await newJob(tx, 5, 30, 30);
+      const quiet = (text: string, job: string) => text.includes("23P01") && text.includes("not available") && !text.includes(job) && !/\d{4}-\d\d-\d\d \d\d:/.test(text);
+      const asMgr = async () => { await exec(tx, "RESET ROLE"); await as(tx, "CITY_MANAGER", ctxMgrSA); };
+
+      await asMgr();
+      let rows = await ask(pA, 2, 2.5);
+      assert(rows.length === 1 && rows[0]!.kind === "DOUBLE_BOOKED" && rows[0]!.r === null && rows[0]!.s.toISOString() === iso(2) && rows[0]!.e.toISOString() === iso(2.5), "check: " + js(rows));
+      rows = await ask(pA, 20, 21);
+      assert(rows.length === 1 && rows[0]!.r === mine && rows[0]!.s.toISOString() === iso(20), "own city keeps its detail: " + js(rows));
+      assert((await ask(pA, 40, 41)).length === 0, "free is free");
+      // both at once: the own-city booking with its detail AND the bare row, in the answer and in the override record
+      await exec(tx, "SAVEPOINT mixed_case");
+      await noSession(tx); await exec(tx, "RESET ROLE");
+      const near = await newJob(tx, 8, 4, 30);
+      const span = await newJob(tx, 9, 3, 75);
+      await exec(tx, assignSql(near, pA));
+      await asMgr();
+      const both = await ask(pA, 3, 4.25);
+      assert(both.length === 2 && both.some((x) => x.r === near && x.s.toISOString() === iso(4)) && both.some((x) => x.r === null && x.s.toISOString() === iso(3) && x.e.toISOString() === iso(4.25)), "mixed check: " + js(both));
+      const [mixed] = await q<{ id: string }>(tx, `SELECT app_schedule_override('${span}', '${pA}', '${iso(3)}', '${iso(4.25)}', 'agreed with the customer') AS id`);
+      const [record] = await q<{ c: { kind: string; refId: string | null; startsAt: string }[] }>(tx, `SELECT conflicts c FROM schedule_overrides WHERE id = '${mixed!.id}'`);
+      const entries = record!.c;
+      assert(entries.length === 2 && entries.every((x) => x.kind === "DOUBLE_BOOKED") && entries.some((x) => x.refId === near && Date.parse(x.startsAt) === Date.parse(iso(4))) && entries.some((x) => x.refId === null && Date.parse(x.startsAt) === Date.parse(iso(3))), "mixed record: " + js(entries));
+      await exec(tx, assignSql(span, pA));
+      await exec(tx, "ROLLBACK TO SAVEPOINT mixed_case");
+      const book = await refusal(assignSql(wanted, pA));
+      assert(quiet(book, there), "assign: " + book.slice(0, 300));
+      const move = await refusal(`UPDATE jobs SET "scheduledStart" = '${iso(1)}', "scheduledEnd" = '${iso(2)}' WHERE id = '${mine}'`);
+      assert(quiet(move, there), "reschedule: " + move.slice(0, 300));
+      const own = await refusal(assignSql(await (async () => { await exec(tx, "RESET ROLE"); const j = await newJob(tx, 6, 20.5, 30); await asMgr(); return j; })(), pA));
+      assert(own.includes("23P01") && own.includes(mine) && own.includes("already booked between"), "own city message: " + own.slice(0, 300));
+
+      // someone who works in none of the caller's cities: the same answer whether busy or free
+      await expectFail(tx, "check, not theirs", checkSql(pOut, 2, 2.5), "unknown user");
+      await expectFail(tx, "assign, busy", assignSql(wanted, pOut), "not allowed");
+      await expectFail(tx, "assign, free", assignSql(later, pOut), "not allowed");
+      await expectFail(tx, "a job of another city", assignSql(there, pA), "not allowed");
+      await expectFail(tx, "no such job", `INSERT INTO job_assignments (id, "companyId", "cityId", "jobId", "userId", "slotStart", "slotEnd") VALUES (gen_random_uuid(), '${co.id}', '${sa.id}', '${F(99)}', '${pA}', '${iso(1)}', '${iso(2)}')`, "23503");
+
+      // already on the job being moved: still answered, and still blocked
+      await noSession(tx); await exec(tx, "RESET ROLE");        // the owner, with no signed-in user
+      const held = await newJob(tx, 7, 50, 30);
+      await exec(tx, assignSql(held, pOut));
+      await asMgr();
+      rows = await ask(pOut, 2, 2.5, `'${held}'`);
+      assert(rows.length === 1 && rows[0]!.r === null && rows[0]!.s.toISOString() === iso(2), "current crew: " + js(rows));
+
+      // the override still works and its record carries no detail of the other city
+      const override = async (job: string) => (await q<{ id: string }>(tx, `SELECT app_schedule_override('${job}', '${pA}', '${iso(2)}', '${iso(2.5)}', 'agreed with the customer') AS id`))[0]!.id;
+      const stored = async (id: string) => (await q<{ c: { kind: string; refId: string | null; startsAt: string }[] }>(tx, `SELECT conflicts c FROM schedule_overrides WHERE id = '${id}'`))[0]!.c;
+      const plain = (c: Awaited<ReturnType<typeof stored>>) => c.length === 1 && c[0]!.kind === "DOUBLE_BOOKED" && c[0]!.refId === null && Date.parse(c[0]!.startsAt) === Date.parse(iso(2));
+      await exec(tx, "SAVEPOINT o");
+      const byMgr = await override(wanted);
+      assert(plain(await stored(byMgr)), "manager's record: " + js(await stored(byMgr)));
+      await exec(tx, assignSql(wanted, pA));
+      await exec(tx, "ROLLBACK TO SAVEPOINT o");
+      await exec(tx, "RESET ROLE"); await as(tx, "ADMIN", { companyId: co.id, userId: mgrSA });
+      rows = await ask(pA, 2, 2.5);
+      assert(rows.length === 1 && rows[0]!.r === there && rows[0]!.s.toISOString() === iso(1), "an ADMIN sees it all: " + js(rows));
+      const byAdmin = await override(wanted);
+      assert(plain(await stored(byAdmin)), "ADMIN's record: " + js(await stored(byAdmin)));
+      await exec(tx, assignSql(later, pOut));
+
+      // a manager of both cities sees both
+      await exec(tx, "RESET ROLE"); await as(tx, "CITY_MANAGER", { companyId: co.id, userId: mgrSA, cityIds: [sa.id, oc.id] });
+      rows = await ask(pA, 1, 1.5);
+      assert(rows.length === 1 && rows[0]!.r === there, "both cities: " + js(rows));
+    });
+  });
   console.log("\nPhase 3: job state machine and the DONE rule");
   await check("a job moves SCHEDULED -> IN_PROGRESS -> DONE -> PAID one step at a time; skipping, going back, a reopen by crew and a cancel without a reason are refused", async () => {
     await rolledBack(async (tx) => {
