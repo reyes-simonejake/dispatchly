@@ -289,7 +289,7 @@ test.describe("a partner team's amount", () => {
 
     await actions(page).getByRole("link", { name: "Set it on the pay run" }).click();
     await expect(page.getByText("Blocks approval")).toBeVisible();
-    await page.getByRole("button", { name: `Set the amount for Silangan Crew on ${missing.jobReference}` }).click();
+    await page.getByRole("button", { name: `Set amount for Silangan Crew on ${missing.jobReference}` }).click();
     const form = dialog(page, `Amount for ${missing.jobReference}`);
     await form.getByRole("button", { name: "Save amount" }).click();
     await expect(form).toContainText("Enter the amount in pesos.");
@@ -306,7 +306,7 @@ test.describe("a partner team's amount", () => {
     await page.goto(`/jobs?open=${missing.jobId}`);
     const sheet = page.getByRole("dialog");
     await expect(sheet).toContainText(`${peso(123_450)} agreed`);
-    await sheet.getByRole("button", { name: "Change the amount for Silangan Crew" }).click();
+    await sheet.getByRole("button", { name: "Change amount for Silangan Crew" }).click();
     const change = dialog(page, `Amount for ${missing.jobReference}`);
     await change.getByLabel("Agreed amount (₱)").fill("2000");
     await change.getByRole("button", { name: "Save amount" }).click();
@@ -314,14 +314,14 @@ test.describe("a partner team's amount", () => {
     await expect(sheet).toContainText(`${peso(200_000)} agreed`);
 
     // "Use standard rate": they have none, so the amount is missing again and approval is blocked again.
-    await sheet.getByRole("button", { name: "Change the amount for Silangan Crew" }).click();
+    await sheet.getByRole("button", { name: "Change amount for Silangan Crew" }).click();
     await change.getByRole("button", { name: "Use standard rate" }).click();
-    await expect(page.getByText("Silangan Crew gets their standard rate for this job")).toBeVisible();
-    await expect(sheet).toContainText("Standard rate per job");
+    await expect(page.getByText("No agreed amount for Silangan Crew on this job")).toBeVisible();
+    await expect(sheet).toContainText("No agreed amount");
     await openStatement(page, sub.id, sub.userName);
     await expect(actions(page).getByRole("button", { name: /^Approve / })).toBeDisabled();
     await page.goto(`/jobs?open=${missing.jobId}`);
-    await sheet.getByRole("button", { name: "Change the amount for Silangan Crew" }).click();
+    await sheet.getByRole("button", { name: "Change amount for Silangan Crew" }).click();
     await change.getByLabel("Agreed amount (₱)").fill("2,000.00");
     await change.getByRole("button", { name: "Save amount" }).click();
     await expect(change).toBeHidden();
@@ -370,7 +370,7 @@ test.describe("commission rules", () => {
 
     // The clock is frozen, so the rule started at this very instant: a minute later it can be stopped "today".
     await page.clock.setFixedTime(new Date("2026-12-07T11:31:00+08:00"));
-    await page.getByRole("button", { name: "Set the end of the rule for Cleaners, any cleaning" }).click();
+    await page.getByRole("button", { name: "End rule for Cleaners, any cleaning" }).click();
     const end = dialog(page, "Stop this rule?");
     await end.getByLabel("Stops from").fill("2026-12-01");
     await expect(end.getByRole("button", { name: "Stop the rule" }), "a rule cannot stop in the past").toBeDisabled();
@@ -398,11 +398,10 @@ test.describe("commission rules", () => {
     await expect(page.getByRole("region", { name: "Starting later" }).getByRole("listitem").filter({ hasText: peso(25_000) })).toContainText("Starts Feb 1, 2027");
   });
 
-  // Defect (roles/qa/reports/2026-12-26-phase4c-pay.md, W1): for a rule that has not started, the earliest date offered is its
-  // start day, which the same form then calls invalid: the dialog opens with an error and a dead button.
-  test.fail("the end dialog of a rule that starts later opens with a date it accepts", async ({ page }) => {
+  // Was a defect (roles/qa/reports/2026-12-26-phase4c-pay.md, W1): it opened on the start day, which the same form refuses.
+  test("the end dialog of a rule that starts later opens with a date it accepts", async ({ page }) => {
     await page.goto("/pay/rules");
-    await page.getByRole("button", { name: "Set the end of the rule for Cleaners, Carpet care" }).click();
+    await page.getByRole("button", { name: "End rule for Cleaners, Carpet care" }).click();
     await expect(dialog(page, "Stop this rule?").getByRole("button", { name: "Stop the rule" })).toBeEnabled({ timeout: 3_000 });
   });
 
@@ -413,7 +412,7 @@ test.describe("commission rules", () => {
       await page.goto("/pay/rules");
       await loaded(page.getByRole("region", { name: "In force now" })).toBeVisible();
       await expect(page.getByRole("button", { name: "New rule" })).toHaveCount(0);
-      await expect(page.getByRole("button", { name: /^Set the end of the rule/ })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: /^(End rule|Change end) for/ })).toHaveCount(0);
       await expect(page.getByText("Only the owner can change these.")).toBeVisible();
       const res = await call(page, "POST", "/api/v1/commission-rules", "aurelia", { serviceId: null, role: "STAFF", kind: "PERCENT", rateBps: 5000, effectiveFrom: "2027-01-01T00:00:00.000Z" });
       expect(res.status).toBe(403);
@@ -422,7 +421,7 @@ test.describe("commission rules", () => {
 });
 
 interface Mine { netMinor: number; payoutMinor: number; status: string; lines: Record<string, unknown>[] }
-const MY_KEYS = ["approvedAt", "currency", "id", "lines", "netMinor", "number", "paidAt", "payoutMinor", "periodEnd", "periodStart", "status"];
+const MY_KEYS = ["approvedAt", "cityName", "currency", "id", "lines", "netMinor", "number", "paidAt", "payoutMinor", "periodEnd", "periodStart", "status"];
 const MY_LINE_KEYS = ["amountMinor", "completedAt", "jobReference", "kind", "reason", "serviceName"];
 
 for (const persona of ["staff", "sub"] as const) {
@@ -462,10 +461,6 @@ for (const persona of ["staff", "sub"] as const) {
   });
 }
 
-/** W2 below is pinned on its own, so that everything else axe knows stays enforced. */
-const KNOWN_RULE = "label-content-name-mismatch";
-const scanExceptKnown = async (page: Page) => (await scan(page)).filter((v) => v.rule !== KNOWN_RULE);
-
 test.describe("accessibility and phone width", () => {
   test.describe.configure({ timeout: 120_000 });
 
@@ -495,18 +490,18 @@ test.describe("accessibility and phone width", () => {
           await loaded(screen.ready()).toBeVisible();
           await loaded(page.getByRole("status").filter({ hasText: /^Loading/ })).toHaveCount(0);
           await settled(page);
-          expect.soft(await scanExceptKnown(page), screen.path).toEqual([]);
+          expect.soft(await scan(page), screen.path).toEqual([]);
         }
         await page.goto(all[2]!.path);
         await actions(page).getByRole("button", { name: "Add an adjustment" }).click();
         await expect(page.getByRole("dialog")).toBeVisible();
         await settled(page);
-        expect.soft(await scanExceptKnown(page), "adjustment dialog").toEqual([]);
+        expect.soft(await scan(page), "adjustment dialog").toEqual([]);
         await page.goto(all[4]!.path);
         await page.getByRole("button", { name: "New rule" }).click();
         await page.getByRole("radio", { name: "Steps" }).click();
         await settled(page);
-        expect.soft(await scanExceptKnown(page), "new rule sheet").toEqual([]);
+        expect.soft(await scan(page), "new rule sheet").toEqual([]);
       });
 
       test.describe("crew", () => {
@@ -523,15 +518,15 @@ test.describe("accessibility and phone width", () => {
     });
   }
 
-  // Defect (same report, W2; WCAG 2.5.3 label in name): "Set amount", "End rule", "Change end" and "Change amount" are renamed by an
-  // aria-label that does not contain the words on the button, so someone using voice control cannot press what they read.
-  test.fail("button names on the run and rules screens contain the words on the button", async ({ page }) => {
+  // Was a defect (same report, W2; WCAG 2.5.3 label in name): someone using voice control must be able to press what they read.
+  test("button names on the run and rules screens contain the words on the button", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
     const all = await screens(page);
     for (const screen of [all[1]!, all[4]!]) {
       await page.goto(screen.path);
       await loaded(screen.ready()).toBeVisible();
       await settled(page);
-      expect.soft((await scan(page)).filter((v) => v.rule === KNOWN_RULE), screen.path).toEqual([]);
+      expect.soft((await scan(page)).filter((v) => v.rule === "label-content-name-mismatch"), screen.path).toEqual([]);
     }
   });
 
