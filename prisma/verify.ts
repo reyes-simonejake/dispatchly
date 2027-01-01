@@ -2112,6 +2112,21 @@ async function main() {
       rows = await ask(pA, 20, 21);
       assert(rows.length === 1 && rows[0]!.r === mine && rows[0]!.s.toISOString() === iso(20), "own city keeps its detail: " + js(rows));
       assert((await ask(pA, 40, 41)).length === 0, "free is free");
+      // both at once: the own-city booking with its detail AND the bare row, in the answer and in the override record
+      await exec(tx, "SAVEPOINT mixed_case");
+      await noSession(tx); await exec(tx, "RESET ROLE");
+      const near = await newJob(tx, 8, 4, 30);
+      const span = await newJob(tx, 9, 3, 75);
+      await exec(tx, assignSql(near, pA));
+      await asMgr();
+      const both = await ask(pA, 3, 4.25);
+      assert(both.length === 2 && both.some((x) => x.r === near && x.s.toISOString() === iso(4)) && both.some((x) => x.r === null && x.s.toISOString() === iso(3) && x.e.toISOString() === iso(4.25)), "mixed check: " + js(both));
+      const [mixed] = await q<{ id: string }>(tx, `SELECT app_schedule_override('${span}', '${pA}', '${iso(3)}', '${iso(4.25)}', 'agreed with the customer') AS id`);
+      const [record] = await q<{ c: { kind: string; refId: string | null; startsAt: string }[] }>(tx, `SELECT conflicts c FROM schedule_overrides WHERE id = '${mixed!.id}'`);
+      const entries = record!.c;
+      assert(entries.length === 2 && entries.every((x) => x.kind === "DOUBLE_BOOKED") && entries.some((x) => x.refId === near && Date.parse(x.startsAt) === Date.parse(iso(4))) && entries.some((x) => x.refId === null && Date.parse(x.startsAt) === Date.parse(iso(3))), "mixed record: " + js(entries));
+      await exec(tx, assignSql(span, pA));
+      await exec(tx, "ROLLBACK TO SAVEPOINT mixed_case");
       const book = await refusal(assignSql(wanted, pA));
       assert(quiet(book, there), "assign: " + book.slice(0, 300));
       const move = await refusal(`UPDATE jobs SET "scheduledStart" = '${iso(1)}', "scheduledEnd" = '${iso(2)}' WHERE id = '${mine}'`);

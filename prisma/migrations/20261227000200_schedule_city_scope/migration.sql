@@ -98,7 +98,7 @@ BEGIN
                       WHERE x."jobId" = p_exclude_job AND x."userId" = u."id" AND x."companyId" = app_company_id() AND app_city_ok(x."cityId")));
   IF NOT FOUND THEN RAISE EXCEPTION 'unknown user' USING ERRCODE = 'invalid_parameter_value'; END IF;
 
-  -- detail for the caller's cities; otherwise one row that repeats the asked range and says only "not available"
+  -- detail for the caller's cities, plus one row for anything else: it repeats the asked range and says only "not available"
   RETURN QUERY
     WITH busy AS (
       SELECT a."jobId" AS job, a."slotStart" AS s, a."slotEnd" AS e, coalesce(app_city_ok(a."cityId"), false) AS mine
@@ -109,7 +109,7 @@ BEGIN
     ), answer AS (
       SELECT b.job, b.s, b.e FROM busy b WHERE b.mine
       UNION ALL
-      SELECT NULL::uuid, p_start, p_end WHERE EXISTS (SELECT 1 FROM busy) AND NOT EXISTS (SELECT 1 FROM busy b WHERE b.mine)
+      SELECT NULL::uuid, p_start, p_end WHERE EXISTS (SELECT 1 FROM busy b WHERE NOT b.mine)
     )
     SELECT 'DOUBLE_BOOKED'::text, n.job, n.s, n.e FROM answer n ORDER BY n.s;
   RETURN QUERY
