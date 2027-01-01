@@ -1,7 +1,9 @@
-import { keepPreviousData, queryOptions } from "@tanstack/react-query";
+import type { PayStatus } from "@dispatchly/shared";
+import { infiniteQueryOptions, keepPreviousData, queryOptions } from "@tanstack/react-query";
 import { crm, referenceFromApi } from "./crm";
 import { p3 } from "./phase3";
 import { p4 } from "./phase4";
+import { MY_PAY_PAGE_SIZE, p4c } from "./phase4c";
 import { p4b, type PaymentFilters, type ReconciliationFilters } from "./phase4b";
 import { api, type Scope } from "./index";
 import type { DashboardRange } from "./types";
@@ -144,4 +146,23 @@ export const queries = {
   photoUrl: (personaId: string, jobId: string, photoId: string) =>
     queryOptions({ queryKey: [personaId, "photo-url", photoId], queryFn: ({ signal }) => p3.photos.url(jobId, photoId, { signal }), staleTime: 4 * 60_000, gcTime: 0, retry: 1 }),
   settings: (personaId: string) => queryOptions({ queryKey: [personaId, "settings"], queryFn: api.settings.get }),
+  /* Pay (Phase 4c). Everything sits under [persona, "pay"], so one invalidation refreshes runs, statements and my pay. */
+  commissionRules: (personaId: string) => queryOptions({ queryKey: [personaId, "pay", "rules"], queryFn: ({ signal }) => p4c.rules.list({ signal }) }),
+  payRuns: (s: QueryScope, filters: { status?: PayStatus; page: number; pageSize: number }) =>
+    queryOptions({
+      queryKey: [s.personaId, "pay", "runs", scopeKey(s), filters],
+      queryFn: ({ signal }) => p4c.runs.list({ cityId: s.cityId ?? undefined, ...filters }, { signal }),
+      placeholderData: (previous, previousQuery) => (previousQuery?.queryKey[0] === s.personaId ? previous : undefined),
+    }),
+  payRun: (personaId: string, runId: string) => queryOptions({ queryKey: [personaId, "pay", "run", runId], queryFn: ({ signal }) => p4c.runs.get(runId, { signal }) }),
+  payStatement: (personaId: string, statementId: string) =>
+    queryOptions({ queryKey: [personaId, "pay", "statement", statementId], queryFn: ({ signal }) => p4c.statements.get(statementId, { signal }) }),
+  myPay: (personaId: string) =>
+    infiniteQueryOptions({
+      queryKey: [personaId, "pay", "mine"],
+      queryFn: ({ pageParam, signal }) => p4c.mine(pageParam, { signal }),
+      initialPageParam: 1,
+      getNextPageParam: (last, _all, page) => (last.length < MY_PAY_PAGE_SIZE ? undefined : page + 1),
+    }),
+  jobPayouts: (personaId: string, jobId: string) => queryOptions({ queryKey: [personaId, "payouts", jobId], queryFn: ({ signal }) => p4c.payouts.list(jobId, { signal }) }),
 };

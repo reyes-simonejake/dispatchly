@@ -31,10 +31,12 @@ async function signIn(who: string, name: string) {
 }
 
 const P = { customer: id("c9", 1), address: id("ad", 1), lead: id("1e", 1), price: id("b1", 1), customerB: id("c9", 2) };
-// Mon 2026-12-21 10:00-12:00 Manila (all-day working hours on the fixtures)
-const D1 = "2026-12-21";
-const D2 = "2026-12-22";
-const D3 = "2026-12-23";
+// Next Monday 10:00-12:00 Manila (all-day working hours on the fixtures). Never a fixed date: the crew list only reaches CREW_LOOKBACK_DAYS back.
+const MONDAY = Date.now() + (((8 - new Date().getUTCDay()) % 7) || 7) * 86_400_000;
+const day = (n: number) => new Date(MONDAY + n * 86_400_000).toISOString().slice(0, 10);
+const D1 = day(0);
+const D2 = day(1);
+const D3 = day(2);
 const START = `${D1}T02:00:00.000Z`;
 const END = `${D1}T04:00:00.000Z`;
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32)]);

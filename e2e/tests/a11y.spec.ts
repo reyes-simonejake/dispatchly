@@ -1,5 +1,5 @@
-import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
+import { scan, settled } from "../fixtures/axe";
 import type { PersonaKey } from "../fixtures/personas";
 import { expect, test } from "../fixtures/test";
 
@@ -72,32 +72,6 @@ const SCREENS: Screen[] = [
     },
   },
 ];
-
-/** A scan with a readable failure message: rule, impact, and the first few offending nodes. */
-async function scan(page: Page) {
-  const results = await new AxeBuilder({ page })
-    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
-    .analyze();
-  return results.violations.map((v) => ({
-    rule: v.id,
-    impact: v.impact,
-    help: v.help,
-    nodes: v.nodes.length,
-    targets: v.nodes.slice(0, 3).map((n) => n.target.join(" ")),
-  }));
-}
-
-/**
- * Axe reads computed colours, so a scan taken while an element is mid-fade (or before the web font swaps in)
- * can report a contrast failure that is gone a frame later. Wait until fonts are loaded and no animation or
- * transition is running, then scan. This is a state wait, not a sleep.
- */
-async function settled(page: Page) {
-  await page.evaluate(() => document.fonts.ready);
-  await expect
-    .poll(() => page.evaluate(() => document.getAnimations().filter((a) => a.playState === "running").length))
-    .toBe(0);
-}
 
 async function open(page: Page, screen: Screen, theme: "light" | "dark") {
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: theme });

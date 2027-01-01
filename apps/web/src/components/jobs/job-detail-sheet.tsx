@@ -12,6 +12,7 @@ import { PersonAvatar } from "@/components/common/person-avatar";
 import { Truncate } from "@/components/data-table/cells";
 import { DetailList, DetailSection, DetailSheet, QuickAction } from "@/components/detail-sheet";
 import { JobInvoiceAction } from "@/components/invoices/job-invoice-action";
+import { JobPayouts } from "@/components/pay/job-payouts";
 import { PhotoThumb } from "@/components/photos/photo-thumb";
 import { EmptyState, ErrorState } from "@/components/states/states";
 import { JobStatusLabel } from "@/components/status";
@@ -158,6 +159,7 @@ function Body({ job, detail, lk }: { job: Job; detail: JobDetail; lk: Lookups })
           </ul>
         )}
       </DetailSection>
+      {(persona.role === "ADMIN" || persona.role === "CITY_MANAGER") && detail.assignees.some((a) => a.kind === "SUBCONTRACTOR") ? <JobPayouts jobId={detail.id} jobReference={job.reference} /> : null}
       <DetailSection title="Checklist" action={<span className="text-xs text-muted-foreground nums">{done} of {total} ticked</span>}>
         {total === 0 ? (
           <p className="text-sm text-muted-foreground">No checklist on this job.</p>
