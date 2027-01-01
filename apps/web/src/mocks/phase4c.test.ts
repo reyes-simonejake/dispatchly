@@ -118,6 +118,9 @@ describe("my pay", () => {
     const res = await call("GET", "/me/pay-statements?page=1&pageSize=12", CREW);
     const mine = res.json.map((s: unknown) => MyPayStatement.parse(s));
     expect(mine.length).toBeGreaterThan(1);
+    // She covered a shift in another city, so two payslips share their dates and only the city tells them apart.
+    const twice = mine.filter((s: MyPayStatement) => mine.some((o: MyPayStatement) => o.id !== s.id && o.periodStart === s.periodStart));
+    expect(new Set(twice.map((s: MyPayStatement) => s.cityName))).toEqual(new Set(["Santa Aurelia", "Port Marisol"]));
     expect(JSON.stringify(res.json)).not.toMatch(/basis|rateBps|baseMinor|priceMinor/);
   });
 });

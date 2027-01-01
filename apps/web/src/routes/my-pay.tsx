@@ -24,7 +24,7 @@ const statusWords = (s: MyPayStatement) => (s.status === "PAID" ? `Paid${s.paidA
 function slipOf(s: MyPayStatement, name: string, partner: boolean): SlipProps {
   return {
     title: periodLabel(s.periodStart, s.periodEnd),
-    subtitle: `${name}, ${s.number}`,
+    subtitle: [name, s.cityName, s.number].filter(Boolean).join(", "),
     stamp: s.status === "PAID" ? <PayStatusLabel status="PAID" /> : <Status tone="normal" label="Not paid yet" />,
     netMinor: s.netMinor,
     payoutMinor: s.payoutMinor,
@@ -81,6 +81,7 @@ function MyPayScreen() {
                       )}
                     >
                       <span className="text-xs">{periodLabel(s.periodStart, s.periodEnd)}</span>
+                      {s.cityName ? <span className="text-xs font-medium break-words">{s.cityName}</span> : null}
                       <span className="text-xl font-light nums">{formatMoney(s.payoutMinor)}</span>
                       <span className={cn("text-xs", on ? "opacity-80" : "text-muted-foreground")}>{statusWords(s)}</span>
                     </button>
