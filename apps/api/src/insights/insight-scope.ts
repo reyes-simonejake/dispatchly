@@ -15,6 +15,7 @@ type Filter = Pick<InsightQuery, "serviceId"> & { from: string; to: string };
 
 /**
  * Finished jobs of a period with their value, what is paid of it, and the ad that brought the customer (docs/INSIGHTS.md section 2).
+ * LEFT JOIN the customer: RLS hides one who belongs to another city, and their job here still counts.
  * A job has at most one invoice that is not VOID (invoices_one_live_per_job), so nothing is counted twice.
  */
 export function finishedJobs(companyId: string, cities: string[] | null, q: Filter): Prisma.Sql {
@@ -29,7 +30,7 @@ export function finishedJobs(companyId: string, cities: string[] | null, q: Filt
              CASE WHEN l."id" IS NULL THEN cu."firstTouchCampaignId" ELSE l."campaignId" END AS "campaignId",
              coalesce(l."channel", cu."firstTouchChannel", 'DIRECT') AS "channel", l."gclid", l."fbclid"
       FROM "jobs" j
-      JOIN "customers" cu ON cu."id" = j."customerId"
+      LEFT JOIN "customers" cu ON cu."id" = j."customerId"
       LEFT JOIN "invoices" i ON i."jobId" = j."id" AND i."status" <> 'VOID'
       LEFT JOIN "bookings" b ON b."id" = j."bookingId"
       LEFT JOIN "quotes" q ON q."id" = b."quoteId"

@@ -41,7 +41,14 @@ const sum = <T>(rows: readonly T[], of: (row: T) => number) => rows.reduce((tota
 export class InsightsService {
   constructor(private readonly db: DbContextService) {}
 
+  /** This transaction only: compiling these queries costs more than it saves (10 to 30% on a year of a large company, measured by db). */
+  private async tx() {
+    await this.db.tx.$executeRaw`SET LOCAL jit = off`;
+    return this.db.tx;
+  }
+
   async overview(query: InsightQuery, principal: Principal): Promise<InsightOverview> {
+    const tx = await this.tx();
     const cities = citiesInView(principal, query.cityId);
     const period = { from: query.from, to: query.to };
     const before = previousPeriod(query.from, query.to);
@@ -49,7 +56,7 @@ export class InsightsService {
     const leads = await this.leadGroups(principal.companyId, cities, { ...period, serviceId: query.serviceId });
     const oldJobs = await this.jobGroups(principal.companyId, cities, { ...before, serviceId: query.serviceId });
     const oldLeads = await this.leadGroups(principal.companyId, cities, { ...before, serviceId: query.serviceId });
-    const [waiting] = await this.db.tx.$queryRaw<Array<{ leads: number; late: number }>>`
+    const [waiting] = await tx.$queryRaw<Array<{ leads: number; late: number }>>`
       SELECT count(*)::int AS "leads", (count(*) FILTER (WHERE l."slaDueAt" < now()))::int AS "late" FROM "leads" l
       WHERE l."companyId" = ${principal.companyId}::uuid AND l."deletedAt" IS NULL AND l."status" IN ('NEW', 'ASSIGNED') AND l."firstContactAt" IS NULL
         ${inCities(Prisma.sql`l."cityId"`, cities)} ${query.serviceId ? Prisma.sql`AND l."serviceId" = ${query.serviceId}::uuid` : Prisma.empty}`;
@@ -88,7 +95,7 @@ export class InsightsService {
   }
 
   async campaigns(query: InsightQuery, principal: Principal): Promise<CampaignReport> {
-    const tx = this.db.tx;
+    const tx = await this.tx();
     const cities = citiesInView(principal, query.cityId);
     const jobs = await tx.$queryRaw<CampaignJobs[]>`
       SELECT f."campaignId", f."channel", count(*)::int AS "jobs", coalesce(sum(f."valueMinor"), 0)::float8 AS "revenue"
@@ -167,7 +174,7 @@ export class InsightsService {
   }
 
   async operations(query: InsightQuery, principal: Principal): Promise<OperationsReport> {
-    const tx = this.db.tx;
+    const tx = await this.tx();
     const cities = citiesInView(principal, query.cityId);
     const jobs = await tx.$queryRaw<Array<{ cityId: string; planned: number; cancelled: number; started: number; onTime: number }>>`
       SELECT p."cityId", count(*)::int AS "planned", (count(*) FILTER (WHERE p."cancelled"))::int AS "cancelled",
@@ -195,7 +202,7 @@ export class InsightsService {
   }
 
   async money(query: MoneyInsightQuery, principal: Principal, now = new Date()): Promise<MoneyReport> {
-    const tx = this.db.tx;
+    const tx = await this.tx();
     const cities = citiesInView(principal, query.cityId);
     const owed = await tx.$queryRaw<Array<{ cityId: string; due: string | null; amount: number; invoices: number }>>`
       SELECT i."cityId", ((i."dueAt" AT TIME ZONE ${REPORT_TIME_ZONE})::date)::text AS "due", sum(i."totalMinor"::bigint - i."paidMinor")::float8 AS "amount", count(*)::int AS "invoices"
