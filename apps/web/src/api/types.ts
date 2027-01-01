@@ -127,49 +127,6 @@ export interface StaffMember {
   weeklyHours: number;
 }
 
-/** A figure for the current period and the one before it, for delta chips. */
-export interface PeriodValue {
-  current: number;
-  previous: number | null;
-}
-
-export interface LeadSourceRow {
-  channel: Lead["source"]["channel"];
-  campaign: string | null;
-  leads: number;
-  booked: number;
-  /** null for unpaid channels (website, referral, direct). */
-  spendMinor: Money | null;
-  revenueMinor: Money;
-}
-
-export interface CrewUtilisation {
-  personId: string;
-  bookedHours: number;
-  availableHours: number;
-}
-
-/** The period every dashboard figure covers. */
-export type DashboardRange = "7d" | "30d" | "90d" | "month";
-
-export interface DashboardSummary {
-  range?: DashboardRange;
-  periodLabel: string;
-  previousPeriodLabel: string;
-  revenueMinor: PeriodValue;
-  jobsCompleted: PeriodValue;
-  /** Share of leads created in the period that booked, 0 to 1. */
-  leadToBooking: PeriodValue;
-  medianFirstResponseMinutes: { current: number | null; previous: number | null };
-  openLeads: number;
-  leadsBreachingSla: number;
-  revenueByCity: Array<{ cityId: string; revenueMinor: Money }>;
-  /** Completed-job value per week, oldest first: paid vs still to be paid. */
-  revenueByWeek: Array<{ weekStart: IsoDateTime; paidMinor: Money; unpaidMinor: Money }>;
-  leadSources: LeadSourceRow[];
-  crewUtilisation: CrewUtilisation[];
-}
-
 export type NotificationKind = "SLA_BREACH" | "INVOICE_OVERDUE" | "JOB_DONE" | "LEAD_NEW";
 
 export interface AppNotification {

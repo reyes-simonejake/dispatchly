@@ -1,12 +1,12 @@
-import type { PayStatus } from "@dispatchly/shared";
+import type { InsightQuery, MoneyInsightQuery, PayStatus } from "@dispatchly/shared";
 import { infiniteQueryOptions, keepPreviousData, queryOptions } from "@tanstack/react-query";
 import { crm, referenceFromApi } from "./crm";
+import { insights } from "./insights";
 import { p3 } from "./phase3";
 import { p4 } from "./phase4";
 import { MY_PAY_PAGE_SIZE, p4c } from "./phase4c";
 import { p4b, type PaymentFilters, type ReconciliationFilters } from "./phase4b";
 import { api, type Scope } from "./index";
-import type { DashboardRange } from "./types";
 
 /** Who is asking and for which city: the first two parts of every data key. */
 export interface QueryScope {
@@ -26,28 +26,32 @@ const scopeKey = (s: QueryScope) => ({ city: s.cityId ?? "all" });
 const LIVE_MS = 20_000;
 const INBOX_MS = 10_000;
 
+function report<T>(personaId: string, name: string, q: object, fetch: (signal: AbortSignal) => Promise<T>, every = 60_000) {
+  return queryOptions({
+    queryKey: [personaId, "dashboard", name, q],
+    queryFn: ({ signal }) => fetch(signal),
+    refetchInterval: every,
+    // Keep the old figures on screen while a new period or city loads, so numbers change in place instead of flashing.
+    placeholderData: (previous, previousQuery) => (previousQuery?.queryKey[0] === personaId ? previous : undefined),
+  });
+}
+
 export const queries = {
   personas: () => queryOptions({ queryKey: ["demo", "personas"], queryFn: api.demo.personas, staleTime: Infinity }),
   // Cities, services and people change rarely.
   reference: (personaId: string) =>
     queryOptions({ queryKey: [personaId, "reference"], queryFn: __USE_MOCKS__ ? api.reference : referenceFromApi, staleTime: 5 * 60_000 }),
-  dashboard: (s: QueryScope, range: DashboardRange = "30d") =>
-    queryOptions({
-      queryKey: [s.personaId, "dashboard", { ...scopeKey(s), range }],
-      queryFn: ({ signal }) => api.dashboard.summary(s.cityId, range, { signal }),
-      refetchInterval: LIVE_MS,
-      // Keep the old figures on screen while a new range or city loads, so numbers animate instead of flashing.
-      placeholderData: (previous, previousQuery) => (previousQuery?.queryKey[0] === s.personaId ? previous : undefined),
-    }),
+  /* Reports (Phase 5). All under [persona, "dashboard"], so one invalidation refreshes every figure. */
+  overview: (personaId: string, q: InsightQuery) => report(personaId, "overview", q, (signal) => insights.overview(q, { signal }), LIVE_MS),
+  campaigns: (personaId: string, q: InsightQuery) => report(personaId, "campaigns", q, (signal) => insights.campaigns(q, { signal })),
+  operations: (personaId: string, q: InsightQuery) => report(personaId, "operations", q, (signal) => insights.operations(q, { signal })),
+  moneyOwed: (personaId: string, q: MoneyInsightQuery) => report(personaId, "money", q, (signal) => insights.money(q, { signal })),
   notifications: (s: QueryScope) =>
     queryOptions({
       queryKey: [s.personaId, "notifications", scopeKey(s)],
       queryFn: ({ signal }) => api.notifications.list(s.cityId, { signal }),
       refetchInterval: LIVE_MS,
     }),
-  /** Demo-only rollup rows for the dashboard and "needs attention" screens. */
-  demoLeads: (s: QueryScope) =>
-    queryOptions({ queryKey: [s.personaId, "leads", "demo", scopeKey(s)], queryFn: ({ signal }) => api.leads.list(s.cityId, { signal }), refetchInterval: LIVE_MS }),
   /** The inbox. Polled so new and reassigned inquiries show up on their own. */
   leads: (s: QueryScope) =>
     queryOptions({

@@ -4,8 +4,6 @@ import type {
   AppNotification,
   CompanySettings,
   Customer,
-  DashboardRange,
-  DashboardSummary,
   Job,
   JobStatus,
   Lead,
@@ -42,10 +40,6 @@ export const api = {
     expireReplyTime: (leadId: string) => request<void>(`/api/demo/leads/${encodeURIComponent(leadId)}/expire`, { method: "POST" }),
   },
   reference: ({ signal }: Opts = {}) => request<Reference>("/api/reference", { signal }),
-  dashboard: {
-    summary: (cityId: Scope, range: DashboardRange = "30d", { signal }: Opts = {}) =>
-      request<DashboardSummary>(`/api/dashboard${qs({ cityId, range: range === "30d" ? null : range })}`, { signal }),
-  },
   notifications: {
     list: (cityId: Scope, { signal }: Opts = {}) => request<AppNotification[]>(`/api/notifications${qs({ cityId })}`, { signal }),
     markRead: (ids?: string[]) => request<void>("/api/notifications/read", post({ ids })),

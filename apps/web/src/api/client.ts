@@ -138,6 +138,9 @@ const MESSAGES: Record<string, string> = {
   photo_too_large: "That photo is too big. Photos can be up to 10 MB.",
   photo_limit_reached: "This job already has 40 photos, the most it can hold.",
   photo_not_uploaded: "The photo didn’t finish uploading. Try it again.",
+  campaign_unknown: "Some campaign names in the file aren’t ones we know.",
+  campaign_not_an_ad: "Only paid ads can have a cost.",
+  export_too_large: "That is too many jobs for one file. Choose a shorter period.",
   storage_unavailable: "Photo storage isn’t reachable right now. Try again in a moment.",
 };
 

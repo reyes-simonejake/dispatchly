@@ -2,13 +2,15 @@ import { isInvoiceOverdue, JobStatus, LeadStatus } from "@dispatchly/shared";
 import { delay, http, HttpResponse } from "msw";
 import { z } from "zod";
 import { AddCustomerForm, AddLeadForm, AddStaffForm, CompanySettingsInput } from "@/api/schemas";
-import type { AppNotification, DashboardRange, DashboardSummary, Job, Lead, LeadEvent, MockScenario } from "@/api/types";
+import type { AppNotification, Job, Lead, LeadEvent, MockScenario } from "@/api/types";
 import { contractHandlers } from "./contract";
 import { demoWorkingWindows, phase3Handlers } from "./phase3";
 import { phase4Handlers } from "./phase4";
 import { phase4bHandlers } from "./phase4b";
 import { phase4cHandlers, resetPay } from "./phase4c";
 import { resetP3 } from "./phase3-data";
+import { insightHandlers } from "./insights";
+import { resetAdSpend } from "./insights-data";
 import { getDb, resetDb, save } from "./db";
 import { type Ctx, guarded, inScope, MANAGERS, problem } from "./guard";
 import { recordManual } from "./routing";
@@ -31,102 +33,6 @@ function visibleJobs(ctx: Ctx): Job[] {
 }
 
 const isOpenLead = (l: Lead) => l.status === "NEW" || l.status === "ASSIGNED";
-const median = (values: number[]) => {
-  if (values.length === 0) return null;
-  const sorted = [...values].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  return Math.round(sorted.length % 2 ? (sorted[mid] ?? 0) : ((sorted[mid - 1] ?? 0) + (sorted[mid] ?? 0)) / 2);
-};
-
-const RANGES: Record<DashboardRange, { label: string; previous: string; weeks: number }> = {
-  "7d": { label: "last 7 days", previous: "the 7 days before", weeks: 4 },
-  "30d": { label: "last 30 days", previous: "the month before", weeks: 8 },
-  "90d": { label: "last 90 days", previous: "the 90 days before", weeks: 13 },
-  month: { label: "this month so far", previous: "the same days last month", weeks: 6 },
-};
-const parseRange = (value: string | null): DashboardRange => (value && value in RANGES ? (value as DashboardRange) : "30d");
-
-function buildDashboard(ctx: Ctx, range: DashboardRange = "30d"): DashboardSummary {
-  const db = getDb();
-  const now = Date.now();
-  const monthStart = new Date(now);
-  monthStart.setDate(1);
-  monthStart.setHours(0, 0, 0, 0);
-  // Period length: a fixed number of days, or "this month" from the 1st until now.
-  const length = range === "month" ? Math.max(DAY, now - monthStart.getTime()) : Number.parseInt(range, 10) * DAY;
-  const inPeriod = (iso: string, back: number) => {
-    const t = Date.parse(iso);
-    return t <= now - back * length && t > now - (back + 1) * length;
-  };
-  const jobs = db.jobs.filter((j) => inScope(ctx, j.cityId));
-  const leads = db.leads.filter((l) => inScope(ctx, l.cityId));
-  const completed = (back: number) => jobs.filter((j) => (j.status === "DONE" || j.status === "PAID") && inPeriod(j.startsAt, back));
-  const revenue = (back: number) => completed(back).reduce((s, j) => s + (j.priceMinor ?? 0), 0);
-  const leadsIn = (back: number) => leads.filter((l) => inPeriod(l.createdAt, back));
-  const bookingRate = (back: number) => {
-    const list = leadsIn(back);
-    return list.length === 0 ? 0 : list.filter((l) => l.status === "BOOKED").length / list.length;
-  };
-  const replyMinutes = (back: number) =>
-    median(leadsIn(back).flatMap((l) => (l.firstReplyAt ? [Math.round((Date.parse(l.firstReplyAt) - Date.parse(l.createdAt)) / 60_000)] : [])));
-  const open = leads.filter(isOpenLead);
-
-  const revenueByCity = db.cities
-    .filter((c) => inScope(ctx, c.id))
-    .map((c) => ({ cityId: c.id, revenueMinor: completed(0).filter((j) => j.cityId === c.id).reduce((s, j) => s + (j.priceMinor ?? 0), 0) }));
-
-  const sourceKeys = new Map<string, { channel: Lead["source"]["channel"]; campaign: string | null }>();
-  for (const l of leadsIn(0)) sourceKeys.set(`${l.source.channel}|${l.source.campaign ?? ""}`, { channel: l.source.channel, campaign: l.source.campaign ?? null });
-  const leadSources = [...sourceKeys.values()].map(({ channel, campaign }) => {
-    const rows = leadsIn(0).filter((l) => l.source.channel === channel && (l.source.campaign ?? null) === campaign);
-    const booked = rows.filter((l) => l.status === "BOOKED");
-    // Mock attribution: a typical job value per booking. The real API attributes by job.
-    const revenueMinor = booked.reduce((s, l) => s + (db.jobs.find((j) => j.serviceId === l.serviceId)?.priceMinor ?? 285_000), 0);
-    const spend = db.campaigns.find((c) => c.channel === channel && c.campaign === campaign)?.spendMinor ?? null;
-    // An admin viewing one city sees that city's share of shared campaign spend.
-    const share = ctx.cityId === null ? 1 : 1 / db.cities.length;
-    return { channel, campaign, leads: rows.length, booked: booked.length, spendMinor: spend === null ? null : Math.round(spend * share), revenueMinor };
-  });
-
-  const weekStart = now - 7 * DAY;
-  const crewUtilisation = db.staff
-    .filter((s) => s.kind !== "CITY_MANAGER" && s.active && inScope(ctx, s.cityId))
-    .map((s) => {
-      const hours = db.jobs
-        .filter((j) => j.assigneeId === s.id && j.status !== "CANCELLED" && Date.parse(j.startsAt) > weekStart && Date.parse(j.startsAt) <= now + DAY)
-        .reduce((sum, j) => sum + (Date.parse(j.endsAt) - Date.parse(j.startsAt)) / 3600_000, 0);
-      return { personId: s.id, bookedHours: Math.round(hours * 10) / 10, availableHours: s.weeklyHours };
-    });
-
-  const weeks = RANGES[range].weeks;
-  const revenueByWeek = Array.from({ length: weeks }, (_, i) => {
-    const end = now - (weeks - 1 - i) * 7 * DAY;
-    const start = end - 7 * DAY;
-    const rows = jobs.filter((j) => (j.status === "DONE" || j.status === "PAID") && Date.parse(j.startsAt) > start && Date.parse(j.startsAt) <= end);
-    return {
-      weekStart: new Date(start + DAY).toISOString(),
-      paidMinor: rows.filter((j) => j.status === "PAID").reduce((s, j) => s + (j.priceMinor ?? 0), 0),
-      unpaidMinor: rows.filter((j) => j.status === "DONE").reduce((s, j) => s + (j.priceMinor ?? 0), 0),
-    };
-  });
-
-  return {
-    range,
-    periodLabel: RANGES[range].label,
-    previousPeriodLabel: RANGES[range].previous,
-    revenueMinor: { current: revenue(0), previous: revenue(1) },
-    jobsCompleted: { current: completed(0).length, previous: completed(1).length },
-    leadToBooking: { current: bookingRate(0), previous: bookingRate(1) },
-    medianFirstResponseMinutes: { current: replyMinutes(0), previous: replyMinutes(1) },
-    openLeads: open.length,
-    leadsBreachingSla: open.filter((l) => Date.parse(l.slaDueAt) < now).length,
-    revenueByCity,
-    revenueByWeek,
-    leadSources,
-    crewUtilisation,
-  };
-}
-
 function buildNotifications(ctx: Ctx): AppNotification[] {
   const db = getDb();
   const now = Date.now();
@@ -188,6 +94,7 @@ export const handlers = [
   ...phase4Handlers,
   ...phase4bHandlers,
   ...phase4cHandlers,
+  ...insightHandlers,
 
   // Personas are public in the demo: the role switcher needs them before "login".
   http.get("/api/demo/personas", async () => {
@@ -199,6 +106,7 @@ export const handlers = [
     resetDb();
     resetP3();
     resetPay();
+    resetAdSpend();
     await delay(150);
     return new HttpResponse(null, { status: 204 });
   }),
@@ -212,28 +120,6 @@ export const handlers = [
         .filter((s) => (persona.role === "SUBCONTRACTOR" || persona.role === "STAFF" ? s.id === persona.id : persona.cityId === null || s.cityId === persona.cityId))
         .map(({ id, name }) => ({ id, name, workingWindows: demoWorkingWindows() }));
       return HttpResponse.json({ cities: db.cities, services: db.services, people });
-    }),
-  ),
-
-  http.get(
-    "/api/dashboard",
-    guarded(MANAGERS, (ctx, request) => {
-      const summary = buildDashboard(ctx, parseRange(new URL(request.url).searchParams.get("range")));
-      if (ctx.scenario !== "empty") return HttpResponse.json(summary);
-      const zero = { current: 0, previous: null };
-      return HttpResponse.json({
-        ...summary,
-        revenueMinor: zero,
-        jobsCompleted: zero,
-        leadToBooking: zero,
-        medianFirstResponseMinutes: { current: null, previous: null },
-        openLeads: 0,
-        leadsBreachingSla: 0,
-        revenueByCity: [],
-        revenueByWeek: [],
-        leadSources: [],
-        crewUtilisation: [],
-      } satisfies DashboardSummary);
     }),
   ),
 

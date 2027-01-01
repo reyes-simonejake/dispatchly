@@ -394,6 +394,13 @@ export function createSeed(now: Date = new Date()): MockDb {
     };
   });
 
+  // Some bookings come from the search ads, so the ad report has bookings to show. No random draws, so nothing else moves.
+  leads
+    .filter((l) => l.status === "BOOKED" && l.source.channel !== "GOOGLE_ADS" && l.source.channel !== "META_ADS")
+    .forEach((l, i) => {
+      if (i % 2 === 0) l.source = { channel: "GOOGLE_ADS", campaign: i % 4 === 0 ? "Deep clean, spring" : "End of tenancy, search" };
+    });
+
   const campaigns: CampaignSpend[] = [
     { channel: "GOOGLE_ADS", campaign: "Deep clean, spring", spendMinor: 1_842_650 },
     { channel: "GOOGLE_ADS", campaign: "End of tenancy, search", spendMinor: 1_296_400 },

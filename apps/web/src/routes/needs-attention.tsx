@@ -1,16 +1,15 @@
-import { CheckCircle2, Megaphone } from "lucide-react";
+import { CheckCircle2, Download } from "lucide-react";
 import { useNavigate } from "react-router";
-import type { DashboardSummary } from "@/api/types";
-import { DateCell, IdCell, Missing, MoneyCell, NumberCell, RowActions, TextCell } from "@/components/data-table/cells";
+import { DateCell, IdCell, RowActions, TextCell } from "@/components/data-table/cells";
 import { NeedsYouList } from "@/components/dashboard/needs-you-list";
-import { SourcesList } from "@/components/dashboard/sources-list";
 import { PageRange, Pager } from "@/components/data-table/pager";
 import { EmptyState, ErrorState } from "@/components/states/states";
 import { Status } from "@/components/status";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
-import { formatMoney, formatPercent } from "@/lib/format";
-import { CHANNEL } from "@/lib/labels";
+import { downloadCsv } from "@/lib/csv";
+import { formatDateTime } from "@/lib/format";
 import { useNeedsYou } from "@/lib/use-needs-you";
 import { useUrlPage } from "@/lib/use-url-page";
 import { cn } from "@/lib/utils";
@@ -78,7 +77,7 @@ export function NeedsAttentionTable() {
     );
 
   if (items.length === 0) {
-    const nothingYet = leads.data?.length === 0 && invoices.data?.items.length === 0;
+    const nothingYet = leads.data?.items.length === 0 && invoices.data?.items.length === 0;
     return nothingYet ? (
       <EmptyState size="panel" icon={CheckCircle2} title="Nothing to do yet" description="When someone asks for a cleaning or a payment runs late, it lands here with what to do next." />
     ) : (
@@ -98,7 +97,7 @@ export function NeedsAttentionTable() {
             { label: "No.", width: "6.5rem" },
             { label: "What to do" },
             { label: "Why", width: "11.5rem" },
-            { label: "Since", width: "8.5rem" },
+            { label: "Since", width: "11rem" },
             { label: "Actions", width: "3.5rem", srOnly: true },
           ]}
         >
@@ -131,65 +130,18 @@ export function NeedsAttentionTable() {
           ))}
         </MiniTable>
       </div>
-      <ListFooter label="To-do pages" page={page} />
-    </div>
-  );
-}
-
-export function LeadSourcesTable({ rows }: { rows: DashboardSummary["leadSources"] }) {
-  const sorted = [...rows].sort((a, b) => b.revenueMinor - a.revenueMinor);
-  const page = useUrlPage(sorted, "source", PAGE_SIZE);
-  if (sorted.length === 0)
-    return <EmptyState size="panel" icon={Megaphone} title="No inquiries in this period" description="Once people ask about a cleaning, you will see which ad or referral brought them and what each booking cost." />;
-  return (
-    // The table needs about 52rem for its seven columns; narrower cards get the list.
-    <div className="@container grid gap-3">
-      <div className="@[52rem]:hidden">
-        <SourcesList rows={page.rows} filler={page.filler} />
-      </div>
-      <div className="hidden @[52rem]:block">
-        <MiniTable
-          caption="Where customers found us, last 30 days"
-          head={[
-            { label: "How they found us" },
-            { label: "Asked", align: "right", width: "4.5rem" },
-            { label: "Booked", align: "right", width: "5rem" },
-            { label: "Booked %", align: "right", width: "5.5rem" },
-            { label: "Ad cost", align: "right", width: "7rem" },
-            { label: "Ad cost per booking", align: "right", width: "9.5rem" },
-            { label: "Earned", align: "right", width: "7.5rem" },
-          ]}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-9 rounded-full px-3.5"
+          onClick={() => downloadCsv("needs-you-now.csv", ["Number", "What to do", "City", "Why", "Since"], items.map((it) => [it.ref, it.title, it.city, it.status.label, formatDateTime(it.at)]))}
         >
-          {page.rows.map((r) => (
-            <tr key={`${r.channel}-${r.campaign}`} className="h-14 [&>td]:border-b [&>td]:border-border [&>td]:px-3 last:[&>td]:border-b-0">
-              <td>
-                <TextCell strong primary={CHANNEL[r.channel]} secondary={r.campaign ?? "No ad"} />
-              </td>
-              <td className="text-right">
-                <NumberCell value={r.leads} />
-              </td>
-              <td className="text-right">
-                <NumberCell value={r.booked} />
-              </td>
-              <td className="text-right nums">{r.leads ? formatPercent(r.booked / r.leads) : <Missing label="No inquiries" align="right" />}</td>
-              <td className="text-right">{r.spendMinor === null ? <span className="text-muted-foreground">Free</span> : <MoneyCell minor={r.spendMinor} />}</td>
-              <td className="text-right nums">
-                {r.spendMinor === null ? <Missing label="No ad cost" align="right" /> : r.booked ? formatMoney(Math.round(r.spendMinor / r.booked)) : <span className="font-medium">No bookings yet</span>}
-              </td>
-              <td className="text-right">
-                <MoneyCell minor={r.revenueMinor} />
-              </td>
-            </tr>
-          ))}
-          {page.filler.map((r) => (
-            <tr key={`ghost-${r.channel}-${r.campaign}`} aria-hidden className="invisible h-14">
-              <td colSpan={7} />
-            </tr>
-          ))}
-        </MiniTable>
+          <Download aria-hidden />
+          Download CSV<span className="sr-only"> of the to-do list</span>
+        </Button>
+        <ListFooter label="To-do pages" page={page} />
       </div>
-      <ListFooter label="Source pages" page={page} />
     </div>
   );
 }
-

@@ -1,38 +1,56 @@
 import { useState, type KeyboardEvent, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router";
-import { Bar, BarChart, CartesianGrid, Cell, LabelList, type MouseHandlerDataParam, ReferenceLine, XAxis, YAxis } from "recharts";
-import type { DashboardSummary } from "@/api/types";
+import { Bar, BarChart, CartesianGrid, Cell, type MouseHandlerDataParam, ReferenceLine, XAxis, YAxis } from "recharts";
+import { periodInstants, type InsightOverview } from "@dispatchly/shared";
 import { SwitchPanel } from "@/components/common/switch-panel";
 import { SegmentTabs } from "@/components/data-table/toolbar";
 import { type ChartConfig, ChartContainer, ChartTooltip } from "@/components/ui/chart";
-import { formatMoney, formatMoneyAxis } from "@/lib/format";
-import type { Lookups } from "@/lib/lookups";
-import { undoToast } from "@/lib/optimistic";
-import { useSession } from "@/lib/session";
+import { formatMoney, formatMoneyWhole, formatMoneyAxis, moneyForCsv } from "@/lib/format";
+import { addDays, dayLabel } from "@/lib/insight-period";
 import { cn } from "@/lib/utils";
 import { ChartEmpty } from "@/components/states/states";
 import { LinkButton } from "@/components/link-button";
 import { Card } from "./card";
+import { type Column, ReportTable } from "./report-table";
 
-const DAY = 86_400_000;
 const weekConfig = {
   paidMinor: { label: "Paid", color: "var(--foreground)" },
-  unpaidMinor: { label: "Unpaid", color: "var(--primary)" },
+  unpaidMinor: { label: "Not paid yet", color: "var(--primary)" },
 } satisfies ChartConfig;
-const cityConfig = { revenueMinor: { label: "Earned", color: "var(--foreground)" } } satisfies ChartConfig;
 type Series = keyof typeof weekConfig;
 
 const axisMoney = (v: number) => formatMoneyAxis(v);
-const shortDate = new Intl.DateTimeFormat("en-PH", { day: "numeric", month: "short", timeZone: "UTC" });
 const motionOk = typeof window === "undefined" || !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 interface WeekRow {
+  weekStart: string;
   label: string;
   range: string;
   from: string;
   to: string;
   paidMinor: number;
   unpaidMinor: number;
+  jobs: number;
+}
+
+/** Only the days inside the period count, so the first and last week may be part weeks. */
+function weekRows(report: InsightOverview): WeekRow[] {
+  return report.byWeek.map((w) => {
+    const first = w.weekStart < report.period.from ? report.period.from : w.weekStart;
+    const sunday = addDays(w.weekStart, 6);
+    const last = sunday > report.period.to ? report.period.to : sunday;
+    const { gte, lt } = periodInstants(first, last);
+    return {
+      weekStart: w.weekStart,
+      label: dayLabel(first),
+      range: first === last ? dayLabel(first) : `${dayLabel(first)} to ${dayLabel(last)}`,
+      from: gte,
+      to: lt,
+      paidMinor: w.collectedMinor,
+      unpaidMinor: w.revenueMinor - w.collectedMinor,
+      jobs: w.jobsCompleted,
+    };
+  });
 }
 
 /**
@@ -126,19 +144,9 @@ function LegendToggle({ series, hidden, onToggle }: { series: Series; hidden: bo
   );
 }
 
-function WeekChart({ summary }: { summary: DashboardSummary }) {
+function WeekChart({ rows }: { rows: WeekRow[] }) {
   const navigate = useNavigate();
   const [hidden, setHidden] = useState<Record<Series, boolean>>({ paidMinor: false, unpaidMinor: false });
-  const rows: WeekRow[] = summary.revenueByWeek.map((w) => {
-    const from = Date.parse(w.weekStart) - DAY;
-    return {
-      ...w,
-      label: shortDate.format(new Date(w.weekStart)),
-      range: `${shortDate.format(new Date(w.weekStart))} – ${shortDate.format(new Date(from + 7 * DAY))}`,
-      from: new Date(from).toISOString(),
-      to: new Date(from + 7 * DAY).toISOString(),
-    };
-  });
   const open = (i: number) => {
     const r = rows[i];
     if (r) void navigate(`/jobs?seg=done&from=${encodeURIComponent(r.from)}&to=${encodeURIComponent(r.to)}`);
@@ -162,10 +170,10 @@ function WeekChart({ summary }: { summary: DashboardSummary }) {
           <LegendToggle series="unpaidMinor" hidden={hidden.unpaidMinor} onToggle={() => toggle("unpaidMinor")} />
         </div>
       </div>
-      <Readout hint="Point at a week, or tab here and use the arrow keys. Click or press Enter to see its jobs.">
+      <Readout hint="Click a week, or use the arrow keys and Enter.">
         {activeRow ? (
           <>
-            <span className="font-medium text-foreground">{activeRow.range}</span>: {formatMoney(activeRow.paidMinor)} paid, {formatMoney(activeRow.unpaidMinor)} unpaid. Enter to see these jobs.
+            <span className="font-medium text-foreground">{activeRow.range}</span>: {formatMoney(activeRow.paidMinor)} paid, {formatMoney(activeRow.unpaidMinor)} not paid yet. Enter to see these jobs.
           </>
         ) : null}
       </Readout>
@@ -196,7 +204,7 @@ function WeekChart({ summary }: { summary: DashboardSummary }) {
                   title={`Week of ${r.range}`}
                   rows={[
                     ...(hidden.paidMinor ? [] : [{ label: "Paid", value: r.paidMinor, swatch: "bg-foreground" }]),
-                    ...(hidden.unpaidMinor ? [] : [{ label: "Billed, not paid yet", value: r.unpaidMinor, swatch: "hatch-accent" }]),
+                    ...(hidden.unpaidMinor ? [] : [{ label: "Not paid yet", value: r.unpaidMinor, swatch: "hatch-accent" }]),
                   ]}
                   total={hidden.paidMinor || hidden.unpaidMinor ? undefined : r.paidMinor + r.unpaidMinor}
                   footer="Click to see these jobs"
@@ -215,12 +223,12 @@ function WeekChart({ summary }: { summary: DashboardSummary }) {
           ) : null}
           <Bar dataKey="paidMinor" stackId="r" hide={hidden.paidMinor} fill="var(--color-paidMinor)" radius={hidden.unpaidMinor ? [4, 4, 4, 4] : [0, 0, 4, 4]} stroke="var(--row-bg)" strokeWidth={2} isAnimationActive={motionOk} animationDuration={500} animationEasing="ease-out">
             {rows.map((r, i) => (
-              <Cell key={r.from} fillOpacity={fade(i)} />
+              <Cell key={r.weekStart} fillOpacity={fade(i)} />
             ))}
           </Bar>
           <Bar dataKey="unpaidMinor" stackId="r" hide={hidden.unpaidMinor} fill="url(#hatch-unpaid)" radius={hidden.paidMinor ? [4, 4, 4, 4] : [4, 4, 0, 0]} stroke="var(--row-bg)" strokeWidth={2} isAnimationActive={motionOk} animationDuration={500} animationEasing="ease-out">
             {rows.map((r, i) => (
-              <Cell key={r.from} fillOpacity={fade(i)} />
+              <Cell key={r.weekStart} fillOpacity={fade(i)} />
             ))}
           </Bar>
         </BarChart>
@@ -229,121 +237,55 @@ function WeekChart({ summary }: { summary: DashboardSummary }) {
   );
 }
 
-function CityChart({ summary, lk }: { summary: DashboardSummary; lk: Lookups }) {
-  const { persona, cityScope, setCityScope } = useSession();
-  const navigate = useNavigate();
-  const cities = summary.revenueByCity.map((c) => ({ ...c, name: lk.city(c.cityId) })).sort((a, b) => b.revenueMinor - a.revenueMinor);
-  const top = cities[0]?.cityId;
-  const canScope = persona.cityId === null;
-  const open = (i: number) => {
-    const c = cities[i];
-    if (!c) return;
-    if (!canScope || cityScope === c.cityId) {
-      void navigate("/jobs?seg=done");
-      return;
-    }
-    const before = cityScope;
-    setCityScope(c.cityId);
-    undoToast(`Showing ${c.name} only`, () => setCityScope(before), "Every number on the page now covers this city.");
-  };
-  const focus = useBarFocus(cities.length, open);
-  const activeCity = focus.active === null ? undefined : cities[focus.active];
-  const verb = canScope && cities.length > 1 ? "show only that city" : "see its jobs";
-  return (
-    <div className="flex flex-1 flex-col gap-3 rounded-xl border border-border p-4">
-      <p className="flex items-center gap-1.5 text-xs">
-        <span aria-hidden className="dot-accent size-2.5 rounded-[3px]" />
-        <span className="font-medium">{cities[0]?.name ?? "No city"}</span> <span className="text-muted-foreground">earned the most</span>
-      </p>
-      <Readout hint={`Point at a city, or tab here and use the arrow keys. Click or press Enter to ${verb}.`}>
-        {activeCity ? (
-          <>
-            <span className="font-medium text-foreground">{activeCity.name}</span>: {formatMoney(activeCity.revenueMinor)} earned. Enter to {verb}.
-          </>
-        ) : null}
-      </Readout>
-      <ChartContainer
-        config={cityConfig}
-        role="group"
-        aria-label={`Money by city, ${cities.length} cities. Use the arrow keys to move between cities and Enter to open one.`}
-        className="aspect-auto min-h-56 w-full flex-1 cursor-pointer rounded-lg outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-        {...focus.container}
-      >
-        <BarChart data={cities} margin={{ top: 20, right: 0, left: 0, bottom: 0 }} barCategoryGap="28%" accessibilityLayer={false} {...focus.chart}>
-          <CartesianGrid vertical={false} stroke="var(--border)" />
-          <XAxis dataKey="name" tickLine={false} axisLine={false} tickMargin={8} fontSize={11} interval={0} />
-          <YAxis tickLine={false} axisLine={false} width={44} tickFormatter={axisMoney} fontSize={11} />
-          <ChartTooltip
-            cursor={{ fill: "var(--muted)", radius: 8 }}
-            content={({ active, payload }) => {
-              const c = payload?.[0]?.payload as (typeof cities)[number] | undefined;
-              if (!active || !c) return null;
-              const share = cities.reduce((s, x) => s + x.revenueMinor, 0);
-              return (
-                <TooltipCard
-                  title={c.name}
-                  rows={[{ label: share ? `Earned · ${Math.round((c.revenueMinor / share) * 100)}% of all` : "Earned", value: c.revenueMinor, swatch: c.cityId === top ? "dot-accent" : "bg-foreground" }]}
-                  footer={canScope && cities.length > 1 ? "Click to show only this city" : "Click to see its jobs"}
-                />
-              );
-            }}
-          />
-          {activeCity ? <ReferenceLine y={activeCity.revenueMinor} stroke="var(--foreground)" strokeOpacity={0.55} strokeDasharray="4 4" /> : null}
-          <Bar dataKey="revenueMinor" radius={[4, 4, 4, 4]} isAnimationActive={motionOk} animationDuration={500} animationEasing="ease-out">
-            {cities.map((c, i) => (
-              <Cell
-                key={c.cityId}
-                fill={c.cityId === top ? "var(--primary)" : "var(--foreground)"}
-                fillOpacity={focus.active === null || focus.active === i ? 1 : 0.4}
-                stroke={c.cityId === top ? "var(--foreground)" : undefined}
-                strokeOpacity={0.7}
-                strokeWidth={c.cityId === top ? 1.5 : 0}
-              />
-            ))}
-            <LabelList dataKey="revenueMinor" position="top" offset={6} formatter={(v: unknown) => axisMoney(Number(v))} className="fill-foreground text-[11px]" />
-          </Bar>
-        </BarChart>
-      </ChartContainer>
-    </div>
-  );
-}
+const WEEK_COLUMNS: Column<WeekRow>[] = [
+  { key: "week", header: "Week", width: "31%", cell: (r) => r.range, sort: (r) => r.weekStart, csv: (r) => [r.weekStart, r.range], csvHeader: ["Week starting (Monday)", "Days counted"] },
+  { key: "jobs", header: "Jobs", align: "right", width: "15%", cell: (r) => r.jobs, sort: (r) => r.jobs, csv: (r) => [r.jobs] },
+  { key: "paid", header: "Paid", align: "right", width: "27%", cell: (r) => formatMoneyWhole(r.paidMinor), sort: (r) => r.paidMinor, csv: (r) => [moneyForCsv(r.paidMinor)], csvHeader: ["Paid (PHP)"] },
+  {
+    key: "unpaid",
+    header: "Not paid",
+    align: "right",
+    width: "27%",
+    cell: (r) => formatMoneyWhole(r.unpaidMinor),
+    sort: (r) => r.unpaidMinor,
+    csv: (r) => [moneyForCsv(r.unpaidMinor), moneyForCsv(r.paidMinor + r.unpaidMinor)],
+    csvHeader: ["Not paid yet (PHP)", "Earned (PHP)"],
+  },
+];
 
-export function RevenueChartCard({ summary, lk }: { summary: DashboardSummary; lk: Lookups }) {
+export function RevenueChartCard({ report, periodLabel }: { report: InsightOverview; periodLabel: string }) {
   // Tabs live in the URL so a shared link opens the same view.
   const [params, setParams] = useSearchParams();
-  const view = params.get("revenue") === "city" ? "city" : "week";
-  const hasMoney = summary.revenueByWeek.some((w) => w.paidMinor + w.unpaidMinor > 0) || summary.revenueByCity.some((c) => c.revenueMinor > 0);
-  const setView = (v: "week" | "city") => setParams((p) => (v === "week" ? p.delete("revenue") : p.set("revenue", v), p), { replace: true });
+  const view = params.get("revenue") === "table" ? "table" : "week";
+  const rows = weekRows(report);
+  const hasMoney = rows.some((w) => w.paidMinor + w.unpaidMinor > 0);
+  const setView = (v: "week" | "table") => setParams((p) => (v === "week" ? p.delete("revenue") : p.set("revenue", v), p), { replace: true });
   return (
     <Card
       labelledBy="revenue-chart"
       title="Money coming in"
-      info="What finished jobs earned. Dark is money already paid; striped lime is billed but not paid yet. Taller bars are better. Click a bar to dig in."
-      description={view === "week" ? `Each week for the last ${summary.revenueByWeek.length} weeks.` : `Each city, ${summary.periodLabel}.`}
+      info="What finished jobs were worth, before VAT, on the day they were finished. Dark is money already paid; striped lime is not paid yet. Taller bars are better. Click a bar to see its jobs."
+      description={`Week by week, ${periodLabel}.`}
       className="h-full"
       action={
         <SegmentTabs
-          label="Show money"
+          label="Show money as"
           value={view}
-          onChange={(v) => setView(v as "week" | "city")}
+          onChange={(v) => setView(v as "week" | "table")}
           segments={[
-            { value: "week", label: "By week" },
-            { value: "city", label: "By city" },
+            { value: "week", label: "Chart" },
+            { value: "table", label: "Table" },
           ]}
         />
       }
     >
-      <SwitchPanel value={view} order={["week", "city"]} animateHeight={false} className="flex flex-1 flex-col">
-        {!hasMoney ? (
-          <ChartEmpty
-            title="No money yet"
-            description="Bars appear once your first job is finished and billed."
-            action={<LinkButton to="/jobs" variant="outline" size="sm">See jobs</LinkButton>}
-          />
-        ) : view === "week" ? (
-          <WeekChart summary={summary} />
+      <SwitchPanel value={view} order={["week", "table"]} animateHeight={false} className="flex flex-1 flex-col">
+        {view === "table" ? (
+          <ReportTable dense caption="Money by week" columns={WEEK_COLUMNS} rows={rows} rowKey={(r) => r.weekStart} csvName={`money-by-week-${report.period.from}-to-${report.period.to}.csv`} />
+        ) : !hasMoney ? (
+          <ChartEmpty title="No money yet" description="Bars appear once a job is finished in this period." action={<LinkButton to="/jobs" variant="outline" size="sm">See jobs</LinkButton>} />
         ) : (
-          <CityChart summary={summary} lk={lk} />
+          <WeekChart rows={rows} />
         )}
       </SwitchPanel>
     </Card>
