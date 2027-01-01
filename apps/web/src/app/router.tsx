@@ -24,6 +24,10 @@ export const router = createBrowserRouter([
         children: [
           { index: true, element: <HomeRedirect /> },
           { path: "dashboard", lazy: screen(() => import("@/routes/dashboard")), handle: handle("dashboard") },
+          { path: "dashboard/ads", lazy: screen(() => import("@/routes/ads")), handle: handle("dashboard") },
+          { path: "dashboard/ads/import", lazy: screen(() => import("@/routes/ads-import")), handle: handle("dashboard") },
+          { path: "dashboard/operations", lazy: screen(() => import("@/routes/operations")), handle: handle("dashboard") },
+          { path: "dashboard/money", lazy: screen(() => import("@/routes/money-owed")), handle: handle("dashboard") },
           { path: "today", lazy: screen(() => import("@/routes/today")), handle: handle("today") },
           { path: "today/:jobId", lazy: screen(() => import("@/routes/crew-job")), handle: handle("today") },
           { path: "leads", lazy: screen(() => import("@/routes/leads")), handle: handle("leads") },

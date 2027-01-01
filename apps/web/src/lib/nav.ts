@@ -36,7 +36,7 @@ export interface NavItem {
  * state only: the API enforces the same rules (and RLS backs it).
  */
 export const NAV: readonly NavItem[] = [
-  { id: "dashboard", path: "/dashboard", icon: LayoutDashboard, labels: { ADMIN: "Dashboard", CITY_MANAGER: "Dashboard" }, description: "How the business is doing today, and what needs you." },
+  { id: "dashboard", path: "/dashboard", icon: LayoutDashboard, labels: { ADMIN: "Dashboard", CITY_MANAGER: "Dashboard" }, description: "What the business earns, which ads pay for themselves, and what needs you." },
   { id: "today", path: "/today", icon: Sun, labels: { STAFF: "Today", SUBCONTRACTOR: "Today" }, description: "Your cleanings for today, in order." },
   { id: "leads", path: "/leads", icon: Inbox, labels: { ADMIN: "Inquiries", CITY_MANAGER: "Inquiries" }, description: "People asking about a cleaning. Reply fast: quick replies book more jobs." },
   { id: "quotes", path: "/quotes", icon: FileText, labels: { ADMIN: "Quotes", CITY_MANAGER: "Quotes" }, description: "Prices you have worked out for customers: drafts, sent, and answered." },
@@ -51,7 +51,7 @@ export const NAV: readonly NavItem[] = [
 ];
 
 /** With a real API only these screens have endpoints so far; the demo mock has all of them. */
-export const isConnected = (id: RouteId) => __USE_MOCKS__ || id === "leads" || id === "quotes" || id === "customers" || id === "calendar" || id === "jobs" || id === "today" || id === "invoices" || id === "pay" || id === "mypay";
+export const isConnected = (id: RouteId) => __USE_MOCKS__ || id === "dashboard" || id === "leads" || id === "quotes" || id === "customers" || id === "calendar" || id === "jobs" || id === "today" || id === "invoices" || id === "pay" || id === "mypay";
 /** The real API also lets a cleaner read their own inquiries and their customers. */
 const REAL_ONLY: Partial<Record<RouteId, Partial<Record<Role, string>>>> = { leads: { STAFF: "My inquiries" }, customers: { STAFF: "Customers" }, quotes: { STAFF: "Quotes" } };
 const labelsOf = (item: NavItem) => (__USE_MOCKS__ ? item.labels : { ...item.labels, ...REAL_ONLY[item.id] });
