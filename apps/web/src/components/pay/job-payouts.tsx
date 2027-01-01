@@ -42,7 +42,7 @@ export function JobPayouts({ jobId, jobReference }: { jobId: string; jobReferenc
                   On approved pay, so it can’t change. Adjust their next statement instead.
                 </span>
               ) : (
-                <Button variant="outline" size="sm" aria-label={`Change the amount for ${p.userName}`} onClick={() => setTarget({ jobId, jobReference, userId: p.userId, userName: p.userName, payoutMinor: p.payoutMinor })}>
+                <Button variant="outline" size="sm" aria-label={`Change amount for ${p.userName}`} onClick={() => setTarget({ jobId, jobReference, userId: p.userId, userName: p.userName, payoutMinor: p.payoutMinor })}>
                   Change amount
                 </Button>
               )}

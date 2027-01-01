@@ -31,6 +31,7 @@ function RuleRow({ rule, onEnd }: { rule: CommissionRule; onEnd?: () => void }) 
   const lk = useLookups();
   const terms = termsOf(rule);
   const state = ruleState(rule);
+  const endWords = rule.effectiveTo ? "Change end" : "End rule";
   return (
     <li className="grid gap-x-6 gap-y-2 py-4 sm:grid-cols-[11rem_minmax(0,1fr)_auto] sm:items-center">
       <p className={state === "ended" ? "text-2xl leading-tight font-light text-muted-foreground nums" : "text-2xl leading-tight font-light tracking-[-0.02em] nums"}>{rateHeadline(terms)}</p>
@@ -51,8 +52,8 @@ function RuleRow({ rule, onEnd }: { rule: CommissionRule; onEnd?: () => void }) 
         ) : null}
       </div>
       {onEnd && state !== "ended" ? (
-        <Button variant="outline" size="sm" className="justify-self-start" aria-label={`Set the end of the rule for ${whoWhat(rule, lk)}`} onClick={onEnd}>
-          {rule.effectiveTo ? "Change end" : "End rule"}
+        <Button variant="outline" className="justify-self-start" aria-label={`${endWords} for ${whoWhat(rule, lk)}`} onClick={onEnd}>
+          {endWords}
         </Button>
       ) : null}
     </li>

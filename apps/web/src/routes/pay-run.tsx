@@ -62,7 +62,7 @@ function Warnings({ run }: { run: PayRunDetail }) {
     const statement = statementOf(w.userId);
     if (w.kind === "PAYOUT_AMOUNT_MISSING" && w.userId && w.userId !== persona.id) {
       return (
-        <Button size="sm" variant="ink" aria-label={`Set the amount for ${nameOf(w.userId)} on ${w.jobReference}`} onClick={() => setTarget({ jobId: w.jobId, jobReference: w.jobReference, userId: w.userId as string, userName: nameOf(w.userId), payoutMinor: null })}>
+        <Button variant="ink" aria-label={`Set amount for ${nameOf(w.userId)} on ${w.jobReference}`} onClick={() => setTarget({ jobId: w.jobId, jobReference: w.jobReference, userId: w.userId as string, userName: nameOf(w.userId), payoutMinor: null })}>
           Set amount
         </Button>
       );
