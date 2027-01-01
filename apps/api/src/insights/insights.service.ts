@@ -41,7 +41,7 @@ const sum = <T>(rows: readonly T[], of: (row: T) => number) => rows.reduce((tota
 export class InsightsService {
   constructor(private readonly db: DbContextService) {}
 
-  /** This transaction only: RLS makes Postgres overrate these queries and spend about 900 ms compiling one that runs in 20 (db, Phase 5). */
+  /** This transaction only: compiling these queries costs more than it saves (10 to 30% on a year of a large company, measured by db). */
   private async tx() {
     await this.db.tx.$executeRaw`SET LOCAL jit = off`;
     return this.db.tx;
