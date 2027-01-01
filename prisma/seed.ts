@@ -284,12 +284,13 @@ export async function seed(prisma: PrismaClient): Promise<void> {
   }
 
   // ───────── campaigns and daily spend (90 days) ─────────
+  // Daily costs are sized so the dashboard reads believably: most ads earn back their cost, Port Marisol search only just.
   const campaigns = [
-    { n: "google-search-santa-aurelia", name: "Google Search: Santa Aurelia", ch: "GOOGLE_ADS", city: 0, daily: pesos(1200) },
-    { n: "google-search-port-marisol", name: "Google Search: Port Marisol", ch: "GOOGLE_ADS", city: 1, daily: pesos(1000) },
+    { n: "google-search-santa-aurelia", name: "Google Search: Santa Aurelia", ch: "GOOGLE_ADS", city: 0, daily: pesos(150) },
+    { n: "google-search-port-marisol", name: "Google Search: Port Marisol", ch: "GOOGLE_ADS", city: 1, daily: pesos(150) },
     { n: "google-brand", name: "Google Brand Terms", ch: "GOOGLE_ADS", city: null, daily: pesos(500) },
     { n: "meta-summer-offer", name: "Meta Summer Deep Clean Offer", ch: "META_ADS", city: null, daily: pesos(900) },
-    { n: "meta-retarget", name: "Meta Retargeting", ch: "META_ADS", city: 2, daily: pesos(400) },
+    { n: "meta-retarget", name: "Meta Retargeting", ch: "META_ADS", city: 2, daily: pesos(60) },
     { n: "friends-referral", name: "Neighbour Referral Scheme", ch: "REFERRAL", city: null, daily: 0 },
   ] as const;
   const camp = campaigns.map((c, i) => ({ ...c, id: uid("campaign", i) }));
@@ -532,7 +533,8 @@ export async function seed(prisma: PrismaClient): Promise<void> {
       id: jobId, companyId, cityId: city.id, serviceId: service.id, customerId: customer.id, addressId: customer.addressId, bookingId,
       status: "SCHEDULED", // real status applied after children exist (job status trigger enforces rule 3)
       scheduledStart: at(startsAt), scheduledEnd: at(endsAt),
-      startedAt: finished || jStatus === "IN_PROGRESS" ? at(startsAt + int(0, 10) * MIN) : null,
+      // Most crews start within 10 minutes; a fixed few start later than the 15 minutes "on time" allows (the PRNG is still drawn once per job).
+      startedAt: finished || jStatus === "IN_PROGRESS" ? at(startsAt + int(0, 10) * MIN + (jobN % 7 === 3 && jobN % 4 !== 0 ? 16 * MIN : 0)) : null,
       completedAt: finished ? at(endsAt + int(-10, 25) * MIN) : null,
       onSiteMinutes: finished ? service.mins + int(-15, 30) : null,
       customerConfirmedAt: finished ? at(endsAt + 30 * MIN) : null,
