@@ -5122,7 +5122,7 @@ async function main() {
         `SELECT p.proname AS name, p.prosecdef definer, coalesce(array_to_string(p.proconfig, ';'), '') LIKE '%search_path=public, pg_temp%' AS path,
                 EXISTS (SELECT 1 FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a WHERE a.grantee = 0) pub, has_function_privilege('dispatchly_app', p.oid, 'execute') app
            FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND (p.proname ~ '^app_(pay_|job_payout|my_pay)' OR p.proname ~ '^pay_(commission|share|due|choose|earned|job_earn|job_has|snapshot|pending|carry|totals|run_|gate|statement_gate|audit|tiers)')`);
-      assert(fns.filter((f) => f.name.startsWith("app_")).length === 7, js(fns.map((f) => f.name)));
+      assert(fns.filter((f) => f.name.startsWith("app_")).length === 8, js(fns.map((f) => f.name)));
       for (const f of fns) {
         assert(f.path && !f.pub, `${f.name}: ${js(f)}`);
         assert(f.name.startsWith("app_") ? f.definer && f.app : !f.definer && (f.app === (f.name === "pay_tiers_valid")), `${f.name}: ${js(f)}`);
@@ -5634,6 +5634,128 @@ async function main() {
       assert((await warnings(run.payRunId)).length === 1, "the approved run lost the warning");
       const next = await build(tx, FEB1);
       assert((await warnings(next.payRunId)).length === 0, "listed again after an approved run showed it");
+    });
+
+    // ───── Follow-ups (20261227000100_pay_follow_ups) ─────
+    const payoutsSql = (n: number) => `SELECT "userId" AS user, "payoutMinor" amount, locked FROM app_job_payouts('${J(n)}'::uuid)`;
+    const payouts = (tx: Tx, n: number) => q<{ user: string; amount: number | null; locked: boolean }>(tx, payoutsSql(n));
+    const setRole = async (tx: Tx, user: string, role: string) => { await owner(tx); await exec(tx, `UPDATE users SET role = '${role}' WHERE id = '${user}'`); };
+
+    await scene("SEC-77: app_job_payouts lists a job's subcontractors with the agreed amount and the lock, by the role recorded for the job, else the current one", async (tx) => {
+      await job(tx, 1, { paid: null, crew: [[S1, true], [SUB, false, 50000]] });
+      await job(tx, 2, { paid: null, crew: [[SUB, true]] });
+      await asMgr(tx);
+      assert(js(await payouts(tx, 1)) === js([{ user: SUB, amount: 50000, locked: false }]), js(await payouts(tx, 1)));
+      assert(js(await payouts(tx, 2)) === js([{ user: SUB, amount: null, locked: false }]), "a missing amount is null");
+      await setRole(tx, SUB, "STAFF");
+      await setRole(tx, S1, "SUBCONTRACTOR");
+      await asMgr(tx);
+      assert(js((await payouts(tx, 1)).map((p) => p.user)) === js([SUB]), "the recorded role decides: " + js(await payouts(tx, 1)));
+      // nothing recorded yet (job not finished): the current role
+      await owner(tx);
+      await exec(tx, `INSERT INTO jobs (id, "companyId", "cityId", "serviceId", "customerId", "addressId", "scheduledStart", "scheduledEnd", "updatedAt") VALUES ('${J(3)}', '${co.id}', '${C}', '${svc!.id}', '${CUS}', '${ADR}', now() + interval '400 days', now() + interval '400 days 1 hour', now())`);
+      await exec(tx, assignSql(3, S1));
+      await exec(tx, assignSql(3, SUB));
+      await asAdmin(tx);
+      assert(js((await payouts(tx, 3)).map((p) => p.user)) === js([S1]), "current role when nothing is recorded: " + js(await payouts(tx, 3)));
+      await setRole(tx, SUB, "SUBCONTRACTOR");
+      await setRole(tx, S1, "STAFF");
+      await asAdmin(tx);
+      await q(tx, `SELECT app_job_payout_set('${J(2)}'::uuid, '${SUB}'::uuid, 10)::text`);
+      await approveAll(tx, (await build(tx, JAN1)).payRunId);
+      assert((await payouts(tx, 1))[0]!.locked === true, "approved but not locked");
+    });
+
+    await scene("SEC-77: app_job_payouts is a manager's read of their own city only (a missing or deleted job is 'not allowed'), read only, and takes no lock", async (tx) => {
+      await job(tx, 1, { paid: null, crew: [[SUB, true, 100]] });
+      await job(tx, 2, { paid: null, crew: [[SUB, true, 100]] });
+      await exec(tx, "RESET ROLE");
+      await exec(tx, `UPDATE jobs SET "deletedAt" = now() WHERE id = '${J(2)}'`);
+      const [f] = await q<{ v: string; d: boolean; pub: boolean; app: boolean }>(tx, `SELECT provolatile::text v, prosecdef d, has_function_privilege('public', oid, 'EXECUTE') pub, has_function_privilege('dispatchly_app', oid, 'EXECUTE') app FROM pg_proc WHERE proname = 'app_job_payouts'`);
+      assert(f!.v === "s" && f!.d && !f!.pub && f!.app, js(f));
+      const locks = async () => (await q<{ n: number }>(tx, `SELECT count(*)::int n FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()`))[0]!.n;
+      await asMgr(tx);
+      const before = await locks();
+      assert((await payouts(tx, 1)).length === 1, "the city's manager reads it");
+      assert((await locks()) === before, "the read took a lock");
+      await expectFail(tx, "deleted job", payoutsSql(2), "not allowed");
+      await expectFail(tx, "missing job", payoutsSql(99), "not allowed");
+      const refused: [string, string, object][] = [
+        ["STAFF", "STAFF", { companyId: co.id, userId: S1, cityIds: [C] }],
+        ["SUBCONTRACTOR", "SUBCONTRACTOR", { companyId: co.id, userId: SUB, cityIds: [C] }],
+        ["SYSTEM", "SYSTEM", { companyId: co.id }],
+        ["another city's manager", "CITY_MANAGER", { companyId: co.id, userId: mgrA, cityIds: [cityA.id] }],
+        ["another company's admin", "ADMIN", { companyId: OTHER_CO, userId: OTHER_ADMIN }],
+        ["no user", "ADMIN", { companyId: co.id }],
+      ];
+      for (const [label, role, ctx] of refused) {
+        await who(tx, role, ctx);
+        await expectFail(tx, label, payoutsSql(1), "not allowed");
+      }
+    });
+
+    await scene("SEC-78: only an ADMIN sets the amount of a subcontractor who is now a manager, through the function or a direct write", async (tx) => {
+      await job(tx, 1, { paid: null, crew: [[SUB, true, 100]] });
+      const set = (v: number) => `SELECT app_job_payout_set('${J(1)}'::uuid, '${SUB}'::uuid, ${v})`;
+      const direct = `UPDATE job_assignments SET "payoutMinor" = 300 WHERE "jobId" = '${J(1)}' AND "userId" = '${SUB}'`;
+      await asMgr(tx);
+      await q(tx, `${set(200)}::text`);
+      await setRole(tx, SUB, "CITY_MANAGER");
+      await asMgr(tx);
+      await expectFail(tx, "manager via the function", set(250), "not allowed");
+      await expectFail(tx, "manager, direct write", direct, "not allowed");
+      assert((await payouts(tx, 1))[0]!.amount === 200, "the amount moved");
+      await asAdmin(tx);
+      await q(tx, `${set(400)}::text`);
+      assert((await payouts(tx, 1))[0]!.amount === 400, "the ADMIN could not set it");
+    });
+
+    await scene("SEC-75: the application cannot soft-delete or restore a job that was ever finished; an unfinished one it can; the owner can", async (tx) => {
+      const del = (n: number, v = "now()") => `UPDATE jobs SET "deletedAt" = ${v} WHERE id = '${J(n)}'`;
+      const open = async (n: number, day: number) => {
+        await owner(tx);
+        await exec(tx, `INSERT INTO jobs (id, "companyId", "cityId", "serviceId", "customerId", "addressId", "scheduledStart", "scheduledEnd", "updatedAt") VALUES ('${J(n)}', '${co.id}', '${C}', '${svc!.id}', '${CUS}', '${ADR}', now() + interval '${day} days', now() + interval '${day} days 1 hour', now())`);
+      };
+      await job(tx, 1, { paid: null });
+      await job(tx, 2);                                                              // PAID
+      await open(3, 400);
+      await open(4, 401);
+      await exec(tx, `RESET ROLE`);
+      await exec(tx, `UPDATE jobs SET status = 'IN_PROGRESS', "startedAt" = now() WHERE id = '${J(4)}'`);
+      await exec(tx, `INSERT INTO checklist_items (id, "companyId", "cityId", "jobId", label, done, "doneAt") VALUES (gen_random_uuid(), '${co.id}', '${C}', '${J(4)}', 'Done', true, now())`);
+      await asMgr(tx);
+      await expectFail(tx, "done", del(1), "cannot be deleted");
+      await expectFail(tx, "paid", del(2), "cannot be deleted");
+      await expectFail(tx, "finished and deleted in one statement", `UPDATE jobs SET status = 'DONE', "deletedAt" = now() WHERE id = '${J(4)}'`, "cannot be deleted");
+      await move(tx, 1, "IN_PROGRESS");
+      await expectFail(tx, "reopened", del(1), "cannot be deleted");
+      await expectFail(tx, "admin too", del(2), "cannot be deleted");
+      await exec(tx, del(3));
+      await exec(tx, del(3, "NULL"));
+      await owner(tx);
+      await exec(tx, `RESET ROLE`);
+      await exec(tx, del(2));                                                        // the owner may
+      await asMgr(tx);
+      await expectFail(tx, "restore", del(2, "NULL"), "cannot be deleted");
+    });
+
+    await scene("SEC-76: CREW_CHANGED lists only STAFF and SUBCONTRACTOR, not an ADMIN on the crew", async (tx) => {
+      await job(tx, 1, { paid: null, crew: [[SUB, true, 7000]] });
+      await asAdmin(tx);
+      await approveAll(tx, (await build(tx, JAN1)).payRunId);
+      await asMgr(tx);
+      await move(tx, 1, "IN_PROGRESS");
+      await setRole(tx, S2, "SUBCONTRACTOR");
+      await owner(tx);
+      await exec(tx, `RESET ROLE`);
+      for (const u of [admin!.id, S1, S2]) await exec(tx, assignSql(1, u));
+      await owner(tx);
+      await move(tx, 1, "DONE", `, "completedAt" = '2026-01-20T00:00:00Z'`);
+      await job(tx, 2, { done: "2026-01-20T02:00:00Z", paid: "2026-01-21T00:00:00Z", crew: [[S3, true]] });
+      await asAdmin(tx);
+      const run = await build(tx, JAN16);
+      const got = await q<{ user: string }>(tx, `SELECT "userId" AS user FROM pay_run_warnings WHERE "payRunId" = '${run.payRunId}' AND kind = 'CREW_CHANGED' ORDER BY "userId"`);
+      assert(js(got.map((g) => g.user)) === js([S1, S2]), js(got));
     });
 
     await check("payroll seed: history is approved and paid, the last ended period is a draft, and the story has a refund deduction, an adjustment, a carried balance and a missing amount; totals equal their lines and no job is paid above its share", async () => {
