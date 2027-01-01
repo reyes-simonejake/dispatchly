@@ -50,3 +50,12 @@ it("documents the Phase 4b payment routes and keeps the webhook out of the contr
   expect(paths.some((p) => p.startsWith("/webhooks"))).toBe(false);
   expect(JSON.stringify(res.body.paths["/payments/{id}/refunds"])).toContain("Idempotency-Key");
 });
+
+it("documents the Phase 4c pay routes", async () => {
+  const res = await request(app.getHttpServer()).get("/docs/openapi.json").expect(200);
+  const paths = Object.keys(res.body.paths);
+  for (const p of ["/commission-rules", "/commission-rules/{id}/end", "/pay-runs", "/pay-runs/{id}", "/pay-statements/{id}", "/pay-statements/{id}/adjustments", "/pay-statements/{id}/adjustments/{lineId}", "/pay-statements/{id}/approve", "/pay-statements/{id}/mark-paid", "/me/pay-statements", "/jobs/{id}/payouts", "/jobs/{id}/assignments/{userId}/payout"]) {
+    expect(paths, p).toContain(p);
+  }
+  expect(JSON.stringify(res.body.paths["/pay-statements/{id}/approve"])).toContain("pay_run_changed");
+});
