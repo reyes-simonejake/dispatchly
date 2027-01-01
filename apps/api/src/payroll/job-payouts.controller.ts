@@ -2,8 +2,7 @@ import { Body, Controller, Get, Param, Put } from "@nestjs/common";
 import { ApiBearerAuth, ApiOkResponse, ApiResponse, ApiTags } from "@nestjs/swagger";
 import { JobPayout, SetPayoutInput, Uuid } from "@dispatchly/shared";
 import { z } from "zod";
-import { CurrentPrincipal, Roles } from "../auth/decorators.js";
-import type { Principal } from "../auth/principal.js";
+import { Roles } from "../auth/decorators.js";
 import { AuditExempt } from "../common/audited.js";
 import { problemResponse, zodToOpenApi } from "../common/openapi.js";
 import { PayRunsService } from "./pay-runs.service.js";
@@ -19,8 +18,8 @@ export class JobPayoutsController {
   @Get(":id/payouts")
   @ApiOkResponse({ description: "The subcontractors on the job. `payoutMinor` null = their standard rate per job.", schema: zodToOpenApi(z.array(JobPayout)) })
   @ApiResponse({ status: 404, ...problemResponse("No such job in your scope.") })
-  list(@Param("id", { schema: Uuid }) id: string, @CurrentPrincipal() principal: Principal): Promise<JobPayout[]> {
-    return this.pay.listPayouts(id, principal);
+  list(@Param("id", { schema: Uuid }) id: string): Promise<JobPayout[]> {
+    return this.pay.listPayouts(id);
   }
 
   /** Sets or clears (null) the agreed amount, and recalculates the city's draft pay run. */
