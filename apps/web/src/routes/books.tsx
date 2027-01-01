@@ -15,6 +15,7 @@ import { EmptyState, QueryView } from "@/components/states/states";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { lastDays } from "@/lib/date-range";
+import { patchFilters } from "@/lib/filter-params";
 import { useLookups } from "@/lib/lookups";
 import { MISMATCH_WORDS, STATE_LABEL } from "@/lib/payment-words";
 import { useScope, useSession } from "@/lib/session";
@@ -70,15 +71,12 @@ function BooksScreen() {
   const city = cityScope === null ? params.get("city") : null;
   const page = Math.min(MAX_PAGE, Math.max(1, Number.parseInt(params.get("page") ?? "1", 10) || 1));
 
-  /** Any change of filter starts again at the first page. */
-  const set = (patch: Record<string, string | null>) =>
-    setParams((p) => {
-      p.delete("page");
-      // An empty string is kept: a date box being retyped must not jump back to the default range.
-      for (const [k, v] of Object.entries(patch)) if (v !== null) p.set(k, v);
-      else p.delete(k);
-      return p;
-    }, { replace: true, preventScrollReset: true });
+  /**
+   * Builds on the address bar, not on what this render drew: react-router hands its updater the params of the last render,
+   * so a second change made before the next one would undo the first.
+   */
+  const set = (patch: Record<string, string | null>, unlessSet?: Record<string, string>) =>
+    setParams(() => patchFilters(window.location.search, patch, unlessSet), { replace: true, preventScrollReset: true });
 
   const range = ReconciliationQuery.safeParse({ from, to });
   const rangeProblem = range.success ? null : from && to ? (range.error.issues[0]?.message ?? "Check the dates.") : "Choose both dates.";
@@ -108,7 +106,8 @@ function BooksScreen() {
               label={d.label}
               value={d.value}
               invalid={rangeProblem !== null}
-              onChange={(next) => set({ from: d.id === "from" ? next : from, to: d.id === "to" ? next : to })}
+              // The other date is written down too, if the address has none yet, so a shared link keeps the same range.
+              onChange={(next) => set({ [d.id]: next }, fallback)}
             />
           ))}
         </div>
