@@ -254,7 +254,7 @@ export const PayStatementSummary = z.object({
   payoutMinor: NonNegativeMoney,
   /** Jobs with no agreed subcontractor amount. Above 0 blocks approval (`payout_amount_missing`). */
   missingAmountCount: z.number().int().min(0),
-  /** False on the caller's own statement, whatever their role. */
+  /** May the caller act on it at all (says nothing about its status)? False on their own, and for a CITY_MANAGER on any manager's. */
   canAct: z.boolean(),
 });
 export type PayStatementSummary = z.infer<typeof PayStatementSummary>;
@@ -332,6 +332,13 @@ export type ApprovePayStatementInput = z.infer<typeof ApprovePayStatementInput>;
 /** Owner: backend. `PUT /jobs/:id/assignments/:userId/payout`. Null = use the person's standard rate per job. */
 export const SetPayoutInput = z.strictObject({ payoutMinor: NonNegativeMoney.nullable() });
 export type SetPayoutInput = z.infer<typeof SetPayoutInput>;
+
+/**
+ * Owner: backend. A subcontractor on a job and their agreed amount: `GET /jobs/:id/payouts` (all of them) and the answer of the PUT.
+ * `payoutMinor` null = their standard rate per job applies. `locked` = on an approved statement, so a PUT is 409 `payout_locked`.
+ */
+export const JobPayout = z.object({ userId: Uuid, userName: z.string(), payoutMinor: NonNegativeMoney.nullable(), locked: z.boolean() });
+export type JobPayout = z.infer<typeof JobPayout>;
 
 // ───────────────────────────── my pay (the person themselves) ─────────────────────────────
 
