@@ -10,7 +10,7 @@
 | `GET /insights/campaigns?…` | ADMIN, CITY_MANAGER | Cost, people, bookings and money per ad campaign |
 | `GET /insights/operations?…` | ADMIN, CITY_MANAGER | On time, cancelled, late replies, how busy each person is |
 | `GET /insights/money?cityId` | ADMIN, CITY_MANAGER | What customers owe and how late, pay approved but not paid out. As of now |
-| `POST /insights/ad-spend/import` | ADMIN | Ad costs, up to 200 rows, all or none |
+| `POST /insights/ad-spend/import` | ADMIN | Ad costs, up to 150 rows, all or none |
 | `GET /insights/conversions?from&to&platform` | ADMIN | Paid jobs that began with an ad click, as rows for an upload file |
 
 STAFF and SUBCONTRACTOR get 403 on all of them. The web app turns rows into CSV files with its existing helper, which neutralises spreadsheet formulas.
@@ -31,7 +31,7 @@ STAFF and SUBCONTRACTOR get 403 on all of them. The web app turns rows into CSV 
 | On time | Of jobs planned in the period that started: started at most 15 minutes after the plan |
 | Cancelled | Jobs planned to start in the period that are CANCELLED |
 | Late reply | Leads created in the period that were ever flagged late, were first contacted after the deadline, or are still waiting past it |
-| How busy | Minutes of jobs not cancelled, planned in the period, inside it ÷ weekly working hours plus extra shifts, less approved time off |
+| How busy | Minutes of jobs not cancelled, planned in the period, inside it ÷ weekly working hours plus extra shifts, less approved time off. Every service, even with a service filter; only jobs in the cities in view |
 | Owed | Total − paid of SENT and PART_PAID invoices, **including** VAT. Late is counted from the day after the due day |
 | Pay due | Payout of APPROVED statements |
 
@@ -43,6 +43,7 @@ STAFF and SUBCONTRACTOR get 403 on all of them. The web app turns rows into CSV 
 
 A wrong ROAS is worse than none. `spendMinor` is null, with a reason, when:
 - `NOT_AN_AD`: organic, referral or direct.
+- `NO_CAMPAIGN`: they came from an ad, but the link did not say which one.
 - `SHARED`: a company-wide campaign while looking at one city. Its cost is for every city, so comparing it with one city's money would be wrong. A city manager never sees it: it is the whole company's figure.
 - `BY_SERVICE`: a service filter is on. Costs are stored per campaign, not per service.
 

@@ -131,8 +131,9 @@ export type InsightOverview = z.infer<typeof InsightOverview>;
 /**
  * Why a row has no ad cost. NOT_AN_AD: a free source. SHARED: the ad runs for the whole company, and its cost cannot be split between
  * cities, so it is hidden when looking at one city (and always for a city manager). BY_SERVICE: costs are not recorded per service.
+ * NO_CAMPAIGN: they came from an ad, but the link did not say which one.
  */
-export const NoSpendReason = z.enum(["NOT_AN_AD", "SHARED", "BY_SERVICE"]);
+export const NoSpendReason = z.enum(["NOT_AN_AD", "NO_CAMPAIGN", "SHARED", "BY_SERVICE"]);
 export type NoSpendReason = z.infer<typeof NoSpendReason>;
 
 export const CampaignResult = z.object({
@@ -174,7 +175,7 @@ export const OperationsReport = z.object({
   leads: Count,
   slaBreaches: Count,
   byCity: z.array(z.object({ cityId: Uuid, jobsPlanned: Count, jobsCancelled: Count, jobsStarted: Count, jobsStartedOnTime: Count, leads: Count, slaBreaches: Count })),
-  /** Active crew, busiest first. Minutes, not hours. `availableMinutes` 0 = no working hours set. */
+  /** Active crew, busiest first, whatever the service filter. Minutes, not hours; jobs in the cities in view. `availableMinutes` 0 = no working hours set. */
   crew: z.array(z.object({ userId: Uuid, name: z.string(), bookedMinutes: Count, availableMinutes: Count })),
 });
 export type OperationsReport = z.infer<typeof OperationsReport>;
@@ -195,7 +196,7 @@ export type MoneyReport = z.infer<typeof MoneyReport>;
 // ───────────────────────────── ad costs: import and export ─────────────────────────────
 
 /** Fits the API's 32 KB body. A longer file is sent in parts: sending a row again only replaces it. */
-export const AD_SPEND_IMPORT_MAX_ROWS = 200;
+export const AD_SPEND_IMPORT_MAX_ROWS = 150;
 
 export const AdSpendRow = z.strictObject({
   /** The campaign's `utm_campaign`, as in the ad links. */
