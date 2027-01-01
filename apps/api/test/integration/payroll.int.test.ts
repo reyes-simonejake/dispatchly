@@ -37,9 +37,9 @@ const STAFF_BPS = 1_000, MANAGER_FLAT = 5_001;
 const audits = (entity: string, entityId: string) => owner.auditLog.count({ where: { companyId: F.company, entity, entityId } });
 
 let n = 0;
-/** A job finished on a day of `period`, by this crew (the first one leads). Each on its own hours, so nobody clashes. */
+/** A job finished on a day of `period`, by this crew (the first one leads). Two hours apart, so nobody clashes even with travel time. */
 async function finished(period: { periodStart: string }, crew: string[], city = F.cityA): Promise<string> {
-  const start = new Date(Date.parse(period.periodStart) + DAY + n++ * 3_600_000);
+  const start = new Date(Date.parse(period.periodStart) + DAY + n++ * 7_200_000);
   const at = city === F.cityA ? { customerId: customer, addressId: address } : { customerId: customerB, addressId: addressB };
   const job = await owner.job.create({ data: { companyId: F.company, cityId: city, serviceId: F.svcRegular, ...at, scheduledStart: start, scheduledEnd: new Date(start.getTime() + 3_000_000) } });
   for (const [i, userId] of crew.entries()) await owner.jobAssignment.create({ data: { companyId: F.company, cityId: city, jobId: job.id, userId, isLead: i === 0, slotStart: start, slotEnd: new Date(start.getTime() + 3_000_000) } });
@@ -305,6 +305,27 @@ describe("a pay run from job to payslip", () => {
     expect((await build("mgrA", future.periodStart, F.cityA).expect(422)).body.code).toBe("pay_period_invalid");
     await build("mgrA", today.slice(0, 8) + "02").expect(400);
   });
+});
+
+it("amounts go by the role a person had when the job was done, not the one they have now", async () => {
+  const jobId = await finished(last, [F.sub, F.staffA1]);
+  const url = (userId: string) => `/jobs/${jobId}/assignments/${userId}/payout`;
+  const listed = async () => z.array(JobPayout).parse((await get("mgrA", `/jobs/${jobId}/payouts`).expect(200)).body).map((p) => [p.userId, p.payoutMinor]);
+  const role = (userId: string, r: "STAFF" | "SUBCONTRACTOR" | "CITY_MANAGER") => owner.user.update({ where: { id: userId }, data: { role: r } });
+  try {
+    await role(F.sub, "STAFF"); // SEC-77: still listed, still settable
+    await role(F.staffA1, "SUBCONTRACTOR"); // and this one still is not
+    expect(await listed()).toEqual([[F.sub, null]]);
+    await put("mgrA", url(F.sub), { payoutMinor: 70_000 }).expect(200);
+    await put("mgrA", url(F.staffA1), { payoutMinor: 70_000 }).expect(404);
+    await role(F.sub, "CITY_MANAGER"); // SEC-78: now only an ADMIN sets it
+    await put("mgrA", url(F.sub), { payoutMinor: 71_000 }).expect(404);
+    await put("admin", url(F.sub), { payoutMinor: 72_000 }).expect(200);
+    expect(await listed()).toEqual([[F.sub, 72_000]]);
+  } finally {
+    await role(F.sub, "SUBCONTRACTOR");
+    await role(F.staffA1, "STAFF");
+  }
 });
 
 it("a person who has left the city keeps a readable statement: RLS hides their user row from the manager", async () => {

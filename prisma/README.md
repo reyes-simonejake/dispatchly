@@ -249,3 +249,8 @@ history are the database clock. A person named in pay facts cannot be hard-delet
 never paid by this system, also not after a reopen: they were settled outside the app. A database seeded before this migration
 therefore has no pay to show until it is reseeded.
 
+
+`migrations/20261227000100_pay_follow_ups` (functions and one trigger, DOWN block inside): SEC-75 to SEC-78. New
+`app_job_payouts(job)` (manager read of a job's subcontractors, by the role recorded for the job); only an ADMIN sets the amount of
+someone who is now a manager; the app cannot change `jobs.deletedAt` once a job was ever finished; `CREW_CHANGED` only for STAFF and
+SUBCONTRACTOR.

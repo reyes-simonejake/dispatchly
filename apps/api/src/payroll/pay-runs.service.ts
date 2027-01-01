@@ -165,32 +165,19 @@ export class PayRunsService {
 
   // ───── subcontractor amounts ─────
 
-  async listPayouts(jobId: string, principal: Principal): Promise<JobPayout[]> {
+  /** By the role each person had when the job was done, like the function that sets the amount. A job out of scope is its "not allowed": 404. */
+  async listPayouts(jobId: string): Promise<JobPayout[]> {
     const tx = this.db.tx;
-    const job = await tx.job.findFirst({
-      where: { id: jobId, deletedAt: null },
-      select: { cityId: true, assignments: { where: { user: { role: "SUBCONTRACTOR" } }, select: { userId: true, payoutMinor: true } } },
-    });
-    if (!job || !canAccessCity(principal, job.cityId)) throw notFound("job");
-    return this.toPayouts(tx, jobId, job.assignments);
+    const rows = await tx.$queryRaw<Array<{ userId: string; payoutMinor: number | null; locked: boolean }>>`SELECT "userId", "payoutMinor", "locked" FROM app_job_payouts(${jobId}::uuid)`;
+    const people = await this.people(tx, rows.map((r) => r.userId));
+    return rows
+      .map((r) => ({ userId: r.userId, userName: people.get(r.userId)?.name ?? "Former team member", payoutMinor: r.payoutMinor, locked: r.locked }))
+      .sort((a, b) => a.userName.localeCompare(b.userName) || (a.userId < b.userId ? -1 : 1));
   }
 
   async setPayout(jobId: string, userId: string, input: SetPayoutInput): Promise<JobPayout> {
-    const tx = this.db.tx;
-    await tx.$queryRaw`SELECT app_job_payout_set(${jobId}::uuid, ${userId}::uuid, ${input.payoutMinor}::integer) AS r`;
-    const [payout] = await this.toPayouts(tx, jobId, [{ userId, payoutMinor: input.payoutMinor }]);
-    return payout!;
-  }
-
-  private async toPayouts(tx: Tx, jobId: string, rows: Array<{ userId: string; payoutMinor: number | null }>): Promise<JobPayout[]> {
-    const [people, approved] = await Promise.all([
-      this.people(tx, rows.map((r) => r.userId)),
-      tx.payLine.findMany({ where: { jobId, kind: { in: ["SUBCONTRACTOR_PAYOUT", "CORRECTION"] }, statement: { status: { not: "DRAFT" } } }, select: { userId: true } }),
-    ]);
-    const locked = new Set(approved.map((l) => l.userId));
-    return rows
-      .map((r) => ({ userId: r.userId, userName: people.get(r.userId)?.name ?? "Former team member", payoutMinor: r.payoutMinor, locked: locked.has(r.userId) }))
-      .sort((a, b) => a.userName.localeCompare(b.userName) || (a.userId < b.userId ? -1 : 1));
+    await this.db.tx.$queryRaw`SELECT app_job_payout_set(${jobId}::uuid, ${userId}::uuid, ${input.payoutMinor}::integer) AS r`;
+    return (await this.listPayouts(jobId)).find((p) => p.userId === userId)!;
   }
 
   // ───── my pay ─────
