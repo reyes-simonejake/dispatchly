@@ -272,7 +272,7 @@ describe("a pay run from job to payslip", () => {
   it("My pay: own approved statements only, with no rate, base or price, for every role that earns", async () => {
     const mine = z.array(MyPayStatement).parse((await get("staff1", "/me/pay-statements").expect(200)).body);
     expect(mine).toHaveLength(1);
-    expect(mine[0]).toMatchObject({ id: staff(), status: "APPROVED", ...last });
+    expect(mine[0]).toMatchObject({ id: staff(), status: "APPROVED", cityName: "Fixture A", ...last });
     expect(JSON.stringify(mine)).not.toMatch(/basis|rate|base|shared|jobId|userId/i);
     expect((await get("staff2", "/me/pay-statements").expect(200)).body).toEqual([]); // still a draft
     expect((await get("sub", "/me/pay-statements").expect(200)).body).toHaveLength(1);
@@ -348,4 +348,13 @@ it("one key at the same moment on two cities' statements: one is added, the othe
     expect(both.map((r) => r.status).sort()).toEqual([201, 422]);
     expect(both.find((r) => r.status === 422)!.body.code).toBe("idempotency_key_reused");
   }
+});
+
+it("My pay names the city of each payslip, and still opens one from a city the person has left", async () => {
+  const s = await owner.payStatement.findFirstOrThrow({ where: { cityId: F.cityB, userId: F.staffA3, status: "DRAFT" } });
+  await post("admin", `/pay-statements/${s.id}/approve`, { expectedNetMinor: s.netMinor }).expect(200);
+  const r = await http().post("/auth/login").send({ email: emailOf("Sky Staff Three"), password: PASSWORD, companySlug: F.slug }).expect(200);
+  tokens.staff3 = r.body.accessToken;
+  const mine = z.array(MyPayStatement).parse((await get("staff3", "/me/pay-statements").expect(200)).body);
+  expect(mine).toEqual([expect.objectContaining({ id: s.id, cityName: null })]); // Sky works in city A only
 });

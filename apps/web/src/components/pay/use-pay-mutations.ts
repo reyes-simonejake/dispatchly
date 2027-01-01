@@ -67,7 +67,10 @@ export function usePayMutations() {
   const setPayout = useMutation({
     ...money,
     mutationFn: ({ jobId, userId, payoutMinor }: { jobId: string; userId: string; payoutMinor: number | null }) => p4c.payouts.set(jobId, userId, { payoutMinor }),
-    onSuccess: (saved) => toast.success(saved.payoutMinor === null ? `${saved.userName} gets their standard rate for this job` : `${formatMoney(saved.payoutMinor)} agreed with ${saved.userName}`),
+    onSuccess: (saved) => {
+      if (saved.payoutMinor !== null) toast.success(`${formatMoney(saved.payoutMinor)} agreed with ${saved.userName}`);
+      else toast.success(`No agreed amount for ${saved.userName} on this job`, { description: "Their standard rate is used. If they have none, their pay stays blocked until you set an amount." });
+    },
   });
 
   const createRule = useMutation({

@@ -13,7 +13,7 @@ import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { formatDay } from "@/lib/format";
 import { type Lookups, useLookups } from "@/lib/lookups";
-import { localDay, momentFor, rateExplained, rateHeadline, ROLE_PLURAL, ruleState, termsOf, workedExample, type RuleState } from "@/lib/pay-words";
+import { addDays, localDay, momentFor, rateExplained, rateHeadline, ROLE_PLURAL, ruleState, termsOf, workedExample, type RuleState } from "@/lib/pay-words";
 import { useSession } from "@/lib/session";
 import { useReturnFocus } from "@/lib/use-return-focus";
 import { RouteGate } from "./route-gate";
@@ -31,6 +31,7 @@ function RuleRow({ rule, onEnd }: { rule: CommissionRule; onEnd?: () => void }) 
   const lk = useLookups();
   const terms = termsOf(rule);
   const state = ruleState(rule);
+  const endWords = rule.effectiveTo ? "Change end" : "End rule";
   return (
     <li className="grid gap-x-6 gap-y-2 py-4 sm:grid-cols-[11rem_minmax(0,1fr)_auto] sm:items-center">
       <p className={state === "ended" ? "text-2xl leading-tight font-light text-muted-foreground nums" : "text-2xl leading-tight font-light tracking-[-0.02em] nums"}>{rateHeadline(terms)}</p>
@@ -51,8 +52,8 @@ function RuleRow({ rule, onEnd }: { rule: CommissionRule; onEnd?: () => void }) 
         ) : null}
       </div>
       {onEnd && state !== "ended" ? (
-        <Button variant="outline" size="sm" className="justify-self-start" aria-label={`Set the end of the rule for ${whoWhat(rule, lk)}`} onClick={onEnd}>
-          {rule.effectiveTo ? "Change end" : "End rule"}
+        <Button variant="outline" className="justify-self-start" aria-label={`${endWords} for ${whoWhat(rule, lk)}`} onClick={onEnd}>
+          {endWords}
         </Button>
       ) : null}
     </li>
@@ -74,8 +75,8 @@ function EndForm({ rule, onClose }: { rule: CommissionRule; onClose: () => void 
   const lk = useLookups();
   const { endRule } = usePayMutations();
   // A rule that has not started yet cannot stop before the day after it starts.
-  const starts = localDay(rule.effectiveFrom);
-  const earliest = starts > localDay() ? starts : localDay();
+  const today = localDay();
+  const earliest = momentFor(today) > rule.effectiveFrom ? today : addDays(localDay(rule.effectiveFrom), 1);
   const [day, setDay] = useState(rule.effectiveTo ? localDay(rule.effectiveTo) : earliest);
   const valid = day >= earliest && momentFor(day) > rule.effectiveFrom;
   return (
@@ -96,7 +97,7 @@ function EndForm({ rule, onClose }: { rule: CommissionRule; onClose: () => void 
       <Field data-invalid={!valid}>
         <FieldLabel htmlFor="end-date">Stops from</FieldLabel>
         <Input id="end-date" type="date" min={earliest} value={day} onChange={(e) => setDay(e.target.value)} aria-invalid={!valid} aria-describedby="end-help" />
-        <FieldDescription id="end-help">{valid ? "Choose today to stop it now." : "Choose a date after it starts, today or later."}</FieldDescription>
+        <FieldDescription id="end-help">{!valid ? "Choose a date after it starts, today or later." : earliest === today ? "Choose today to stop it now." : "It has not started yet. The earliest it can stop is the day after it starts."}</FieldDescription>
       </Field>
       {endRule.isError ? (
         <p role="alert" className="rounded-lg bg-muted p-3 text-sm font-medium">

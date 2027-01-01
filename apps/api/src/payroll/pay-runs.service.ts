@@ -183,12 +183,16 @@ export class PayRunsService {
   // ───── my pay ─────
 
   /**
-   * The caller's own approved statements, ONLY through `app_my_pay_statements`: the tables hold more than the person may see (rate, base,
+   * The caller's own approved statements (plus the city's name), ONLY through `app_my_pay_statements`: the tables hold more than the person may see (rate, base,
    * customer price). The strict schema fails closed if the function ever returned an extra field.
    */
   async myStatements(query: PageQuery): Promise<MyPayStatement[]> {
     const offset = (query.page - 1) * query.pageSize;
-    const rows = await this.db.tx.$queryRaw<Array<{ r: unknown }>>`SELECT t.r FROM app_my_pay_statements(NULL::uuid, ${query.pageSize}::integer, ${offset}::integer) AS t(r)`;
-    return rows.map((row) => MyPayStatement.parse(row.r));
+    const tx = this.db.tx;
+    const rows = await tx.$queryRaw<Array<{ r: { id: string } }>>`SELECT t.r FROM app_my_pay_statements(NULL::uuid, ${query.pageSize}::integer, ${offset}::integer) AS t(r)`;
+    // Only the city id comes from the table. Names are read apart: RLS hides a city the person has left.
+    const cityOf = new Map((await tx.payStatement.findMany({ where: { id: { in: rows.map((row) => row.r.id) } }, select: { id: true, cityId: true } })).map((s) => [s.id, s.cityId]));
+    const names = new Map((await tx.city.findMany({ where: { id: { in: [...cityOf.values()] } }, select: { id: true, name: true } })).map((c) => [c.id, c.name]));
+    return rows.map((row) => MyPayStatement.parse({ ...row.r, cityName: names.get(cityOf.get(row.r.id) ?? "") ?? null }));
   }
 }

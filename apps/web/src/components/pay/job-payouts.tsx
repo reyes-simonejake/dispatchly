@@ -34,7 +34,10 @@ export function JobPayouts({ jobId, jobReference }: { jobId: string; jobReferenc
             <li key={p.userId} className="flex flex-wrap items-center justify-between gap-3 text-sm">
               <span className="grid min-w-0 gap-0.5">
                 <span className="truncate font-medium">{p.userName}</span>
-                <span className="text-muted-foreground nums">{p.payoutMinor === null ? "Standard rate per job" : `${formatMoney(p.payoutMinor)} agreed`}</span>
+                <span className="text-muted-foreground nums">
+                  {p.payoutMinor !== null ? `${formatMoney(p.payoutMinor)} agreed` : p.locked ? "Standard rate per job" : "No agreed amount"}
+                </span>
+                {p.payoutMinor === null && !p.locked ? <span className="text-xs text-muted-foreground text-pretty">Their standard rate is used. If they have none, their pay stays blocked until you set an amount.</span> : null}
               </span>
               {p.locked ? (
                 <span className="flex max-w-56 items-start gap-1.5 text-xs text-muted-foreground">
@@ -42,7 +45,7 @@ export function JobPayouts({ jobId, jobReference }: { jobId: string; jobReferenc
                   On approved pay, so it can’t change. Adjust their next statement instead.
                 </span>
               ) : (
-                <Button variant="outline" size="sm" aria-label={`Change the amount for ${p.userName}`} onClick={() => setTarget({ jobId, jobReference, userId: p.userId, userName: p.userName, payoutMinor: p.payoutMinor })}>
+                <Button variant="outline" size="sm" aria-label={`Change amount for ${p.userName}`} onClick={() => setTarget({ jobId, jobReference, userId: p.userId, userName: p.userName, payoutMinor: p.payoutMinor })}>
                   Change amount
                 </Button>
               )}

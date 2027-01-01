@@ -54,7 +54,7 @@ function PayoutForm({ target, onClose }: { target: PayoutTarget; onClose: () => 
         <Field data-invalid={Boolean(errors.amount)}>
           <FieldLabel htmlFor="payout-amount">Agreed amount (₱)</FieldLabel>
           <Input id="payout-amount" inputMode="decimal" autoComplete="off" className="nums" aria-invalid={Boolean(errors.amount)} aria-describedby="payout-help" {...form.register("amount")} />
-          <FieldDescription id="payout-help">Or use the standard rate per job saved for them. If they have none, their pay waits until an amount is set.</FieldDescription>
+          <FieldDescription id="payout-help">Or use their standard rate. If they have none, their pay stays blocked until you set an amount.</FieldDescription>
           <FieldError errors={[errors.amount]} />
         </Field>
       </form>

@@ -473,6 +473,10 @@ function seed(db: MockDb, stamp: string): PayState {
   byDate.filter((j) => j.cityId === "city-santa-aurelia" && localDay(j.endsAt) < last!.periodStart).forEach((job, i) => {
     if (i % 3 === 1) p3.extraCrew[job.id] = [...new Set([...(p3.extraCrew[job.id] ?? []), "usr-fernhollow"])];
   });
+  // Bea covered one shift in Port Marisol, so she has a payslip from each city for the same half month. Commission goes
+  // on the first run after the invoice is paid, so the shift is one paid for by the oldest run, where she has pay too.
+  const cover = byDate.find((j) => j.cityId === "city-port-marisol" && !!chooseCommissionRule(state.rules, { serviceId: j.serviceId, role: "STAFF", completedAt: j.endsAt }) && invoiceOf(j.id)?.status === "PAID" && Date.parse(invoiceOf(j.id)?.paidAt ?? "") < periodEndInstant(older!.periodEnd));
+  if (cover) p3.extraCrew[cover.id] = [...new Set([...(p3.extraCrew[cover.id] ?? []), "usr-rosa"])];
   saveP3();
   const priced = byDate.filter((j) => crewIds(j).includes("usr-fernhollow"));
   const unpriced = priced.filter((j) => Date.parse(j.endsAt) < lastEnd).at(-1);

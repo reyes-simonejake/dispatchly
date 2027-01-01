@@ -221,7 +221,7 @@ test("a partner team's missing amount: set from the run, changed and cleared on 
   const was = before.statements.find((s) => s.userName === PARTNER)!;
 
   await go(page, `/pay/runs/${mayRunId}`);
-  await page.getByRole("button", { name: `Set the amount for ${PARTNER} on ${missing.jobReference}` }).click();
+  await page.getByRole("button", { name: `Set amount for ${PARTNER} on ${missing.jobReference}` }).click();
   const form = page.getByRole("dialog", { name: `Amount for ${missing.jobReference}` });
   await form.getByLabel("Agreed amount (₱)").fill("2,345.67");
   await form.getByRole("button", { name: "Save amount" }).click();
@@ -234,11 +234,11 @@ test("a partner team's missing amount: set from the run, changed and cleared on 
   await go(page, `/jobs?open=${missing.jobId}`);
   const sheet = page.getByRole("dialog").first();
   await expect(sheet).toContainText(`${peso(234_567)} agreed`);
-  await sheet.getByRole("button", { name: `Change the amount for ${PARTNER}` }).click();
+  await sheet.getByRole("button", { name: `Change amount for ${PARTNER}` }).click();
   await form.getByRole("button", { name: "Use standard rate" }).click();
-  await expect(sheet).toContainText("Standard rate per job");
+  await expect(sheet).toContainText("No agreed amount");
   expect((await statementOf(PARTNER)).payoutMinor, "they have no standard rate, so it is missing again").toBe(was.payoutMinor);
-  await sheet.getByRole("button", { name: `Change the amount for ${PARTNER}` }).click();
+  await sheet.getByRole("button", { name: `Change amount for ${PARTNER}` }).click();
   await form.getByLabel("Agreed amount (₱)").fill("2000");
   await form.getByRole("button", { name: "Save amount" }).click();
   await expect(sheet).toContainText(`${peso(200_000)} agreed`);
@@ -250,7 +250,7 @@ test("a partner team's missing amount: set from the run, changed and cleared on 
   await approveOnScreen(page, draft);
   await go(page, `/jobs?open=${missing.jobId}`);
   await expect(sheet).toContainText("On approved pay, so it can’t change");
-  await expect(sheet.getByRole("button", { name: `Change the amount for ${PARTNER}` })).toHaveCount(0);
+  await expect(sheet.getByRole("button", { name: `Change amount for ${PARTNER}` })).toHaveCount(0);
 });
 
 for (const [role, email, who] of [
@@ -345,7 +345,7 @@ test("the owner adds a tiered rule and ends it; a manager only reads", async () 
   const find = async () => (await get<{ id: string; effectiveFrom: string; effectiveTo: string | null; tiers: unknown }[]>(admin, "/commission-rules")).find((r) => r.effectiveFrom === "2029-12-31T16:00:00.000Z")!;
   expect((await find()).tiers).toEqual([{ fromMinor: 0, toMinor: 100_000, rateBps: 500 }, { fromMinor: 100_000, toMinor: null, rateBps: 900 }]);
 
-  await page.getByRole("button", { name: "Set the end of the rule for Cleaners, Window Clean" }).click();
+  await page.getByRole("button", { name: "End rule for Cleaners, Window Clean" }).click();
   const end = page.getByRole("dialog", { name: "Stop this rule?" });
   await end.getByLabel("Stops from").fill("2030-02-01");
   await end.getByRole("button", { name: "Stop the rule" }).click();

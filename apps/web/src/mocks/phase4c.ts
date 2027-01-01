@@ -107,7 +107,7 @@ function myStatements(state: PayState, userId: string): MyPayStatement[] {
         })
         .sort((a, b) => (a.completedAt ?? "9").localeCompare(b.completedAt ?? "9"));
       const { netMinor, payoutMinor } = statementTotals(lines.map((l) => l.amountMinor));
-      return [{ id: s.id, number: s.number, status: s.status as "APPROVED" | "PAID", currency: "PHP" as const, periodStart: run.periodStart, periodEnd: run.periodEnd, lines, netMinor, payoutMinor, approvedAt: s.approvedAt, paidAt: s.paidAt }];
+      return [{ id: s.id, number: s.number, status: s.status as "APPROVED" | "PAID", currency: "PHP" as const, periodStart: run.periodStart, periodEnd: run.periodEnd, cityName: getDb().cities.find((c) => c.id === run.cityId)?.name ?? null, lines, netMinor, payoutMinor, approvedAt: s.approvedAt, paidAt: s.paidAt }];
     })
     .sort((a, b) => b.periodStart.localeCompare(a.periodStart));
 }

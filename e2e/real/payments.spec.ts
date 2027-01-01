@@ -251,8 +251,7 @@ test.describe("on screen", () => {
       await expect(glance.getByRole("button", { name: new RegExp(`^${name} ?${n}$`) })).toBeVisible();
     }
     await page.getByLabel("Sent from").fill(day(0));
-    // Each box writes both dates from what was last drawn: let the screen catch up before typing in the other one.
-    await expect(page).toHaveURL(new RegExp(`from=${day(0)}`));
+    // On purpose without waiting in between: each box once overwrote the other when they were changed quickly.
     await page.getByLabel("To", { exact: true }).fill(day(-3));
     await expect(main().getByRole("alert")).toContainText("The start date must be on or before the end date.");
     await page.getByRole("group", { name: "Quick dates" }).getByRole("button", { name: "90 days" }).click();
