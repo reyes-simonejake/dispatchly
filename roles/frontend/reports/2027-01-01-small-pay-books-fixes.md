@@ -20,7 +20,7 @@ The same stale-updater pattern is in `useTableUrlState`, `useUrlPage` and other 
 **Verified:** typecheck, lint (0 errors), 163 unit tests, build, contrast (68 pairs, 0 failing). Demo e2e: 277 passed, 3 skipped, 5 failed (expected, below). Screens checked at 1440px and 360px.
 
 **For qa** (`e2e/**` not edited):
-- `tests/pay.spec.ts` fails at: line 282 (`Set the amount for` is now `Set amount for`; `Change the amount for` is now `Change amount for`; toast is now "No agreed amount for Silangan Crew on this job"; sheet says "No agreed amount"), line 342 and 403 (`Set the end of the rule for X` is now `End rule for X` or `Change end for X`), line 432 twice (`MY_KEYS` needs `cityName`). The regex on line 418 should change too, or it passes for the wrong reason.
+- `tests/pay.spec.ts` fails at: line 282 (`Set the amount for` is now `Set amount for`; `Change the amount for` is now `Change amount for`; toast is now "No agreed amount for Silangan Crew on this job"; sheet says "No agreed amount"), line 342 and 403 (`Set the end of the rule for X` is now `End rule for X` or `Change end for X`), line 432 twice (`MY_KEYS` needs `cityName`). The regex on line 416 should change too, or it passes for the wrong reason.
 - Remove `test.fail` from the W1 test, and the `KNOWN_RULE` exclusion.
 - **The W2 pin does not turn red.** `settled()` times out before axe runs, because that test lacks `page.emulateMedia({ reducedMotion: "reduce" })`. Add it and remove `test.fail`.
 - Tried on a copy outside the repo with those updates: `pay.spec.ts` gave 24 passed and the names test failing in `settled()`. With the reduced-motion line it passed, and with the exclusion removed the four axe scans and the names test passed.
