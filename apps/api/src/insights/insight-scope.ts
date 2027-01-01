@@ -4,8 +4,8 @@ import type { Principal } from "../auth/principal.js";
 
 /** The cities a report covers: null = every city of the company (ADMIN without a filter). RLS enforces the same again. */
 export function citiesInView(principal: Principal, cityId: string | undefined): string[] | null {
-  if (principal.role === "ADMIN") return cityId ? [cityId] : null;
-  return cityId ? principal.cityIds.filter((c) => c === cityId) : [...principal.cityIds];
+  if (principal.role === "ADMIN") return cityId ? [cityId.toLowerCase()] : null;
+  return cityId ? principal.cityIds.filter((c) => c.toLowerCase() === cityId.toLowerCase()) : [...principal.cityIds];
 }
 
 export const inCities = (column: Prisma.Sql, cities: string[] | null) => (cities ? Prisma.sql`AND ${column} = ANY(${cities}::uuid[])` : Prisma.empty);

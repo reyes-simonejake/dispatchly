@@ -68,6 +68,8 @@ Leads, bookings and money of a shared campaign are still shown, for the cities i
 
 No cache in the API: the web app already keeps answers for a short time, and a shared cache would be one more place to mix up cities. **(db)** reviews the query plans on the seed and on a much larger data set, and adds indexes where needed. Target: each report under 300 ms on the seed.
 
+Known limit (SEC-89): on a company with about 100,000 jobs a year, ten year-long overviews asked for at once can time out (503) and briefly slow others. The 10 s database timeout stops them. A cap on reports running at once is worth adding before a customer of that size.
+
 ## 7. Left out
 
 Margin after crew pay, sending conversions to a real or mock endpoint, several currencies, reports by time zone, and scheduled email reports.
