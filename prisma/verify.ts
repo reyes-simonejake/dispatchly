@@ -5889,6 +5889,187 @@ async function main() {
     });
   }
 
+  console.log("\nPhase 5: campaigns and ad costs (access, city, counts)");
+  {
+    const id = async (sql: string) => (await prisma.$queryRawUnsafe<{ id: string }[]>(sql))[0]!.id;
+    const admin = await id(`SELECT id FROM users WHERE role = 'ADMIN' ORDER BY id LIMIT 1`);
+    const staff = await userIn("STAFF", cityA.id);
+    const aAdmin = { companyId: co.id, userId: admin };
+    const mB = { companyId: co.id, userId: mgrB, cityIds: [cityB.id] };
+    const wide = await id(`SELECT id FROM campaigns WHERE "utmCampaign" = 'google-brand'`);
+    /** As the owner, inside a rolled-back transaction: one campaign with one cost row in each of cities A and B. */
+    const fixture = async (tx: Tx) => {
+      const own: Record<"a" | "b", { campaign: string; spend: string }> = { a: { campaign: "", spend: "" }, b: { campaign: "", spend: "" } };
+      for (const [k, city] of [["a", cityA.id], ["b", cityB.id]] as const) {
+        const [c] = await q<{ id: string }>(tx, `INSERT INTO campaigns (id, "companyId", "cityId", name, channel, "utmCampaign", "startsOn", "updatedAt")
+          VALUES (gen_random_uuid(), $1::uuid, $2::uuid, 'Verify ' || $3, 'GOOGLE_ADS', 'verify-' || $3, '2026-01-01', now()) RETURNING id`, co.id, city, k);
+        const [s] = await q<{ id: string }>(tx, `INSERT INTO ad_spends (id, "companyId", "campaignId", day, "amountMinor") VALUES (gen_random_uuid(), $1::uuid, $2::uuid, '2026-05-01', 1000) RETURNING id`, co.id, c!.id);
+        own[k] = { campaign: c!.id, spend: s!.id };
+      }
+      return own;
+    };
+    const insertSpend = (campaign: string, city: string | null, day: string, values = "500, 0, 0") =>
+      `INSERT INTO ad_spends (id, "companyId", "cityId", "campaignId", day, "amountMinor", impressions, clicks)
+       VALUES (gen_random_uuid(), '${co.id}', ${city ? `'${city}'` : "NULL"}, '${campaign}', '${day}', ${values})`;
+    const upsert = (campaign: string, day: string, amount: number) =>
+      `${insertSpend(campaign, null, day, `${amount}, 7, 3`)} ON CONFLICT ("campaignId", day) DO UPDATE SET "amountMinor" = excluded."amountMinor", impressions = excluded.impressions, clicks = excluded.clicks`;
+    const seen = (tx: Tx) =>
+      q<{ campaigns: number; otherCampaigns: number; wideCampaigns: number; spend: number; wideSpend: number; otherSpend: number }>(
+        tx,
+        `SELECT (SELECT count(*) FROM campaigns)::int campaigns, (SELECT count(*) FROM campaigns WHERE "cityId" <> $1::uuid)::int "otherCampaigns",
+                (SELECT count(*) FROM campaigns WHERE "cityId" IS NULL)::int "wideCampaigns", (SELECT count(*) FROM ad_spends)::int spend,
+                (SELECT count(*) FROM ad_spends WHERE "cityId" IS NULL)::int "wideSpend", (SELECT count(*) FROM ad_spends WHERE "cityId" <> $1::uuid)::int "otherSpend"`,
+        cityA.id,
+      ).then((r) => r[0]!);
+
+    await check("reads: ADMIN and SYSTEM see every campaign and cost row, company-wide ones included", async () => {
+      await rolledBack(async (tx) => {
+        await fixture(tx);
+        const all = await seen(tx);
+        assert(all.wideSpend > 0 && all.wideCampaigns > 0 && all.otherSpend > 0, js(all));
+        await as(tx, "ADMIN", aAdmin);
+        assert(js(await seen(tx)) === js(all), "ADMIN differs from owner");
+        await as(tx, "SYSTEM", { companyId: co.id });
+        assert(js(await seen(tx)) === js(all), "SYSTEM differs from owner");
+      });
+    });
+    await check("reads: a CITY_MANAGER sees own-city and company-wide campaigns, and only own-city costs (no company-wide, no other city)", async () => {
+      await rolledBack(async (tx) => {
+        const own = await fixture(tx);
+        const [want] = await q<{ campaigns: number; wide: number; spend: number }>(tx,
+          `SELECT (SELECT count(*) FROM campaigns WHERE "cityId" IS NULL OR "cityId" = $1::uuid)::int campaigns, (SELECT count(*) FROM campaigns WHERE "cityId" IS NULL)::int wide,
+                  (SELECT count(*) FROM ad_spends WHERE "cityId" = $1::uuid)::int spend`, cityA.id);
+        await as(tx, "CITY_MANAGER", mA);
+        const got = await seen(tx);
+        assert(got.campaigns === want!.campaigns && got.wideCampaigns === want!.wide && got.otherCampaigns === 0, js({ got, want }));
+        assert(got.spend === want!.spend && got.spend > 0 && got.wideSpend === 0 && got.otherSpend === 0, js({ got, want }));
+        assert((await q(tx, `SELECT 1 FROM ad_spends WHERE id = $1::uuid`, own.b.spend)).length === 0, "city A manager reads city B's cost by id");
+        assert((await q(tx, `SELECT 1 FROM campaigns WHERE id = $1::uuid`, wide)).length === 1, "company-wide campaign hidden from the manager");
+      });
+    });
+    await check("reads: STAFF, SUBCONTRACTOR, another company and no session see no campaign and no cost", async () => {
+      await rolledBack(async (tx) => {
+        const none = async (who: string) => {
+          const r = await seen(tx);
+          assert(r.campaigns === 0 && r.spend === 0, `${who}: ${js(r)}`);
+        };
+        await as(tx, "STAFF", { companyId: co.id, userId: staff, cityIds: [cityA.id] });
+        await none("STAFF");
+        await as(tx, "SUBCONTRACTOR", { companyId: co.id, userId: sub, cityIds: [cityA.id] });
+        await none("SUBCONTRACTOR");
+        await as(tx, "ADMIN", { companyId: "00000000-0000-4000-8000-000000000009", userId: admin });
+        await none("other company");
+        await noSession(tx);
+        await none("no session");
+      });
+    });
+    await check("writes: a CITY_MANAGER cannot add, change, upsert or delete campaigns or costs, not even in the own city; STAFF cannot either", async () => {
+      await rolledBack(async (tx) => {
+        const own = await fixture(tx);
+        for (const [role, ctx] of [["CITY_MANAGER", mA], ["STAFF", { companyId: co.id, userId: staff, cityIds: [cityA.id] }]] as const) {
+          await as(tx, role, ctx);
+          await expectFail(tx, `${role} campaign insert`, `INSERT INTO campaigns (id, "companyId", "cityId", name, channel, "utmCampaign", "startsOn", "updatedAt")
+            VALUES (gen_random_uuid(), '${co.id}', '${cityA.id}', 'x', 'META_ADS', 'verify-x', '2026-01-01', now())`, "42501");
+          await expectFail(tx, `${role} spend insert`, insertSpend(own.a.campaign, cityA.id, "2026-05-02"), "42501");
+          await expectFail(tx, `${role} spend upsert`, upsert(own.a.campaign, "2026-05-01", 1), "42501");
+          for (const sql of [
+            `UPDATE campaigns SET name = 'x' WHERE id = '${own.a.campaign}'`, `DELETE FROM campaigns WHERE id = '${own.a.campaign}'`,
+            `UPDATE ad_spends SET "amountMinor" = 1 WHERE id = '${own.a.spend}'`, `DELETE FROM ad_spends WHERE id = '${own.a.spend}'`,
+          ]) assert((await exec(tx, sql)) === 0, `${role} changed a row: ${sql}`);
+          await exec(tx, "RESET ROLE");
+        }
+      });
+    });
+    await check("writes: ADMIN and SYSTEM add, upsert (ON CONFLICT DO UPDATE replaces, never adds), change and delete, on city and company-wide campaigns", async () => {
+      await rolledBack(async (tx) => {
+        const own = await fixture(tx);
+        for (const [role, ctx, day] of [["ADMIN", aAdmin, "2031-01-01"], ["SYSTEM", { companyId: co.id }, "2031-01-02"]] as const) {
+          await as(tx, role, ctx);
+          for (const campaign of [own.a.campaign, wide]) {
+            assert((await exec(tx, upsert(campaign, day, 100))) === 1, `${role} upsert insert`);
+            assert((await exec(tx, upsert(campaign, day, 250))) === 1, `${role} upsert update`);
+            const rows = await q<{ a: number; i: number; c: number }>(tx, `SELECT "amountMinor" a, impressions i, clicks c FROM ad_spends WHERE "campaignId" = $1::uuid AND day = $2::date`, campaign, day);
+            assert(js(rows) === js([{ a: 250, i: 7, c: 3 }]), js(rows));
+            assert((await exec(tx, `DELETE FROM ad_spends WHERE "campaignId" = '${campaign}' AND day = '${day}'`)) === 1, `${role} delete`);
+          }
+          assert((await exec(tx, `UPDATE campaigns SET name = 'Renamed' WHERE id = '${wide}'`)) === 1, `${role} campaign update`);
+          await exec(tx, "RESET ROLE");
+        }
+      });
+    });
+    await check("city: ad_spends.cityId is the campaign's on every write, whatever is sent; every seeded row agrees", async () => {
+      await rolledBack(async (tx) => {
+        const [bad] = await q<{ n: number }>(tx, `SELECT count(*)::int n FROM ad_spends s JOIN campaigns c ON c.id = s."campaignId" WHERE s."cityId" IS DISTINCT FROM c."cityId"`);
+        assert(bad!.n === 0, `${bad!.n} seeded rows disagree with their campaign`);
+        const own = await fixture(tx);
+        const cityOf = async (campaign: string, day: string) => (await q<{ c: string | null }>(tx, `SELECT "cityId" c FROM ad_spends WHERE "campaignId" = $1::uuid AND day = $2::date`, campaign, day))[0]!.c;
+        await as(tx, "ADMIN", aAdmin);
+        for (const [campaign, sent, want] of [[own.a.campaign, cityB.id, cityA.id], [own.a.campaign, null, cityA.id], [wide, cityB.id, null]] as const) {
+          const day = sent ? "2031-02-01" : "2031-02-02";
+          await exec(tx, insertSpend(campaign, sent, day));
+          assert((await cityOf(campaign, day)) === want, `insert sent ${sent}`);
+        }
+        await exec(tx, `UPDATE ad_spends SET "cityId" = '${cityB.id}' WHERE id = '${own.a.spend}'`);
+        assert((await cityOf(own.a.campaign, "2026-05-01")) === cityA.id, "a direct update moved the cost");
+        await exec(tx, `UPDATE ad_spends SET "campaignId" = '${own.b.campaign}', day = '2031-02-03' WHERE id = '${own.a.spend}'`);
+        assert((await cityOf(own.b.campaign, "2031-02-03")) === cityB.id, "a row moved to another campaign kept the old city");
+        await expectFail(tx, "unknown campaign", insertSpend("00000000-0000-4000-8000-000000000009", null, "2031-02-04"), "23503");
+      });
+    });
+    await check("city: when a campaign moves to another city or becomes company-wide, its costs move with it and the old city stops seeing them", async () => {
+      await rolledBack(async (tx) => {
+        const own = await fixture(tx);
+        const sees = async (ctx: typeof mA) => {
+          await as(tx, "CITY_MANAGER", ctx);
+          const n = (await q(tx, `SELECT 1 FROM ad_spends WHERE id = $1::uuid`, own.a.spend)).length;
+          await exec(tx, "RESET ROLE");
+          return n;
+        };
+        for (const [city, a, b] of [[cityB.id, 0, 1], [null, 0, 0], [cityA.id, 1, 0]] as const) {
+          await as(tx, "ADMIN", aAdmin);
+          await exec(tx, `UPDATE campaigns SET "cityId" = ${city ? `'${city}'` : "NULL"} WHERE id = '${own.a.campaign}'`);
+          const [r] = await q<{ city: string | null; total: number }>(tx, `SELECT "cityId" city, "amountMinor" total FROM ad_spends WHERE id = $1::uuid`, own.a.spend);
+          assert(r!.city === city && r!.total === 1000, js({ r, city }));
+          await exec(tx, "RESET ROLE");
+          assert((await sees(mA)) === a && (await sees(mB)) === b, `visibility after moving to ${city}`);
+        }
+      });
+    });
+    await check("counts: negative cost, impressions or clicks are refused, on insert and on update; zero is allowed", async () => {
+      await rolledBack(async (tx) => {
+        const own = await fixture(tx);
+        await as(tx, "ADMIN", aAdmin);
+        for (const values of ["-1, 0, 0", "0, -1, 0", "0, 0, -1"]) await expectFail(tx, `insert ${values}`, insertSpend(own.a.campaign, null, "2031-03-01", values), "23514");
+        for (const column of [`"amountMinor"`, "impressions", "clicks"]) await expectFail(tx, `update ${column}`, `UPDATE ad_spends SET ${column} = -1 WHERE id = '${own.a.spend}'`, "23514");
+        assert((await exec(tx, insertSpend(own.a.campaign, null, "2031-03-02", "0, 0, 0"))) === 1, "zero refused");
+      });
+    });
+    await check("report access paths are answered from indexes as ADMIN and CITY_MANAGER (EXPLAIN, seq scan disabled): finished jobs and their invoice, booking and quote; leads; planned jobs; costs; owed invoices; approved pay", async () => {
+      await rolledBack(async (tx) => {
+        const range = (column: string) => `${column} >= '2026-05-01T16:00:00Z' AND ${column} < '2026-05-31T16:00:00Z'`;
+        const where = `"companyId" = '${co.id}'`;
+        for (const [role, ctx] of [["ADMIN", aAdmin], ["CITY_MANAGER", mA]] as const) {
+          await as(tx, role, ctx);
+          await exec(tx, "SET LOCAL enable_seqscan = off");
+          for (const sql of [
+            `SELECT count(*), sum(coalesce(i."subtotalMinor", q."subtotalMinor")) FROM jobs j LEFT JOIN customers cu ON cu.id = j."customerId"
+               LEFT JOIN invoices i ON i."jobId" = j.id AND i.status <> 'VOID' LEFT JOIN bookings b ON b.id = j."bookingId" LEFT JOIN quotes q ON q.id = b."quoteId" LEFT JOIN leads l ON l.id = q."leadId"
+               WHERE j.${where} AND j.status IN ('DONE', 'PAID') AND j."deletedAt" IS NULL AND ${range(`j."completedAt"`)}`,
+            `SELECT count(*) FROM leads WHERE ${where} AND "deletedAt" IS NULL AND ${range(`"createdAt"`)}`,
+            `SELECT count(*) FROM jobs WHERE ${where} AND "deletedAt" IS NULL AND ${range(`"scheduledStart"`)}`,
+            `SELECT "campaignId", sum("amountMinor") FROM ad_spends WHERE ${where} AND day >= '2026-05-02' AND day <= '2026-05-31' GROUP BY 1`,
+            `SELECT "cityId", sum("totalMinor" - "paidMinor") FROM invoices WHERE ${where} AND status IN ('SENT', 'PART_PAID') GROUP BY 1`,
+            `SELECT "cityId", sum("payoutMinor") FROM pay_statements WHERE ${where} AND status = 'APPROVED' GROUP BY 1`,
+          ]) {
+            const plan = js(await q(tx, `EXPLAIN (FORMAT JSON) ${sql}`));
+            assert(ANY_INDEX.test(plan) && !plan.includes("Seq Scan"), `${role} ${sql}: ${plan.slice(0, 400)}`);
+          }
+          await exec(tx, "RESET ROLE");
+        }
+      });
+    });
+  }
+
   console.log(`\n${passed} passed, ${failures.length} failed`);
   if (failures.length) {
     console.log(`failed: ${failures.join("; ")}`);
