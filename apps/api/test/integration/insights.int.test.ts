@@ -260,6 +260,7 @@ describe("who sees what", () => {
     const mine = await overview("mgrA");
     expect(mine.current.revenueMinor).toBe(180_200);
     expect(mine.byCity.map((c) => c.cityId)).toEqual([F.cityA]);
+    expect((await overview("mgrA", `${MAY}&cityId=${F.cityA.toUpperCase()}`)).current).toEqual(mine.current);
     for (const foreign of [F.cityB, F.otherCity, randomUUID()]) {
       const r = await overview("mgrA", `${MAY}&cityId=${foreign}`);
       expect([r.current.jobsCompleted, r.current.leads, r.waiting.leads, r.byCity, r.byService]).toEqual([0, 0, 0, [], []]);
@@ -311,11 +312,11 @@ describe("ad costs import", () => {
     expect(await spendOf("2026-03-09")).toEqual([]);
   });
 
-  it("a full part fits the body limit, and two at once do not clash", async () => {
+  it("a full part fits the body limit, and several at once do not clash", async () => {
     const day = (i: number) => new Date(Date.UTC(2024, 0, 1 + i)).toISOString().slice(0, 10);
     const rows = Array.from({ length: 150 }, (_, i) => ({ campaign: "fix-a", day: day(i), amountMinor: 2_147_483_647, impressions: 2_147_483_647, clicks: 2_147_483_647 }));
-    const done = await Promise.all([importRows("admin", rows), importRows("admin", [...rows].reverse())]);
-    expect(done.map((r) => r.status)).toEqual([200, 200]);
+    const done = await Promise.all([rows, [...rows].reverse(), rows, [...rows].reverse()].map((r) => importRows("admin", r)));
+    expect(done.map((r) => r.status)).toEqual([200, 200, 200, 200]);
     expect(done.reduce((t, r) => t + r.body.added, 0)).toBe(150);
     const big = await campaigns("admin", "from=2024-01-01&to=2024-12-31");
     expect(big.totals.spendMinor).toBe(150 * 2_147_483_647); // far past one 32-bit amount
