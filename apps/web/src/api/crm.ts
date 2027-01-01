@@ -52,7 +52,7 @@ export const crm = {
     logout: async () => {
       const refreshToken = getRefreshToken();
       setTokens(null);
-      if (refreshToken) await request<void>(contract("/auth/logout"), post({ refreshToken }));
+      if (refreshToken) await request<void>(contract("/auth/logout"), post({ refreshToken }), { outlivesSession: true });
     },
   },
   /** Public, no sign-in. */
