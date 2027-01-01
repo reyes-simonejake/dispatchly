@@ -359,6 +359,8 @@ export const MyPayStatement = z.strictObject({
   id: Uuid,
   number: z.string(),
   status: PayStatus.exclude(["DRAFT"]),
+  /** Tells two cities' statements for one period apart. Null = a city the person no longer works in. */
+  cityName: z.string().nullable(),
   currency: CurrencyCode,
   periodStart: IsoDate,
   periodEnd: IsoDate,
