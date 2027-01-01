@@ -176,6 +176,15 @@ describe("overview", () => {
   });
 });
 
+it("a job in a manager's city counts even when its customer belongs to another city", async () => {
+  const job = await work({ day: "2026-03-10", lead: false });
+  await invoice(job, 0, 45_000);
+  await owner.$transaction([owner.$executeRaw`SET LOCAL session_replication_role = replica`, owner.$executeRaw`UPDATE "jobs" SET "customerId" = ${customerB}::uuid WHERE "id" = ${job}::uuid`]);
+  const march = "from=2026-03-01&to=2026-03-30";
+  for (const who of ["admin", "mgrA"]) expect((await overview(who, march)).current).toMatchObject({ jobsCompleted: 1, revenueMinor: 45_000 });
+  expect((await campaigns("mgrA", march)).rows).toEqual([expect.objectContaining({ channel: "DIRECT", revenueMinor: 45_000 })]);
+});
+
 describe("ad campaigns", () => {
   it("ties cost to money, campaign by campaign", async () => {
     const r = await campaigns("admin");
