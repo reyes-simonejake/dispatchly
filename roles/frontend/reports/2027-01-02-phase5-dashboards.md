@@ -11,6 +11,7 @@
 ## Checks
 - Typecheck, lint, build, contrast (68 pairs, 0 failing): pass. Web unit tests: 181 pass.
 - Demo e2e: full run with 4 workers gave 277 passed and 8 timeouts in `invoices.spec` and `pay.spec`, on a heavily loaded machine (load average about 40). Those two files then passed 59 of 59 with 1 worker and a 120 s timeout.
+- CI: demo `e2e` passes. `e2e-real` has 157 passed and 2 failed (see For other roles).
 - axe (WCAG 2.2 AA) on all five screens and the revenue table, light and dark, 1440 and 360 px: no violations.
 - Screenshots reviewed with the repo's Playwright; the Playwright, Context7 and shadcn MCP servers did not connect. No new shadcn components were added.
 
@@ -20,4 +21,4 @@
 - Screen readers, and real touch devices.
 
 ## For other roles
-- QA: `/dashboard` is now connected in real mode, so the owner and city managers land there after sign-in. No e2e specs yet for the new screens.
+- QA: `/dashboard` is now connected in real mode, so the owner and city managers land there after sign-in. Both tests at `e2e/real/session.spec.ts:93` and `:107` still expect Inquiries after the next person signs in (`signInNextPerson`, lines 87 to 89). They need to expect the dashboard, or open Inquiries first. No e2e specs yet for the new screens.
