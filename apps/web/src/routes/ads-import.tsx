@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, CircleCheck, Download, FileSpreadsheet, FileUp } from "lucide-react";
 import { type DragEvent, useRef, useState } from "react";
 import { Link } from "react-router";
-import { ApiError } from "@/api/client";
+import { ApiError, sameSession } from "@/api/client";
 import { insights } from "@/api/insights";
 import { InsightGate } from "@/components/dashboard/insight-page";
 import { type Column, ReportTable } from "@/components/dashboard/report-table";
@@ -81,7 +81,10 @@ function ImportScreen() {
     mutationFn: async (rows: FileRow[]): Promise<ImportAdSpendResult> => {
       const total = { added: 0, replaced: 0 };
       let done = 0;
-      for (const part of inParts(rows)) {
+      const same = sameSession();
+      for (const part of inParts(rows, (r) => r.row)) {
+        // Whoever comes next must not send the rest of this person's file.
+        if (!same()) break;
         try {
           const result = await insights.importAdSpend(ImportAdSpendInput.parse({ rows: part.map((r) => r.row) }));
           total.added += result.added;
@@ -245,7 +248,7 @@ function ImportScreen() {
                   </div>
                 ))}
               </dl>
-              <p className="text-sm text-muted-foreground">The first line names the columns. Commas or semicolons both work.</p>
+              <p className="text-sm text-muted-foreground">The first line names these columns and no others. Every row needs all of them, so keep the commas for empty ones. Semicolons work too.</p>
               <Button variant="outline" className="h-10 justify-self-start rounded-full bg-card px-4" onClick={sample}>
                 <Download aria-hidden />
                 Download a sample file
@@ -270,7 +273,7 @@ function ImportScreen() {
                   {send.isPending ? "Adding…" : `Add ${rows.length} ${rows.length === 1 ? "row" : "rows"}`}
                 </Button>
               </header>
-              {send.isPending && inParts(rows).length > 1 ? (
+              {send.isPending && inParts(rows, (r) => r.row).length > 1 ? (
                 <div className="grid gap-1.5">
                   <Progress value={(sent / rows.length) * 100} aria-label="Rows added" />
                   <p className="text-xs text-muted-foreground nums">

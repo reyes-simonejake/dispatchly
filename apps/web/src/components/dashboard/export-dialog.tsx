@@ -4,6 +4,7 @@ import { useMutation } from "@tanstack/react-query";
 import { Download, Send } from "lucide-react";
 import { useState } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
+import { sameSession } from "@/api/client";
 import { insights } from "@/api/insights";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -23,8 +24,10 @@ function ExportForm({ from, to }: { from: string; to: string }) {
   const platform = useWatch({ control: form.control, name: "platform" });
   const download = useMutation({
     mutationFn: async (q: ConversionExportQuery) => {
+      const same = sameSession();
       const rows = await insights.conversions(q);
-      if (rows.length) {
+      // Never into the next person's downloads.
+      if (rows.length && same()) {
         const file = conversionFile(q.platform, rows);
         downloadCsv(`${q.platform === "GOOGLE_ADS" ? "google-ads" : "meta"}-conversions-${q.from}-to-${q.to}.csv`, file.header, file.rows);
       }

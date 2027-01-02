@@ -10,8 +10,14 @@ import { hasMisplacedComma, isTooLargePesos, parsePesos } from "./money-input";
 export const AD_FILE_MAX_ROWS = 5000;
 export const AD_FILE_MAX_BYTES = 1_000_000;
 
+export interface Delimited {
+  rows: Array<{ line: number; cells: string[] }>;
+  /** The line a quote opened on and was never closed, which means the rows after it were swallowed. */
+  openQuoteLine: number | null;
+}
+
 /** Lines of cells. Quoted cells may hold the delimiter, line breaks and doubled quotes. `line` is where each row starts. */
-export function parseDelimited(text: string): Array<{ line: number; cells: string[] }> {
+export function parseDelimited(text: string): Delimited {
   const src = text.replace(/^﻿/, "");
   const head = src.slice(0, src.search(/[\r\n]/) >>> 0);
   const delimiter = head.split(";").length > head.split(",").length ? ";" : ",";
@@ -19,6 +25,7 @@ export function parseDelimited(text: string): Array<{ line: number; cells: strin
   let cells: string[] = [];
   let cell = "";
   let quoted = false;
+  let quoteLine = 0;
   let line = 1;
   let start = 1;
   const endRow = () => {
@@ -42,6 +49,7 @@ export function parseDelimited(text: string): Array<{ line: number; cells: strin
     } else if (ch === '"' && cell.trim() === "") {
       cell = "";
       quoted = true;
+      quoteLine = line;
     } else if (ch === delimiter) {
       cells.push(cell);
       cell = "";
@@ -53,7 +61,7 @@ export function parseDelimited(text: string): Array<{ line: number; cells: strin
     } else cell += ch;
   }
   endRow();
-  return rows;
+  return { rows, openQuoteLine: quoted ? quoteLine : null };
 }
 
 export interface FileRow {
@@ -82,12 +90,20 @@ function costProblem(text: string): string {
 }
 
 export function readAdSpendFile(text: string): ParsedFile {
-  const [head, ...body] = parseDelimited(text);
+  const parsedText = parseDelimited(text);
+  if (parsedText.openQuoteLine !== null) return { ok: false, problem: `A quote opened on line ${parsedText.openQuoteLine} is never closed. Fix it and choose the file again.` };
+  const [head, ...body] = parsedText.rows;
   if (!head) return { ok: false, problem: "This file is empty." };
   const names = head.cells.map((c) => c.trim().toLowerCase());
+  // A spreadsheet may leave empty cells at the end of the first line; they are not columns.
+  while (names.at(-1) === "") names.pop();
   const at = Object.fromEntries(COLUMNS.map((c) => [c, names.indexOf(c)])) as Record<(typeof COLUMNS)[number], number>;
   const missing = (["campaign", "day", "cost"] as const).filter((c) => at[c] < 0);
   if (missing.length) return { ok: false, problem: `The first line must name the columns. Missing: ${missing.join(", ")}.` };
+  // A column we don't read could swallow the second half of "1,250.50" and leave a cost of 1.
+  const extra = names.find((n) => !(COLUMNS as readonly string[]).includes(n));
+  if (extra !== undefined) return { ok: false, problem: `We don’t read a column called “${extra}”. Keep only campaign, day, cost, impressions and clicks.` };
+  if (new Set(names).size !== names.length) return { ok: false, problem: "The first line names the same column twice." };
   if (body.length === 0) return { ok: false, problem: "The file has column names but no rows." };
   if (body.length > AD_FILE_MAX_ROWS) return { ok: false, problem: `The file has ${body.length} rows. Send at most ${AD_FILE_MAX_ROWS} at a time.` };
 
@@ -98,6 +114,9 @@ export function readAdSpendFile(text: string): ParsedFile {
     const day = value("day");
     const cost = value("cost");
     const errors: string[] = [];
+    if (cells.slice(names.length).some((c) => c.trim() !== "")) errors.push("This row has too many columns. Put quotes around amounts with a comma.");
+    else if (cells.length < names.length) errors.push("This row has too few columns. Keep the commas for empty ones.");
+    if (cells.some((c) => /[\r\n]/.test(c.trim()))) errors.push("This row has a line break inside quotes. Check the quotes.");
     if (!campaign) errors.push("The campaign name is empty.");
     else if (campaign.length > 100) errors.push("The campaign name is longer than 100 letters.");
     if (!realDay(day)) errors.push("Write the day as YYYY-MM-DD, like 2026-12-05.");
@@ -133,7 +152,30 @@ export function readAdSpendFile(text: string): ParsedFile {
   return { ok: true, rows };
 }
 
-/** The parts a file is sent in: each at most what the API takes in one request. */
-export function inParts<T>(rows: readonly T[], size: number = AD_SPEND_IMPORT_MAX_ROWS): T[][] {
-  return Array.from({ length: Math.ceil(rows.length / size) }, (_, i) => rows.slice(i * size, (i + 1) * size));
+/** Under the API's 32 KB body limit, with room to spare. */
+export const AD_PART_MAX_BYTES = 28_000;
+
+/**
+ * The parts a file is sent in: each at most what the API takes in one request, counted both in rows and in the UTF-8 bytes
+ * of the body (long names with accents reach the byte limit first). `sent` picks what of a row goes in the body.
+ */
+export function inParts<T>(rows: readonly T[], sent: (row: T) => unknown = (row) => row): T[][] {
+  const encoder = new TextEncoder();
+  const size = (value: unknown) => encoder.encode(JSON.stringify(value)).length;
+  const empty = size({ rows: [] });
+  const parts: T[][] = [];
+  let part: T[] = [];
+  let bytes = empty;
+  for (const row of rows) {
+    // The comma between rows counts too.
+    const add = size(sent(row)) + (part.length ? 1 : 0);
+    if (part.length && (part.length === AD_SPEND_IMPORT_MAX_ROWS || bytes + add > AD_PART_MAX_BYTES)) {
+      parts.push(part);
+      part = [];
+      bytes = empty + size(sent(row));
+    } else bytes += add;
+    part.push(row);
+  }
+  if (part.length) parts.push(part);
+  return parts;
 }

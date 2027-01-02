@@ -22,3 +22,9 @@
 
 ## For other roles
 - QA: `/dashboard` is now connected in real mode, so the owner and city managers land there after sign-in. Both tests at `e2e/real/session.spec.ts:93` and `:107` still expect Inquiries after the next person signs in (`signInNextPerson`, lines 87 to 89). They need to expect the dashboard, or open Inquiries first. No e2e specs yet for the new screens.
+
+## Security review fixes
+- SEC-91: a row with more or fewer cells than the first line, an unknown column, an unclosed quote or a line break inside a cell is refused. The file must name only the five columns and write every cell, empty ones included.
+- SEC-92: requests are tied to the session they started in. Sign-out or another sign-in aborts them, and they are not retried or delivered. The logout call is exempt.
+- Import parts are split by UTF-8 size (28,000 bytes) as well as by row count.
+- Checks: typecheck, lint, build and 194 web unit tests pass. Demo e2e (smoke, access, flows, data-modes, a11y, pay, invoices, phase3) 233 passed with 2 workers.

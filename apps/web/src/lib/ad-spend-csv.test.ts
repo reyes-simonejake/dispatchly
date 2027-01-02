@@ -1,6 +1,6 @@
 import { AD_SPEND_IMPORT_MAX_ROWS } from "@dispatchly/shared";
 import { describe, expect, it } from "vitest";
-import { inParts, parseDelimited, readAdSpendFile } from "./ad-spend-csv";
+import { AD_PART_MAX_BYTES, inParts, parseDelimited, readAdSpendFile } from "./ad-spend-csv";
 import { conversionFile } from "./conversion-csv";
 import { periodFrom, reportToday } from "./insight-period";
 
@@ -18,7 +18,7 @@ describe("ad cost file", () => {
   });
 
   it("keeps line numbers across a quoted line break", () => {
-    expect(parseDelimited('a,b\n"x\ny",1\nz,2').map((r) => r.line)).toEqual([1, 2, 4]);
+    expect(parseDelimited('a,b\n"x\ny",1\nz,2').rows.map((r) => r.line)).toEqual([1, 2, 4]);
   });
 
   it("turns pesos into centavos without float error", () => {
@@ -36,6 +36,54 @@ describe("ad cost file", () => {
 
   it("refuses a file without the columns, or without rows", () => {
     for (const text of ["", "campaign,cost\na,1", "campaign,day,cost\n"]) expect(readAdSpendFile(text).ok).toBe(false);
+  });
+
+  const TOO_MANY = "This row has too many columns. Put quotes around amounts with a comma.";
+
+  it("never imports the first half of an amount split by its comma", () => {
+    const [row] = read("campaign,day,cost\na,2026-01-01,1,250.50");
+    expect([row!.row, row!.errors]).toEqual([null, [TOO_MANY]]);
+  });
+
+  it("catches the split when the header ends in empty cells", () => {
+    const [row] = read("campaign,day,cost,,\na,2026-01-01,1,250.50");
+    expect([row!.row, row!.errors]).toEqual([null, [TOO_MANY]]);
+  });
+
+  it("catches a split that runs through the optional columns", () => {
+    const header = "campaign,day,cost,impressions,clicks\n";
+    expect(read(`${header}a,2026-01-01,1,250,900,12`)[0]).toMatchObject({ row: null, errors: [TOO_MANY] });
+    for (const line of ["a,2026-01-01,1,250.50", "a,2026-01-01,1,250"]) expect(read(header + line)[0]!.row).toBeNull();
+    expect(read(`${header}a,2026-01-01,1,250.50`)[0]!.errors).toContain("Impressions must be a whole number.");
+    expect(read(`${header}a,2026-01-01,1,250.50,`)[0]!.row).toBeNull();
+    expect(read(`${header}a,2026-01-01,10,,`)[0]!.row).toMatchObject({ amountMinor: 1000, impressions: 0, clicks: 0 });
+  });
+
+  it("refuses a column it does not read, which could hide the rest of an amount", () => {
+    const file = readAdSpendFile("campaign,day,cost,note\na,2026-01-01,1,250.50");
+    expect(file).toMatchObject({ ok: false, problem: expect.stringContaining("note") });
+  });
+
+  it("refuses a file that ends inside a quote instead of losing the rows after it", () => {
+    const file = readAdSpendFile('campaign,day,cost\na,2026-01-01,10\n"b,2026-01-02,10\nc,2026-01-03,10');
+    expect(file).toMatchObject({ ok: false, problem: expect.stringContaining("line 3") });
+  });
+
+  it("does not pass rows that two stray quotes have glued together", () => {
+    const [row] = read('campaign,day,cost\n"a,2026-01-01,10\nb",2026-01-02,10');
+    expect(row!.row).toBeNull();
+    expect(row!.errors.join()).toMatch(/line break/);
+  });
+
+  it("keeps each part under the body limit, measured in UTF-8 bytes", () => {
+    const rows = Array.from({ length: 400 }, (_, i) => ({ campaign: `${"ñ".repeat(96)}${i}`, day: "2026-12-05", amountMinor: 2_000_000_000, impressions: 1, clicks: 1 }));
+    const parts = inParts(rows);
+    expect(parts.flat()).toEqual(rows);
+    expect(parts.length).toBeGreaterThan(Math.ceil(400 / AD_SPEND_IMPORT_MAX_ROWS));
+    for (const part of parts) {
+      expect(new TextEncoder().encode(JSON.stringify({ rows: part })).length).toBeLessThanOrEqual(AD_PART_MAX_BYTES);
+      expect(part.length).toBeLessThanOrEqual(AD_SPEND_IMPORT_MAX_ROWS);
+    }
   });
 
   it("sends in parts the API accepts, losing nothing", () => {
