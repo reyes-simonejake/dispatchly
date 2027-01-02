@@ -63,5 +63,8 @@ The screens use the same contract (`packages/shared`) in both modes. In the demo
 answers it under `/api/v1`, and `src/mocks/routing.ts` stands in for the routing engine. The reply-time
 timer runs for inquiries sent through `/book`, or on demand with "Practice: skip to the end of the reply time".
 
+A first visit opens `/start` (demo builds only): a guided story, or one click to be the owner, a city manager, a
+cleaner or a customer. The steps are in `src/lib/demo-story.ts`; the strip that shows them is `shell/story-bar.tsx`.
+
 ## Design
 Rules: `roles/frontend/DESIGN-DIRECTION.md`. Three colours only (ink, paper, one accent), tokens in `src/index.css`.

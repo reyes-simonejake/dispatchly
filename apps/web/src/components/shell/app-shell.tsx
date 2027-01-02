@@ -3,8 +3,10 @@ import { useCallback, useEffect, useState } from "react";
 import { Link, NavLink, Outlet } from "react-router";
 import { iconButtonClass } from "@/components/common/icon-button";
 import { Button } from "@/components/ui/button";
+import { LogoMark } from "@/components/common/logo-mark";
 import { LiveIndicator } from "@/components/common/live-indicator";
 import { Kbd } from "@/components/ui/kbd";
+import { useStoryStep } from "@/lib/demo-story";
 import { homePath, labelFor, navFor } from "@/lib/nav";
 import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
@@ -16,6 +18,7 @@ import { Rail } from "./rail";
 import { UserMenu } from "./role-switcher";
 import { ScopeSwitcher } from "./scope-switcher";
 import { ShortcutsDialog, useShortcutsKey } from "./shortcuts";
+import { StoryBar } from "./story-bar";
 import { shouldAutoStartTour, Tour } from "./tour";
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
@@ -73,13 +76,7 @@ function Logo() {
       aria-label="Dispatchly home"
       className="inline-flex h-11 shrink-0 items-center gap-2 rounded-full glass pr-1.5 pl-1.5 outline-none min-[420px]:pr-4 focus-visible:ring-3 focus-visible:ring-ring/50"
     >
-      {/* Provisional mark: a route line between two stops. */}
-      <svg viewBox="0 0 32 32" className="size-8 shrink-0" aria-hidden>
-        <rect width="32" height="32" rx="16" className="fill-ink" />
-        <path d="M10 21.5c0-5.5 12-6.5 12-11" fill="none" className="stroke-ink-foreground" strokeWidth="2.25" strokeLinecap="round" />
-        <circle cx="10" cy="21.5" r="2.5" className="fill-ink-foreground" />
-        <circle cx="22" cy="10.5" r="2.5" className="fill-primary" />
-      </svg>
+      <LogoMark />
       <span translate="no" className="hidden text-base font-medium tracking-tight min-[420px]:inline">
         Dispatchly
       </span>
@@ -99,15 +96,16 @@ export function AppShell() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
-  const { persona } = useSession();
+  const { persona, setPersonaId } = useSession();
+  const inStory = useStoryStep() !== null;
   const isCrew = persona.role === "STAFF" || persona.role === "SUBCONTRACTOR";
   useShortcutsKey(useCallback(() => setShortcutsOpen(true), []));
   // First visit on a desktop: a short tour, once. Skipping counts as seen.
   useEffect(() => {
-    if (!__USE_MOCKS__ || isCrew || !shouldAutoStartTour() || window.matchMedia("(max-width: 767px)").matches) return;
+    if (!__USE_MOCKS__ || isCrew || inStory || !shouldAutoStartTour() || window.matchMedia("(max-width: 767px)").matches) return;
     const t = window.setTimeout(() => setTourOpen(true), 1200);
     return () => window.clearTimeout(t);
-  }, [isCrew]);
+  }, [isCrew, inStory]);
 
   return (
     <div className="mx-auto min-h-svh w-full max-w-[1728px] pr-[max(0.75rem,env(safe-area-inset-right))] pl-[max(0.75rem,env(safe-area-inset-left))] sm:pr-[max(1.5rem,env(safe-area-inset-right))] sm:pl-[max(1.5rem,env(safe-area-inset-left))]">
@@ -158,6 +156,7 @@ export function AppShell() {
           tabIndex={-1}
           className={cn("min-w-0 flex-1 pt-1 pb-10 outline-none", isCrew && "pb-[calc(7.5rem+env(safe-area-inset-bottom))] md:pb-10")}
         >
+          {__USE_MOCKS__ ? <StoryBar onPersona={setPersonaId} /> : null}
           <ScenarioBanner />
           <div data-page className={cn("flex w-full flex-col gap-6", isCrew && "max-w-2xl")}>
             <Outlet />

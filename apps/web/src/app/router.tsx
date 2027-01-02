@@ -13,6 +13,8 @@ const screen = (load: () => Promise<{ default: ComponentType }>) => async () => 
 export const router = createBrowserRouter([
   // The public booking form: no sign-in, no app shell.
   { path: "book", lazy: screen(() => import("@/routes/book")), errorElement: <AppError /> },
+  // The demo's front door. Only in a demo build, so the real app has no such page.
+  ...(__USE_MOCKS__ ? [{ path: "start", lazy: screen(() => import("@/routes/start")), errorElement: <AppError /> }] : []),
   // The customer's quote page: a secret link, no sign-in, no app shell.
   { path: "quote/:token", lazy: screen(() => import("@/routes/quote")), errorElement: <AppError /> },
   {
