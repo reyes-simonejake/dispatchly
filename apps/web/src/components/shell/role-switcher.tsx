@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, FlaskConical, LogOut, Monitor, Moon, RotateCcw, Sun } from "lucide-react";
+import { ChevronDown, FlaskConical, Footprints, LogOut, Monitor, Moon, RotateCcw, Sun } from "lucide-react";
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
 import { api } from "@/api";
@@ -145,6 +145,10 @@ export function UserMenu() {
             <DropdownMenuSubContent className="min-w-56">{scenarioChoices}</DropdownMenuSubContent>
           </DropdownMenuSub>
         )}
+        <DropdownMenuItem onSelect={() => navigate("/start")}>
+          <Footprints aria-hidden />
+          Back to the demo’s first page
+        </DropdownMenuItem>
         <DropdownMenuItem disabled={reset.isPending} onSelect={() => reset.mutate()}>
           <RotateCcw aria-hidden />
           Start practice data over

@@ -1,11 +1,12 @@
 import { Navigate, useRouteError } from "react-router";
 import { ErrorState } from "@/components/states/states";
+import { isFirstVisit } from "@/lib/demo-story";
 import { homePath } from "@/lib/nav";
 import { useSession } from "@/lib/session";
 
 export function HomeRedirect() {
   const { persona } = useSession();
-  return <Navigate to={homePath(persona.role)} replace />;
+  return <Navigate to={__USE_MOCKS__ && isFirstVisit() ? "/start" : homePath(persona.role)} replace />;
 }
 
 /** Catches render errors inside a screen, keeping the shell usable. */
