@@ -52,9 +52,32 @@ const context: RequestContext = {
 export const getRequestContext = (): Readonly<RequestContext> => ({ ...context });
 
 export function setRequestContext(next: Partial<RequestContext>): void {
+  // Acting as someone else in the demo counts like signing in as them.
+  if (next.personaId !== undefined && next.personaId !== context.personaId) newSession();
   Object.assign(context, next);
   localStorage.setItem(PERSONA_KEY, context.personaId);
   localStorage.setItem(SCENARIO_KEY, context.scenario);
+}
+
+/*
+ * Which person's session this is, counted (SEC-92). A request belongs to the session it started in: once somebody signs out
+ * or somebody else signs in it is aborted, never retried with the other person's token, and its answer is never delivered.
+ * Refreshing one person's tokens does not count.
+ */
+let session = 0;
+let sessionOver = new AbortController();
+function newSession() {
+  session += 1;
+  sessionOver.abort();
+  sessionOver = new AbortController();
+  refreshing = null;
+}
+const sessionEndedError = () => new DOMException("The person signed in has changed.", "AbortError");
+
+/** For work made of several steps: remember it first, then ask before each step whether the same person is still there. */
+export function sameSession(): () => boolean {
+  const mine = session;
+  return () => mine === session;
 }
 
 /*
@@ -70,7 +93,9 @@ let tokens: Tokens | null = null;
 let refreshing: Promise<LoginResponse> | null = null;
 let signedOutListener: ((reason: SignOutReason) => void) | null = null;
 
+/** Signing in or out. Use this only when the person changes. */
 export const setTokens = (next: Tokens | null) => {
+  newSession();
   tokens = next ? { accessToken: next.accessToken, refreshToken: next.refreshToken } : null;
 };
 export const getRefreshToken = () => tokens?.refreshToken ?? null;
@@ -138,6 +163,9 @@ const MESSAGES: Record<string, string> = {
   photo_too_large: "That photo is too big. Photos can be up to 10 MB.",
   photo_limit_reached: "This job already has 40 photos, the most it can hold.",
   photo_not_uploaded: "The photo didn’t finish uploading. Try it again.",
+  campaign_unknown: "Some campaign names in the file aren’t ones we know.",
+  campaign_not_an_ad: "Only paid ads can have a cost.",
+  export_too_large: "That is too many jobs for one file. Choose a shorter period.",
   storage_unavailable: "Photo storage isn’t reachable right now. Try again in a moment.",
 };
 
@@ -196,35 +224,49 @@ async function send<T>(path: string, init: RequestInit, accessToken: string | nu
 export function refreshSession(): Promise<LoginResponse> {
   const current = tokens;
   if (!current) return Promise.reject(new ApiError(401, "Please sign in again.", "refresh_invalid"));
-  refreshing ??= send<LoginResponse>(contract("/auth/refresh"), { method: "POST", body: JSON.stringify({ refreshToken: current.refreshToken }) }, null)
+  if (refreshing) return refreshing;
+  const started = send<LoginResponse>(contract("/auth/refresh"), { method: "POST", signal: sessionOver.signal, body: JSON.stringify({ refreshToken: current.refreshToken }) }, null)
     .then((next) => {
-      // Signing out while a refresh was in flight wins.
-      if (tokens === current) setTokens(next);
+      // Signing out while a refresh was in flight wins. The same person, so the session is not counted again.
+      if (tokens === current) tokens = { accessToken: next.accessToken, refreshToken: next.refreshToken };
       return next;
     })
     .finally(() => {
-      refreshing = null;
+      if (refreshing === started) refreshing = null;
     });
-  return refreshing;
+  refreshing = started;
+  return started;
 }
 
 function endSession(reason: SignOutReason) {
   if (!tokens) return;
+  newSession();
   tokens = null;
   signedOutListener?.(reason);
 }
 
-export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+export async function request<T>(path: string, init: RequestInit = {}, { outlivesSession = false } = {}): Promise<T> {
+  // Only for a call about the session that just ended, such as telling the API to revoke it.
+  if (outlivesSession) return send<T>(path, init, null);
+  const same = sameSession();
+  const own = { ...init, signal: init.signal ? AbortSignal.any([init.signal, sessionOver.signal]) : sessionOver.signal };
+  const attempt = async (accessToken: string | null) => {
+    const result = await send<T>(path, own, accessToken);
+    if (!same()) throw sessionEndedError();
+    return result;
+  };
   const used = tokens?.accessToken ?? null;
   try {
-    return await send<T>(path, init, used);
+    return await attempt(used);
   } catch (error) {
+    if (!same()) throw sessionEndedError();
     if (!used || !(error instanceof ApiError) || error.status !== 401) throw error;
     // Expired or session_stale: refresh once (unless someone already did), then try once more.
     if (tokens?.accessToken === used) {
       try {
         await refreshSession();
       } catch (refreshError) {
+        if (!same()) throw sessionEndedError();
         // A flaky network or a rate limit is not a sign-out.
         if (refreshError instanceof ApiError && (refreshError.status === 401 || refreshError.status === 400)) {
           endSession(refreshError.code === "refresh_reused" ? "reused" : "expired");
@@ -232,9 +274,11 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
         throw refreshError;
       }
     }
+    if (!same()) throw sessionEndedError();
     try {
-      return await send<T>(path, init, tokens?.accessToken ?? null);
+      return await attempt(tokens?.accessToken ?? null);
     } catch (again) {
+      if (!same()) throw sessionEndedError();
       if (again instanceof ApiError && again.status === 401) endSession("expired");
       throw again;
     }

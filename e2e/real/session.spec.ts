@@ -84,6 +84,12 @@ async function signInNextPerson(page: Page, email: string) {
     submitSignIn(page, email),
   ]);
   expect(login.status()).toBe(200);
+  // Owners and managers land on the dashboard: nothing of the last person's address may come with them.
+  await expect(page.getByRole("heading", { level: 1, name: /^Good (morning|afternoon|evening), Liza$/ })).toBeVisible();
+  await expect(page).toHaveURL(`${WEB_URL}/dashboard`);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  // And the inbox, opened without a reload, starts clean.
+  await page.getByRole("navigation").getByRole("link", { name: "Inquiries" }).first().click();
   await expect(inbox(page)).toBeVisible();
   await expect(page).not.toHaveURL(/[?&](q|open)=/);
   await expect(page.getByRole("searchbox")).toHaveValue("");

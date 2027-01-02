@@ -34,6 +34,11 @@ tests/invoices.spec.ts Phase 4a invoice screens: tiles, tabs, search, paging, ov
 fixtures/invoices-mock.ts  mock helpers: API calls as a persona, finished jobs for the three create paths, a voided invoice
 fixtures/shared.ts     the contract's own money rule (`computeInvoiceTotals`) imported from source, so tests never carry a second copy
 ```
+`tests/insights.spec.ts` (Phase 5) covers the four dashboard screens on the demo API: every total on screen, in the API answer and in the CSV files,
+filters in the address and with the back button, city scope and roles, ad cost import, conversion export, empty, error and slow states, axe, 360 px and
+keyboard. Its real-API twin is `real/insights.spec.ts`: the same, plus totals worked out from the raw rows with its own SQL (fixed 2026 dates, because the
+seed's history is around March to June 2026) and the owner-to-city-manager switch of demo step 11. One `test.fail`: a long campaign name at 360 px.
+`fixtures/csv.ts` reads downloaded files.
 `tests/phase3.spec.ts` also covers the reopen-with-a-reason dialog (board and job sheet), real mouse drags on the calendar and the jobs board, and the
 "I'm finished waits for the last tick" regression on the slow-server scenario.
 
@@ -57,7 +62,7 @@ pnpm --filter @dispatchly/e2e e2e:real
 - `REAL_API_DIR=/path/to/other/checkout/apps/api` tests another build (for example a PR branch) with this web app.
 - Visitors, phone numbers and campaigns are random per run, and each browser context gets its own `X-Forwarded-For` (the API runs with
   `TRUST_PROXY=1`), so reruns on the same database do not hit the sign-in or public-form limits. Seed users share the documented demo password.
-- The specs run in order on one worker (the story is one flow). Expected-defect specs use `test.fail` and say which handoff they belong to. None open in the real project either (D1 and D2 were fixed in PR #56).
+- The specs run in order on one worker (the story is one flow). Expected-defect specs use `test.fail` and say which handoff or report they belong to (D1 and D2 were fixed in PR #56).
 - `pay.spec.ts` (Phase 4c): pay runs, statements, partner amounts, rules and My pay, with every figure compared to the API. It skips itself when the API has no `/pay-runs` route. It approves the seeded May drafts of Santa Aurelia, so it needs a freshly seeded database.
 - `phase3.spec.ts` is the Phase 3 story over HTTP on the real API (quote, accept, book, reschedule, double booking 409 and audited override, DONE gate, photos, who must not see pricing); one screen test skips until PR #62 is merged. It uses far-future working days, so reruns on one database do not clash.
 - `customers-sheet.spec.ts` holds the customers list request at a gate while the Add customer sheet is opened and typed in, then releases it: the sheet must stay open with its text (defect fixed in PR #87, no expected-failure marker left).

@@ -1,4 +1,7 @@
 import type { Invoice, Lead } from "@/api/types";
+
+/** What the list needs from an inquiry: the demo's rows and the API's inbox rows both have it. */
+export type WaitingLead = Pick<Lead, "id" | "customerName" | "cityId" | "serviceId" | "status" | "assigneeId" | "createdAt"> & { slaDueAt: string | null };
 import { formatDuration, formatMoney } from "./format";
 import type { Lookups } from "./lookups";
 
@@ -25,17 +28,18 @@ export interface NeedsYouItem {
   due: string;
 }
 
-const isOpen = (l: Lead) => l.status === "NEW" || l.status === "ASSIGNED";
+const isOpen = (l: WaitingLead) => l.status === "NEW" || l.status === "ASSIGNED";
 const mins = (ms: number) => Math.round(ms / 60_000);
 
 /**
  * Most urgent first: people waiting too long for a reply (longest wait on top), then late
  * payments (oldest due date first), then inquiries nobody is looking after yet.
  */
-export function buildNeedsYou(leads: Lead[], invoices: Invoice[], now: number, lk: Pick<Lookups, "city" | "service" | "person">): NeedsYouItem[] {
+export function buildNeedsYou(leads: WaitingLead[], invoices: Invoice[], now: number, lk: Pick<Lookups, "city" | "service" | "person">): NeedsYouItem[] {
   const items: NeedsYouItem[] = [];
   for (const l of leads.filter(isOpen)) {
-    const late = mins(now - Date.parse(l.slaDueAt));
+    // No deadline yet means routing has not run: it cannot be late.
+    const late = l.slaDueAt === null ? 0 : mins(now - Date.parse(l.slaDueAt));
     if (late <= 0 && l.assigneeId !== null) continue;
     const owner = lk.person(l.assigneeId);
     items.push({
@@ -52,7 +56,7 @@ export function buildNeedsYou(leads: Lead[], invoices: Invoice[], now: number, l
       status: late > 0 ? { tone: "actNow", label: `Waiting ${formatDuration(late)}` } : { tone: "atRisk", label: "No one on it" },
       at: l.createdAt,
       rank: late > 0 ? 0 : 2,
-      due: l.slaDueAt,
+      due: l.slaDueAt ?? l.createdAt,
     });
   }
   for (const i of invoices.filter((x) => x.isOverdue && x.dueAt !== null)) {

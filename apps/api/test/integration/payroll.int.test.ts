@@ -129,7 +129,11 @@ describe("commission rules", () => {
     const end = (ruleId: string, at: number) => post("admin", `/commission-rules/${ruleId}/end`, { effectiveTo: new Date(at).toISOString() });
     expect((await end(live.id, Date.now() - DAY).expect(422)).body.code).toBe("commission_rule_backdated");
     expect((await end(future.id, Date.now() + DAY).expect(422)).body.code).toBe("invalid_range");
-    expect((await end(live.id, Date.now()).expect(200)).body.effectiveTo).not.toBeNull();
+    // "Now" is the database's now: a moment inside the 5 minutes of slack is moved up to it. Sending Date.now() instead left the rule
+    // ending a little in the future, and the second end below answering 200, whenever the database clock was behind this one.
+    const sent = Date.now() - 60_000;
+    const ended = (await end(live.id, sent).expect(200)).body.effectiveTo as string;
+    expect(Date.parse(ended), "moved up to the database's now, never left in the past").toBeGreaterThan(sent + 30_000);
     expect((await end(live.id, Date.now() + DAY).expect(409)).body.code).toBe("commission_rule_locked");
     await end(randomUUID(), Date.now() + DAY).expect(404);
   });

@@ -9,11 +9,13 @@ export function csvCell(v: string | number | null | undefined): string {
   return `"${s.replace(/"/g, '""')}"`;
 }
 
+/** The text of a CSV file. */
+export const csvText = (header: string[], rows: Array<Array<string | number | null | undefined>>) =>
+  [header, ...rows].map((r) => r.map(csvCell).join(",")).join("\r\n");
+
 /** Download rows as a CSV file. Values are quoted; formulas are neutralised. */
 export function downloadCsv(filename: string, header: string[], rows: Array<Array<string | number | null | undefined>>) {
-  const cell = csvCell;
-  const body = [header, ...rows].map((r) => r.map(cell).join(",")).join("\r\n");
-  const url = URL.createObjectURL(new Blob([`﻿${body}`], { type: "text/csv;charset=utf-8" }));
+  const url = URL.createObjectURL(new Blob([`﻿${csvText(header, rows)}`], { type: "text/csv;charset=utf-8" }));
   const a = document.createElement("a");
   a.href = url;
   a.download = filename;
