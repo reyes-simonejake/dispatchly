@@ -1,8 +1,27 @@
 # Deploy plan (free tier)
 
-Owner: devops. Status: **plan only**. No accounts created, nothing deployed. Free-tier limits change often, so check each provider's pricing page before relying on a number below.
+Owner: devops. Status: the public demo is **ready to host, not deployed**; the hosted API below is still a plan. No accounts created. Free-tier limits change often, so check each provider's pricing page before relying on a number below.
 
-## Targets
+## Public demo (do this first)
+
+The demo build of the web app keeps its data in the visitor's browser. It needs one free static host and no API, database, key or sign-in, so there is no cold start, nothing to attack and nothing to reset: every visitor has a private copy that starts fresh each day, or from "Start practice data over" in the account menu.
+
+| Piece | Where |
+|---|---|
+| Host settings (build, rewrites, security headers) | `vercel.json` |
+| Build | `deploy/demo/build.sh` (always the mock API, never a real one) |
+| Try it as it will be hosted | `sh deploy/demo/build.sh && node deploy/demo/serve.mjs`, then http://localhost:4180 |
+| Checked in CI | `e2e` job, "Hosted demo build" |
+
+**To put it online (owner):** in Vercel, Add New → Project → import this repository, keep the root directory as it is, add no environment variables, Deploy. Importing publishes `main`, and later pushes to `main` publish again. Then open the link in a private window and follow the story.
+
+**Rollback:** in Vercel, open the previous deployment and promote it. **Take it down:** delete the project.
+
+The `Content-Security-Policy` allows the one inline script in `index.html` by its hash. If that script changes, `serve.mjs` (and CI) stops and prints the new hash.
+
+**What it does not show:** the real API, Postgres rules, queues and Stripe. Those run locally and in CI, and need the targets below to be public.
+
+## Targets (the hosted API, later)
 
 | Piece | Choice | Fallback | Why |
 |---|---|---|---|
@@ -115,7 +134,7 @@ CI itself needs **no** repository secrets: service containers use throwaway cred
 | Web | Cloudflare Pages dashboard: Deployments → previous production deployment → "Rollback to this deployment". (Vercel: "Promote to Production" / `vercel rollback`.) | seconds |
 | API | Render dashboard: service → Events/Deploys → previous successful deploy → "Rollback". Or `git revert` the commit on `main` and let the pipeline redeploy. | 1–3 min |
 | Database | Prisma has no down migrations. With expand/contract, the previous API version runs fine on the newer schema, so **roll back code, not schema**. If a migration itself corrupted data: Neon point-in-time restore into a new branch, verify, then switch `DATABASE_URL`/`DIRECT_URL` to it (free-tier history window is short, check it). Then write a forward-fix migration. | minutes |
-| Demo data | `pnpm db:reset` (db role's reset script) against the demo DB, run manually from a `workflow_dispatch` job in Phase 6. | minutes |
+| Demo data | `SEED_ANCHOR=today ALLOW_REMOTE_RESET=1 pnpm --filter @dispatchly/db reseed` with the demo DB's owner URL. It **empties that database first**. | minutes |
 
 After any rollback: mark the bad commit with a `git revert` on `main` so the next deploy does not ship it again.
 
