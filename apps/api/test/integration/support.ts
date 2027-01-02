@@ -98,6 +98,7 @@ export async function cleanup(owner: PrismaClient): Promise<void> {
   await owner.userService.deleteMany({ where });
   await owner.userCity.deleteMany({ where });
   await owner.user.deleteMany({ where });
+  await owner.campaign.deleteMany({ where }); // its ad costs go with it
   await owner.service.deleteMany({ where });
   await owner.$executeRaw`UPDATE "companies" SET "defaultCityId" = NULL WHERE "id" IN (${F.company}::uuid, ${F.otherCompany}::uuid)`;
   await owner.city.deleteMany({ where });

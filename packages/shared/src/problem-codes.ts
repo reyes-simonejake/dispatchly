@@ -142,3 +142,14 @@ export const Phase4cProblemCode = z.enum([
   "payout_locked",
 ]);
 export type Phase4cProblemCode = z.infer<typeof Phase4cProblemCode>;
+
+/** Owner: backend. Phase 5 (docs/INSIGHTS.md section 5). */
+export const Phase5ProblemCode = z.enum([
+  /** 422. A row names a campaign that does not exist. Nothing was imported; `errors[].path` is e.g. "rows.3.campaign". */
+  "campaign_unknown",
+  /** 422. A referral, organic or direct campaign cannot have an ad cost. */
+  "campaign_not_an_ad",
+  /** 422. Too many conversions for one file: pick fewer days. */
+  "export_too_large",
+]);
+export type Phase5ProblemCode = z.infer<typeof Phase5ProblemCode>;
