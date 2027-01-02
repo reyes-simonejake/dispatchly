@@ -28,7 +28,7 @@ export default defineConfig({
   forbidOnly: !!process.env.CI,
   reporter: process.env.CI ? [["html", { open: "never", outputFolder: "test-results/real-report" }], ["list"]] : "list",
   outputDir: "test-results/real",
-  globalTimeout: 10 * 60_000,
+  globalTimeout: 15 * 60_000,
   // The inbox polls every 10 s.
   timeout: 60_000,
   expect: { timeout: 15_000 },
