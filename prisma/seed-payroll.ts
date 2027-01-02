@@ -62,7 +62,8 @@ export async function seedPayroll(prisma: PrismaClient, companyId: string, admin
         let net = s.netMinor;
         if (city === story && period === previous && s.userId === carrier.id) {
           const advance = -(net + 150_000);
-          await adjust(s.id, advance, "Cash advance given in May, taken from pay", "seed-pay-advance-0001");
+          const month = new Date(previous.periodEnd).toLocaleString("en-US", { month: "long", timeZone: "UTC" });
+          await adjust(s.id, advance, `Cash advance given in ${month}, taken from pay`, "seed-pay-advance-0001");
           net += advance;
         }
         await asAdmin((tx) => tx.$queryRaw`SELECT app_pay_statement_approve(${s.id}::uuid, ${net}::int)::text AS r`);
@@ -81,7 +82,9 @@ export async function seedPayroll(prisma: PrismaClient, companyId: string, admin
      WHERE l."cityId" = ${story}::uuid AND l."kind" = 'COMMISSION' AND p."amountMinor" = i."totalMinor"
      ORDER BY i."paidAt" DESC, i."id" LIMIT 1`;
   if (!paid) throw new Error("seed: payroll story needs a paid-out job to refund");
-  const refund = Math.floor(paid.amount / 2), refundedAt = new Date(anchor - 6 * DAY);
+  const refund = Math.floor(paid.amount / 2);
+  // Inside the draft period, whatever day of the month the anchor is.
+  const refundedAt = new Date(Math.min(anchor - 6 * DAY, Date.parse(draft.periodEnd) - 5 * DAY + 9 * 3_600_000));
   await prisma.$transaction(async (tx) => {
     await tx.refund.create({
       data: { id: md5uuid("seed-pay-refund"), companyId, cityId: paid.cityId, paymentId: paid.paymentId, kind: "REFUND", status: "SUCCEEDED", amountMinor: refund, reason: "Part of the work was not done to standard", createdById: adminId, createdAt: refundedAt, succeededAt: refundedAt },

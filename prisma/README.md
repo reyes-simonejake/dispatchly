@@ -59,6 +59,16 @@ Owner: **db**. Schema, migrations (incl. RLS), deterministic seed.
 
 `migrations/20261225000100_payments_expired_card_links` (expand only): `app_card_links_past_expiry(now, limit)`, the no-context lister of PENDING card links more than 5 minutes past expiry, for the payment sweeper. No new index (`payments_open_card_idx`).
 
+
+## Seed dates
+`SEED_ANCHOR` sets the seed's "now". Everything moves by whole weeks, so weekdays and the story stay the same.
+
+| Value | "Now" |
+|---|---|
+| empty (default) | Mon 1 June 2026, 09:00 UTC. CI, the tests and `verify` need this one. |
+| `today` | The latest Monday 09:00 UTC that has passed. Use it for a demo database, so "last 30 days" has data. |
+| `YYYY-MM-DD` | That Monday. It must be in the past. |
+
 ## Commands (from repo root)
 ```
 pnpm --filter @dispatchly/db generate
