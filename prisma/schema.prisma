@@ -670,6 +670,7 @@ model Campaign {
 model AdSpend {
   id          String   @id @default(uuid()) @db.Uuid
   companyId   String   @db.Uuid
+  /// Always the campaign's city (NULL = company-wide): the database derives it on every write, whatever is sent.
   cityId      String?  @db.Uuid
   campaignId  String   @db.Uuid
   day         DateTime @db.Date
