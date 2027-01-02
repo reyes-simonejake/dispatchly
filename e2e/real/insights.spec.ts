@@ -340,9 +340,8 @@ test("the conversion export holds the click, the time, the value and the job, an
   await page.context().close();
 });
 
-// DEFECT (frontend, Low): a long campaign name with no spaces is not wrapped in the ad report. At 360 px the page scrolls sideways;
-// in the wide table the name is drawn over the cost and the return. Remove `test.fail` once the name cell breaks the word.
-test.fail("a long campaign name with no spaces does not push the ad report sideways on a phone", async ({ browser }) => {
+// Was a defect: the name was drawn over the cost in the wide table, and pushed a phone screen sideways.
+test("a long campaign name with no spaces does not push the ad report sideways on a phone", async ({ browser }) => {
   const [campaign] = await ownerRows<{ id: string; name: string }>(`select id, name from campaigns where "utmCampaign" = 'google-brand'`);
   const rename = (name: string) => ownerRows(`update campaigns set name = $1 where id = $2::uuid returning id`, name, campaign!.id);
   await rename(`Brand_search_${"x".repeat(100)}`);

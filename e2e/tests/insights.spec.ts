@@ -699,6 +699,7 @@ test.describe("keyboard only", () => {
     };
     await press(period(page, "7 days"));
     await expect(page).toHaveURL(/range=7d/);
+    // On purpose without waiting: a city chosen right after a period once dropped the period.
 
     await press(page.getByRole("combobox", { name: "City" }));
     await expect(page.getByRole("option", { name: "All cities" })).toBeFocused();

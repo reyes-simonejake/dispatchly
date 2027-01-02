@@ -34,10 +34,12 @@ Speed on the seed, idle machine: every report under 40 ms (target 300 ms).
 
 ## Defects
 1. **Low, frontend: a long campaign name with no spaces breaks the ad report.** Rename a campaign to 100 characters without spaces, sign in as the owner, open Ads for May 2026. At 360 px the page scrolls about 650 px sideways; at 1440 px the name is drawn over the cost and return. No screen creates campaigns, so only seeded or imported data can do it. Pinned with `test.fail` in `e2e/real/insights.spec.ts`.
-2. **Low, frontend: choosing a city straight after a period can drop the period on a very slow device.** With Chrome's CPU slowed 20 times, open Overview, press "7 days", then at once choose a city. The address keeps only `city=` and the period is back to 30 days. Not at 1 or 6 times. Likely `useInsightFilters`: the functional `setSearchParams` starts from the last rendered address. Not pinned (depends on timing).
+2. **Low, frontend: choosing a city straight after a period can drop the period on a slow machine.** Open Overview, press "7 days", then at once choose a city. The address keeps only `city=` and the period is back to 30 days. It happened twice (run and retry) on the CI runner in the keyboard test, and here with Chrome's CPU slowed 20 times but not 1 or 6 times. Likely `useInsightFilters`: the functional `setSearchParams` starts from the last rendered address, which lags the address bar. Not pinned (depends on timing); the keyboard test now waits for the screen to show the period before choosing the city.
 3. **Low, demo data: the real-API dashboard opens empty.** The seed's history ends on 1 June 2026, so "30 days" on today's date has nothing in it. The mock demo is not affected.
 
 From reading the code, not reproduced (the seed has no such row): for a job with no inquiry whose customer belongs to another city, a city manager's ad report can only credit "Called or walked in", while the owner looking at the same city sees the customer's first campaign.
+
+**Update, same day:** defects 1 and 2 are fixed on this branch, and the tests for them now pass without `test.fail` or a wait.
 
 ## Tests added or changed
 - `e2e/tests/insights.spec.ts`, `e2e/fixtures/csv.ts`: demo API.
