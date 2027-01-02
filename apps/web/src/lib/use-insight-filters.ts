@@ -18,7 +18,8 @@ export function useInsightFilters() {
   const pinned = persona.cityId !== null;
   const urlCity = params.get("city");
   const known = !urlCity || !lk.ready || lk.cities.some((c) => c.id === urlCity);
-  const patch = (next: Record<string, string | null>) => setParams((p) => patchFilters(p.toString(), next), { replace: true });
+  /** Builds on the address bar: react-router hands its updater the last render's params, so two quick choices would lose the first. */
+  const patch = (next: Record<string, string | null>) => setParams(() => patchFilters(window.location.search, next), { replace: true });
 
   // Keeps the address and the top bar's city in step: whichever changed last wins.
   const seen = useRef<{ url: string | null; scope: string | null } | null>(null);

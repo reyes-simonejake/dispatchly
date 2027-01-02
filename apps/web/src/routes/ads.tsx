@@ -55,7 +55,7 @@ function columns(max: number, lk: Lookups): Column<CampaignResult>[] {
       key: "name",
       header: "Ad or source",
       width: "22%",
-      cell: (r) => <Figure main={<span className="font-medium">{adName(r)}</span>} sub={[r.name ? CHANNEL[r.channel] : null, where(r)].filter(Boolean).join(" · ") || null} />,
+      cell: (r) => <Figure main={<span className="font-medium wrap-anywhere">{adName(r)}</span>} sub={[r.name ? CHANNEL[r.channel] : null, where(r)].filter(Boolean).join(" · ") || null} />,
       sort: adName,
       csv: (r) => [adName(r), CHANNEL[r.channel], where(r)],
       csvHeader: ["Ad or source", "Channel", "Where it runs"],
