@@ -107,7 +107,7 @@ jobs:
           else
             echo "real=false" >> "$GITHUB_OUTPUT"
           fi
-          if echo "$changed" | grep -Eq '^(apps/web/|e2e/|packages/shared/|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|turbo\.json$|\.nvmrc$|\.github/)'; then
+          if echo "$changed" | grep -Eq '^(apps/web/|e2e/|packages/shared/|deploy/demo/|vercel\.json$|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|turbo\.json$|\.nvmrc$|\.github/)'; then
             echo "e2e=true" >> "$GITHUB_OUTPUT"
           else
             echo "No web, e2e or shared files changed; e2e job will be skipped."
@@ -269,6 +269,16 @@ jobs:
           fi
       - name: Run Playwright
         run: pnpm e2e
+      # The public demo as it is hosted: built by the host's own build script, served with vercel.json's headers and rewrites.
+      - name: Hosted demo build
+        run: |
+          set -euo pipefail
+          sh deploy/demo/build.sh
+          node deploy/demo/serve.mjs &
+          server=$!
+          trap 'kill $server' EXIT
+          curl -fsS --retry 10 --retry-connrefused --retry-delay 1 -o /dev/null http://localhost:4180/
+          BASE_URL=http://localhost:4180 pnpm --filter @dispatchly/e2e exec playwright test tests/demo-start tests/smoke tests/flows
       - name: Upload report and traces
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
