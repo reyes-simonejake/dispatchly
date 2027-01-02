@@ -1,6 +1,6 @@
 /**
  * Deterministic, fictional demo seed.
- *  - Seeded PRNG + fixed "now" (ANCHOR) + hash-derived UUIDs: same output on every run.
+ *  - Seeded PRNG + fixed "now" (ANCHOR, moved only by SEED_ANCHOR) + hash-derived UUIDs: same output on every run.
  *  - Invented Philippine company, cities and people (names are random pairings of common given names and surnames,
  *    not real individuals). Emails use the reserved example.test domain; phone numbers are +63 numbers in the
  *    unassigned 900 prefix (+63 900 xxx xxxx). No real people, companies or branding.
@@ -19,6 +19,7 @@ import { pathToFileURL } from "node:url";
 import { PrismaClient, Prisma } from "@prisma/client";
 import { bpsOfMinor, computeTotals, CURRENCY, VAT_RATE_BPS } from "@dispatchly/shared";
 import { isLocalTarget, resetDatabase } from "./db-reset.ts";
+import { DEFAULT_ANCHOR, seedAnchor } from "./seed-anchor.ts";
 import { seedPayroll } from "./seed-payroll.ts";
 
 // ───────── determinism helpers ─────────
@@ -51,8 +52,10 @@ function uid(kind: string, n: number | string): string {
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
-/** Fixed "now" for all seeded data (UTC). */
-const ANCHOR = Date.UTC(2026, 5, 1, 9, 0, 0);
+/** "Now" for all seeded data (UTC): fixed unless SEED_ANCHOR moves it, always a Monday 09:00. */
+const ANCHOR = seedAnchor();
+/** A calendar date of the default story, moved with the anchor (whole weeks, so weekdays hold). */
+const storyDate = (y: number, m: number, d: number) => Date.UTC(y, m, d) + ANCHOR - DEFAULT_ANCHOR;
 const at = (ms: number) => new Date(ms);
 const chunks = <T>(a: T[], n = 500): T[][] => {
   const out: T[][] = [];
@@ -306,7 +309,7 @@ export async function seed(prisma: PrismaClient): Promise<void> {
       const clicks = int(10, 60);
       spend.push({
         id: uid("spend", `${c.n}-${d}`), companyId, cityId: c.city === null ? null : cities[c.city]!.id, campaignId: c.id,
-        day: new Date(Date.UTC(2026, 5, 1) - d * DAY), amountMinor: Math.round(c.daily * (0.7 + rnd() * 0.6)),
+        day: new Date(storyDate(2026, 5, 1) - d * DAY), amountMinor: Math.round(c.daily * (0.7 + rnd() * 0.6)),
         impressions: clicks * int(12, 30), clicks,
       });
     }
@@ -316,11 +319,11 @@ export async function seed(prisma: PrismaClient): Promise<void> {
   // ───────── commission rules (effective-dated) ─────────
   await prisma.commissionRule.createMany({
     data: [
-      { id: uid("rule", 1), companyId, role: "STAFF", kind: "PERCENT", rateBps: 800, effectiveFrom: at(Date.UTC(2025, 0, 1)), effectiveTo: at(Date.UTC(2026, 2, 1)) },
-      { id: uid("rule", 2), companyId, role: "STAFF", kind: "PERCENT", rateBps: 1000, effectiveFrom: at(Date.UTC(2026, 2, 1)) },
-      { id: uid("rule", 3), companyId, serviceId: services[1]!.id, role: "STAFF", kind: "PERCENT", rateBps: 1200, effectiveFrom: at(Date.UTC(2026, 3, 15)) },
+      { id: uid("rule", 1), companyId, role: "STAFF", kind: "PERCENT", rateBps: 800, effectiveFrom: at(storyDate(2025, 0, 1)), effectiveTo: at(storyDate(2026, 2, 1)) },
+      { id: uid("rule", 2), companyId, role: "STAFF", kind: "PERCENT", rateBps: 1000, effectiveFrom: at(storyDate(2026, 2, 1)) },
+      { id: uid("rule", 3), companyId, serviceId: services[1]!.id, role: "STAFF", kind: "PERCENT", rateBps: 1200, effectiveFrom: at(storyDate(2026, 3, 15)) },
       // The manager's second tier starts at 5,000 so that one big job reaches it.
-      { id: uid("rule", 4), companyId, role: "CITY_MANAGER", kind: "TIERED", tiers: [{ fromMinor: 0, toMinor: pesos(5000), rateBps: 200 }, { fromMinor: pesos(5000), toMinor: null, rateBps: 350 }], effectiveFrom: at(Date.UTC(2025, 0, 1)) },
+      { id: uid("rule", 4), companyId, role: "CITY_MANAGER", kind: "TIERED", tiers: [{ fromMinor: 0, toMinor: pesos(5000), rateBps: 200 }, { fromMinor: pesos(5000), toMinor: null, rateBps: 350 }], effectiveFrom: at(storyDate(2025, 0, 1)) },
       // No SUBCONTRACTOR rule: a subcontractor earns an agreed amount per job, never commission (docs/PAYROLL.md).
     ],
   });
@@ -943,7 +946,7 @@ export async function seed(prisma: PrismaClient): Promise<void> {
   // availability window. Everyone placed here is free in the bulk data (placeCrew), so nothing violates the double-booking guard.
   {
     const ci = 0, city = cities[ci]!, mgr = mgrOf(ci);
-    const D = (day: number, hours = 0) => Date.UTC(2026, 5, 1 + day) + Math.round(hours * HOUR); // day 0 = Mon 1 June 00:00 UTC
+    const D = (day: number, hours = 0) => storyDate(2026, 5, 1 + day) + Math.round(hours * HOUR); // day 0 = the anchor Monday 00:00 UTC
     const svc = (slug: string) => services.findIndex((x) => x.slug === slug);
     const staff0 = people.filter((p) => p.role === "STAFF" && p.cityIdx.includes(ci)).sort(byId);
     const subs0 = people.filter((p) => p.role === "SUBCONTRACTOR" && p.cityIdx.includes(ci)).sort(byId);
@@ -1127,7 +1130,7 @@ export async function seed(prisma: PrismaClient): Promise<void> {
   await prisma.auditLog.createMany({
     data: [
       { id: uid("audit", 1), companyId, actorId: admin.id, action: "LOGIN", entity: "user", entityId: admin.id, createdAt: at(ANCHOR - 2 * HOUR) },
-      { id: uid("audit", 2), companyId, actorId: admin.id, action: "CREATE", entity: "commission_rule", entityId: uid("rule", 3), after: { rateBps: 1200 }, createdAt: at(Date.UTC(2026, 3, 10)) },
+      { id: uid("audit", 2), companyId, actorId: admin.id, action: "CREATE", entity: "commission_rule", entityId: uid("rule", 3), after: { rateBps: 1200 }, createdAt: at(storyDate(2026, 3, 10)) },
       { id: uid("audit", 3), companyId, actorId: people[1]!.id, cityId: cities[0]!.id, action: "OVERRIDE", entity: "lead", entityId: L.leads[0]!.id as string, before: { assigneeId: L.leads[0]!.assigneeId }, after: { assigneeId: people[5]!.id }, reason: "Customer asked for a named cleaner", createdAt: at(ANCHOR - 30 * DAY) },
     ],
   });

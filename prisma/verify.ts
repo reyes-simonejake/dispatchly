@@ -7,6 +7,7 @@
  * The owner connection switches to the app role with SET LOCAL ROLE (what the API does) to exercise RLS.
  * Exits non-zero when any check fails.
  */
+import { seedAnchor } from "./seed-anchor.ts";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { PrismaClient } from "@prisma/client";
@@ -1894,6 +1895,19 @@ async function main() {
   });
 
   console.log("\nPhase 3: the seeded week");
+  await check("the seed's date: fixed by default, the latest Monday 09:00 UTC for `today`, and only a past Monday is accepted", async () => {
+    const now = Date.UTC(2027, 0, 4, 8, 59);
+    const iso = (v: string | undefined, at = now) => new Date(seedAnchor(v, at)).toISOString();
+    assert(iso("") === "2026-06-01T09:00:00.000Z", "default moved");
+    assert(iso("today") === "2026-12-28T09:00:00.000Z", "a Monday before 09:00 is not over yet");
+    assert(iso("today", now + 60_000) === "2027-01-04T09:00:00.000Z", "a Monday at 09:00");
+    assert(iso("2026-11-02") === "2026-11-02T09:00:00.000Z", "a past Monday");
+    for (const bad of ["2026-11-03", "2026-02-30", "2027-01-04", "yesterday"]) {
+      let refused = false;
+      try { seedAnchor(bad, now); } catch { refused = true; }
+      assert(refused, `${bad} was accepted`);
+    }
+  });
   await check("quotes exist in every state; ACCEPTED has a name and time, DECLINED a time, anything sent a send time, EXPIRED ones are past validUntil", async () => {
     const rows = await prisma.$queryRawUnsafe<{ status: string; n: bigint }[]>(`SELECT status::text, count(*) n FROM quotes GROUP BY 1`);
     for (const s of ["DRAFT", "SENT", "ACCEPTED", "DECLINED", "EXPIRED"]) assert(rows.some((r) => r.status === s && Number(r.n) > 0), `no ${s} quote`);
